@@ -1,0 +1,56 @@
+# Mate Pipelines Codex Harness
+
+This repository uses workflow files as top-level orchestration contracts. They are not casual reference docs.
+
+## Mandatory Entry
+
+For any request that mentions or implies a workflow, run the workflow launcher before planning or editing:
+
+```bash
+.agents/bin/workflow design
+.agents/bin/workflow implement
+.agents/bin/workflow test
+.agents/bin/workflow review
+.agents/bin/workflow inspect
+```
+
+Use the closest workflow when the user says things like "기획", "설계", "구현", "개발", "테스트", "리뷰", "점검", "QC", "DAG", "Airflow", "pipeline", "수집", or "배치".
+
+After running the launcher:
+
+- Treat the state file printed by the launcher as the current workflow contract.
+- Read the workflow file printed by the launcher.
+- Use referenced skills as subroutines, not replacements for the workflow.
+- Run referenced scripts when instructed.
+- Preserve approval gates exactly. Stop and ask when the workflow requires approval.
+- Follow the stop conditions printed by the launcher.
+- Run `.agents/bin/workflow check` after starting a workflow and before resuming a workflow.
+- Run `.agents/bin/workflow guard edit` immediately before file edits during workflow work.
+- When the user explicitly approves a gate, record it with the matching command:
+  - `.agents/bin/workflow approve plan`
+  - `.agents/bin/workflow approve matrix`
+  - `.agents/bin/workflow approve slice`
+  - `.agents/bin/workflow approve review-fixes`
+  - `.agents/bin/workflow approve commit`
+
+## Workflow Map
+
+- `design`: clarify the pipeline goal, data contract, schedule, retry/backfill behavior, storage boundary, and write `implementation_plan.md`.
+- `implement`: read the approved plan, slice work into `task.md`, implement one vertical slice at a time.
+- `test`: propose a DAG and pipeline test matrix, get approval, then add tests by logical slice.
+- `review`: inspect changed files with Airflow, data quality, reliability, security, and maintainability lenses.
+- `inspect`: run final QC gates and propose a conventional commit message.
+
+## Project Rules
+
+- Before architecture-sensitive work, run `.agents/skills/pipeline-conventions-check/scripts/refresh-rules.sh`.
+- Preserve user changes. Do not reset, checkout, or revert unrelated work without explicit approval.
+- DAG files live under `dags/`; reusable Python code should live outside DAG files once the logic grows.
+- Keep Airflow DAG import time light: no network calls, DB calls, file downloads, or heavy parsing at module import time.
+- Treat each Airflow task as retryable and idempotent.
+- Prefer raw source preservation plus backend ingestion APIs over direct writes to the Mate application schema.
+- Implement work must be split by small logical pipeline slices, not by an arbitrary file-count target.
+- Before editing during implement workflow, report the detailed implementation strategy: slice goal, files to create/update, why each file is needed, implementation approach, alternatives/trade-offs, risks, test handoff points, and validation commands.
+- Do not distort DAG/module structure to satisfy a small file count. If a coherent slice touches several files, keep the structure right and make the slice small enough for review.
+- Implement agents should hand off test scenarios to the test workflow; test agents own test writing and test expansion unless the user explicitly combines the roles.
+- Prefer focused validation during a slice, then run available pipeline checks before declaring completion.

@@ -1,0 +1,383 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+STATE_DIR="/private/tmp/mate-pipelines-codex-state"
+STATE_FILE="$STATE_DIR/current-workflow.json"
+APPROVAL_FILE="$STATE_DIR/approvals.env"
+
+usage() {
+  cat >&2 <<'USAGE'
+Usage:
+  .agents/bin/workflow {design|implement|test|review|inspect}
+  .agents/bin/workflow start {design|implement|test|review|inspect}
+  .agents/bin/workflow status
+  .agents/bin/workflow check
+  .agents/bin/workflow guard edit
+  .agents/bin/workflow approve {plan|matrix|slice|review-fixes|commit} [label]
+
+This launcher is the mandatory Codex entry point for Mate pipeline workflows.
+USAGE
+}
+
+ensure_state_dir() {
+  mkdir -p "$STATE_DIR"
+  touch "$STATE_FILE" "$APPROVAL_FILE"
+}
+
+shell_quote() {
+  printf "%q" "$1"
+}
+
+approval_value() {
+  local key="$1"
+  if [[ -f "$APPROVAL_FILE" ]]; then
+    grep -E "^${key}=" "$APPROVAL_FILE" | tail -n 1 | cut -d= -f2- || true
+  fi
+}
+
+set_approval() {
+  local key="$1"
+  local value="$2"
+  local tmp="$APPROVAL_FILE.tmp"
+  grep -Ev "^${key}=" "$APPROVAL_FILE" > "$tmp" 2>/dev/null || true
+  printf '%s=%s\n' "$key" "$(shell_quote "$value")" >> "$tmp"
+  mv "$tmp" "$APPROVAL_FILE"
+}
+
+has_approved_plan_file() {
+  [[ -f "$ROOT_DIR/implementation_plan.md" ]] && rg -q "status:[[:space:]]*approved|승인됨|approved" "$ROOT_DIR/implementation_plan.md"
+}
+
+has_plan_approval() {
+  [[ "$(approval_value PLAN_APPROVED)" == "true" ]] || has_approved_plan_file
+}
+
+workflow_contract() {
+  local workflow="$1"
+
+  case "$workflow" in
+    design)
+      TITLE="파이프라인 설계"
+      FILE=".agents/workflows/design.md"
+      PHASE="interviewing"
+      SKILLS="airflow-dag-designer, pipeline-conventions-check"
+      FIRST_ACTION=".agents/skills/pipeline-conventions-check/scripts/refresh-rules.sh"
+      GATES="Interview until requirements, data contract, schedule, retry/backfill, and ownership are settled; write implementation_plan.md; stop until explicit approval."
+      VALIDATION="No code validation expected. Validate the plan against Mate pipeline rules and Airflow reliability rules."
+      STOP_CONDITION="Stop after approval guidance: 설계가 승인되었습니다. 구현은 implement workflow로 시작합니다."
+      ;;
+    implement)
+      TITLE="파이프라인 구현"
+      FILE=".agents/workflows/implement.md"
+      PHASE="slicing"
+      SKILLS="to-issues, airflow-task-implementer, pipeline-conventions-check, diagnose"
+      FIRST_ACTION=".agents/skills/pipeline-conventions-check/scripts/refresh-rules.sh"
+      GATES="Require approved implementation_plan.md; get approval for small logical slices; report detailed implementation strategy before edits; keep test writing as test workflow handoff; ask before next slice."
+      VALIDATION="Run available Python/Airflow checks for the slice. Prefer DAG import checks, pytest, and formatting/linting when configured."
+      STOP_CONDITION="Stop if no approved implementation_plan.md exists, or after each completed slice until user approves continuing."
+      ;;
+    test)
+      TITLE="파이프라인 테스트 설계 및 작성"
+      FILE=".agents/workflows/test.md"
+      PHASE="matrix_draft"
+      SKILLS="pipeline-test-planner, airflow-task-implementer, diagnose"
+      FIRST_ACTION=".agents/skills/pipeline-conventions-check/scripts/refresh-rules.sh"
+      GATES="Propose test matrix first; ask user approval before writing tests; ask before proceeding to next logical test slice."
+      VALIDATION="Run focused pytest/DAG loader checks after each test slice; final configured checks."
+      STOP_CONDITION="Stop after reporting each successful slice unless user asked to continue through all approved slices."
+      ;;
+    review)
+      TITLE="파이프라인 리뷰"
+      FILE=".agents/workflows/review.md"
+      PHASE="reviewing"
+      SKILLS="pipeline-conventions-check, pipeline-test-planner, diagnose"
+      FIRST_ACTION=".agents/skills/pipeline-conventions-check/scripts/refresh-rules.sh"
+      GATES="List changed files first; propose fixes for findings; ask approval before applying review-driven changes."
+      VALIDATION="Review git diff and run focused checks when findings require verification."
+      STOP_CONDITION="Stop after findings and approved/applicable fixes, then recommend inspect workflow."
+      ;;
+    inspect)
+      TITLE="품질 검사 및 커밋 준비"
+      FILE=".agents/workflows/inspect.md"
+      PHASE="qc"
+      SKILLS="pipeline-conventions-check, diagnose"
+      FIRST_ACTION=".agents/skills/pipeline-conventions-check/scripts/refresh-rules.sh"
+      GATES="If any QC gate fails, stop and diagnose. If all pass, propose commit message and ask before committing."
+      VALIDATION="Run configured formatting, linting, DAG import, and pytest checks when available."
+      STOP_CONDITION="Stop after proposing the commit message unless user explicitly approves commit."
+      ;;
+    *)
+      usage
+      exit 2
+      ;;
+  esac
+
+  if [[ ! -f "$ROOT_DIR/$FILE" ]]; then
+    echo "Workflow file not found: $FILE" >&2
+    exit 1
+  fi
+}
+
+start_workflow() {
+  local workflow="$1"
+  ensure_state_dir
+  workflow_contract "$workflow"
+
+  if [[ "$workflow" == "implement" ]] && ! has_plan_approval; then
+    cat >&2 <<'ERROR'
+ERROR: implement workflow requires an approved implementation_plan.md.
+
+Run design workflow first, then approve the plan:
+  .agents/bin/workflow design
+  .agents/bin/workflow approve plan
+
+Alternatively, add `status: approved` to implementation_plan.md after explicit user approval.
+ERROR
+    exit 1
+  fi
+
+  cat > "$STATE_FILE" <<STATE
+{
+  "workflow": "$workflow",
+  "phase": "$PHASE",
+  "title": "$TITLE",
+  "workflow_file": "$FILE",
+  "required_skills": "$SKILLS",
+  "first_action": "$FIRST_ACTION",
+  "approval_gates": "$GATES",
+  "validation": "$VALIDATION",
+  "stop_condition": "$STOP_CONDITION",
+  "state_file": "$STATE_FILE",
+  "approval_file": "$APPROVAL_FILE"
+}
+STATE
+
+  cat <<REPORT
+============================================
+MATE PIPELINES WORKFLOW PREFLIGHT
+============================================
+workflow: $workflow
+phase: $PHASE
+title: $TITLE
+read: $FILE
+state: $STATE_FILE
+approvals: $APPROVAL_FILE
+
+first action:
+- $FIRST_ACTION
+
+required skills:
+- $SKILLS
+
+approval gates:
+- $GATES
+
+validation:
+- $VALIDATION
+
+stop condition:
+- $STOP_CONDITION
+
+contract:
+- Read the workflow file after this preflight.
+- Treat referenced skills as subroutines.
+- Preserve approval gates exactly.
+- Run .agents/bin/workflow guard edit before file edits.
+- Do not skip validation or stop conditions.
+============================================
+REPORT
+}
+
+status() {
+  ensure_state_dir
+  echo "state: $STATE_FILE"
+  if [[ -s "$STATE_FILE" ]]; then
+    sed -n '1,220p' "$STATE_FILE"
+  else
+    echo "No active workflow state."
+  fi
+  echo
+  echo "approvals: $APPROVAL_FILE"
+  if [[ -s "$APPROVAL_FILE" ]]; then
+    sed -n '1,120p' "$APPROVAL_FILE"
+  else
+    echo "No approvals recorded."
+  fi
+}
+
+current_workflow() {
+  if [[ -s "$STATE_FILE" ]]; then
+    sed -n 's/.*"workflow": "\([^"]*\)".*/\1/p' "$STATE_FILE" | head -n 1
+  fi
+}
+
+current_phase() {
+  if [[ -s "$STATE_FILE" ]]; then
+    sed -n 's/.*"phase": "\([^"]*\)".*/\1/p' "$STATE_FILE" | head -n 1
+  fi
+}
+
+check_workflow() {
+  ensure_state_dir
+  local workflow
+  local phase
+  workflow="$(current_workflow)"
+  phase="$(current_phase)"
+
+  if [[ -z "$workflow" ]]; then
+    echo "ERROR: no active workflow. Start one with .agents/bin/workflow {design|implement|test|review|inspect}." >&2
+    exit 1
+  fi
+
+  case "$workflow" in
+    design)
+      [[ "$phase" == "interviewing" || "$phase" == "awaiting_plan_approval" || "$phase" == "approved" ]] || {
+        echo "ERROR: invalid design phase: $phase" >&2
+        exit 1
+      }
+      ;;
+    implement)
+      has_plan_approval || {
+        echo "ERROR: implement workflow has no approved plan." >&2
+        exit 1
+      }
+      ;;
+    test)
+      if [[ "$phase" == "writing_tests" || "$phase" == "validating_slice" ]] && [[ "$(approval_value MATRIX_APPROVED)" != "true" ]]; then
+        echo "ERROR: test writing requires approved test matrix." >&2
+        exit 1
+      fi
+      ;;
+  esac
+
+  echo "Workflow check passed: workflow=$workflow phase=$phase"
+}
+
+guard_edit() {
+  ensure_state_dir
+  local workflow
+  local phase
+  workflow="$(current_workflow)"
+  phase="$(current_phase)"
+
+  if [[ -z "$workflow" ]]; then
+    echo "ERROR: no active workflow. Run .agents/bin/workflow first." >&2
+    exit 1
+  fi
+
+  case "$workflow" in
+    design)
+      if [[ "${ALLOW_HARNESS_EDIT:-false}" == "true" ]]; then
+        echo "Edit guard passed for harness bootstrap: workflow=$workflow phase=$phase"
+        return 0
+      fi
+      echo "ERROR: design workflow forbids implementation edits. Write or revise implementation_plan.md only." >&2
+      exit 1
+      ;;
+    implement)
+      has_plan_approval || {
+        echo "ERROR: implement edits require approved implementation_plan.md." >&2
+        exit 1
+      }
+      if [[ "$phase" == "slicing" && "$(approval_value SLICE_APPROVED)" != "true" ]]; then
+        echo "ERROR: implement edits require approved slice. Run .agents/bin/workflow approve slice after user approval." >&2
+        exit 1
+      fi
+      ;;
+    test)
+      [[ "$(approval_value MATRIX_APPROVED)" == "true" ]] || {
+        echo "ERROR: test edits require approved test matrix. Run .agents/bin/workflow approve matrix after approval." >&2
+        exit 1
+      }
+      ;;
+    review)
+      [[ "$(approval_value REVIEW_FIXES_APPROVED)" == "true" ]] || {
+        echo "ERROR: review-driven edits require user approval. Run .agents/bin/workflow approve review-fixes after approval." >&2
+        exit 1
+      }
+      ;;
+    inspect)
+      echo "ERROR: inspect workflow is for QC and commit proposal, not code edits." >&2
+      exit 1
+      ;;
+  esac
+
+  echo "Edit guard passed: workflow=$workflow phase=$phase"
+}
+
+approve() {
+  local target="${1:-}"
+  local label="${2:-manual}"
+  ensure_state_dir
+
+  case "$target" in
+    plan)
+      set_approval PLAN_APPROVED true
+      set_approval PLAN_APPROVAL_LABEL "$label"
+      ;;
+    matrix)
+      set_approval MATRIX_APPROVED true
+      set_approval MATRIX_APPROVAL_LABEL "$label"
+      ;;
+    slice)
+      set_approval SLICE_APPROVED true
+      set_approval SLICE_APPROVAL_LABEL "$label"
+      ;;
+    review-fixes)
+      set_approval REVIEW_FIXES_APPROVED true
+      set_approval REVIEW_FIXES_APPROVAL_LABEL "$label"
+      ;;
+    commit)
+      set_approval COMMIT_APPROVED true
+      set_approval COMMIT_APPROVAL_LABEL "$label"
+      ;;
+    *)
+      echo "Usage: .agents/bin/workflow approve {plan|matrix|slice|review-fixes|commit} [label]" >&2
+      exit 2
+      ;;
+  esac
+
+  echo "Approval recorded: $target ($label)"
+  echo "approvals: $APPROVAL_FILE"
+}
+
+main() {
+  local command="${1:-}"
+
+  case "$command" in
+    start)
+      [[ $# -ge 2 ]] || {
+        usage
+        exit 2
+      }
+      start_workflow "$2"
+      ;;
+    design|implement|test|review|inspect)
+      start_workflow "$command"
+      ;;
+    status)
+      status
+      ;;
+    check)
+      check_workflow
+      ;;
+    guard)
+      [[ "${2:-}" == "edit" ]] || {
+        echo "Usage: .agents/bin/workflow guard edit" >&2
+        exit 2
+      }
+      guard_edit
+      ;;
+    approve)
+      shift
+      approve "$@"
+      ;;
+    *)
+      usage
+      exit 2
+      ;;
+  esac
+}
+
+main "$@"

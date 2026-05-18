@@ -1,0 +1,29 @@
+.DS_Store
+
+# Local environment and secrets
+.env
+.env.*
+!.env.example
+
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Airflow local state
+airflow.db
+airflow-webserver.pid
+standalone_admin_password.txt
+
+# Runtime logs mounted from Airflow containers
+logs/*
+!logs/.gitkeep
+
+# Local virtual environments
+.venv/
+venv/
