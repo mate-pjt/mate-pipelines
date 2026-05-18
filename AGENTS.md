@@ -41,6 +41,14 @@ After running the launcher:
 - `review`: inspect changed files with Airflow, data quality, reliability, security, and maintainability lenses.
 - `inspect`: run final QC gates and propose a conventional commit message.
 
+## Airflow Learning Contract
+
+- When the user is learning Airflow, follow `docs/study-method.md`.
+- The assistant explains concepts, architecture, low-level mechanics, commands, expected results, error diagnosis, Mate project application, interview talking points, and understanding-check questions.
+- The user runs Airflow installation, setup, UI checks, DAG triggers, and local commands directly.
+- Do not skip from concept to commands. Explain the full picture, component location, low-level behavior, code-level example, Mate application, interview answer, and check questions.
+- Prefer diagrams for Scheduler, Executor, Worker, Metadata DB, Broker, DAG Run, Task Instance, retry, backfill, and queue behavior.
+
 ## Project Rules
 
 - Before architecture-sensitive work, run `.agents/skills/pipeline-conventions-check/scripts/refresh-rules.sh`.
