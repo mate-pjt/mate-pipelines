@@ -6,13 +6,20 @@ status: approved
 
 `mate-pipelines`는 나라장터 입찰공고 원본 수집 1차 파이프라인에서 Airflow 쪽 책임을 맡는다.
 
-1차 목표는 의도적으로 작게 잡는다.
+1차 목표는 의도적으로 작게 잡되, Mate 서비스에 필요한 두 가지 수집 목적을 분리한다.
 
 ```text
-Airflow가 나라장터 입찰공고 목록 API를 호출한다
+전체/과거 데이터 수집:
+Airflow가 지정한 기간을 하루 단위 window로 쪼개 나라장터 입찰공고 목록 API를 호출한다
 -> Airflow가 원본 응답에 안정적인 메타데이터를 붙인다
 -> Airflow가 원본 payload를 mate-backend 내부 수집 API로 보낸다
 -> mate-backend가 JSONB 원본 저장과 도메인 테이블 정규화를 담당한다
+
+서비스 운영 증분 수집:
+Airflow가 30분마다 최근 30분 window를 계산해 나라장터 입찰공고 목록 API를 호출한다
+-> Airflow가 원본 응답에 안정적인 메타데이터를 붙인다
+-> Airflow가 원본 payload를 mate-backend 내부 수집 API로 보낸다
+-> mate-backend가 중복 원본과 도메인 공고를 idempotent하게 처리한다
 ```
 
 이 저장소는 Mate 도메인 정규화를 담당하지 않는다. 이 저장소의 책임은 오케스트레이션, 외부 API 수집, 재시도/백필, 원본 payload 전달이다.
@@ -30,7 +37,8 @@ Airflow가 나라장터 입찰공고 목록 API를 호출한다
 
 ### Airflow가 맡는 것
 
-- DAG 실행 주기와 수동 실행.
+- 전체/과거 데이터 수집용 수동 DAG 실행.
+- 서비스 운영 증분 수집용 30분 주기 DAG 실행.
 - 나라장터 OpenAPI 조회 구간 계산.
 - 목록 API pagination 처리.
 - 외부 HTTP 호출의 timeout, retry, 실패 처리.
@@ -51,67 +59,145 @@ Airflow가 나라장터 입찰공고 목록 API를 호출한다
 
 ```mermaid
 flowchart LR
-    DAG["daily_nara_bid_sync DAG"] --> WIN["build_query_window\n수집 시간 구간 계산"]
-    WIN --> COLLECT["collect_bid_notice_list\n나라장터 목록 API 호출"]
+    BACKFILL["nara_bid_backfill_sync DAG\nmanual only"] --> DAILY["build_daily_windows\n하루 단위 window 생성"]
+    INCR["nara_bid_incremental_sync DAG\n30분 주기"] --> INTERVAL["build_incremental_window\n30분 window 생성"]
+    DAILY --> PLAN["build_page_plan\npage 단위 계획"]
+    INTERVAL --> PLAN
+    PLAN --> COLLECT["collect_bid_notice_list\n나라장터 목록 API 호출"]
     COLLECT --> POST["post_source_payload_to_backend\nSpring internal API 전달"]
     POST --> API["mate-backend\nPOST /internal/v1/nara/source-payloads"]
     API --> RAW[("bid_notice_source_payloads\nJSONB 원본 저장")]
     API --> DOMAIN[("bid_notices\n도메인 정규화/upsert")]
 ```
 
-## 5. 첫 번째 DAG
+## 5. DAG 구성
 
-### DAG ID
-
-```text
-daily_nara_bid_sync
-```
-
-### 의미
-
-나라장터 공사 입찰공고 목록 원본을 주기적으로 수집해서, Mate 백엔드가 저장/정규화할 수 있도록 원본 batch를 전달하는 Airflow 작업 묶음이다.
-
-### 초기 실행 주기
-
-첫 로컬 개발 추천:
+### 5.1 `nara_bid_backfill_sync`
 
 ```text
-처음에는 manual 실행, 이후 daily schedule
+nara_bid_backfill_sync
 ```
 
-처음부터 실제 스케줄을 켜기보다 수동 실행을 먼저 지원한다. 이렇게 하면 학습, 디버깅, API quota 관리가 쉬워진다.
+전체/과거 데이터 수집용 DAG다.
 
-이후 추천 스케줄:
+역할:
+
+- 자동 실행하지 않는다.
+- 운영자 또는 개발자가 수동으로 실행한다.
+- 지정된 시작일과 종료일을 하루 단위 window로 쪼갠다.
+- 각 하루 window마다 pagination을 수행하고 page별 원본 payload를 backend로 보낸다.
+- 첫 전체 적재 추천 시작일은 `2024-01-01`이다.
+
+예시:
 
 ```text
-0 3 * * *
+2024-01-01 00:00~23:59
+2024-01-02 00:00~23:59
+...
+2026-06-13 00:00~23:59
 ```
 
-의미: 매일 KST 03:00에 실행한다. 대부분의 일 단위 공고 갱신이 어느 정도 정리된 뒤 수집한다는 의도다.
+### 5.2 `nara_bid_incremental_sync`
+
+```text
+nara_bid_incremental_sync
+```
+
+서비스 운영 증분 수집용 DAG다.
+
+역할:
+
+- 30분마다 자동 실행한다.
+- 하나의 DAG run은 하나의 30분 query window를 담당한다.
+- API 반영 지연을 고려해 운영 설정으로 overlap minutes를 둘 수 있다.
+- backend는 같은 공고가 여러 window에서 반복 수집되어도 source identity와 request metadata 기준으로 idempotent하게 처리한다.
+
+초기 추천 스케줄:
+
+```text
+*/30 * * * *
+```
+
+의미: 매 30분마다 실행한다.
+
+초기 window 정책:
+
+```text
+10:00 실행 -> 09:30~09:59 조회
+10:30 실행 -> 10:00~10:29 조회
+11:00 실행 -> 10:30~10:59 조회
+```
+
+운영에서 source API 반영 지연이 확인되면 `NARA_INCREMENTAL_OVERLAP_MINUTES`를 5~10분으로 설정해 겹친 window를 조회한다.
 
 ## 6. Task 목록
 
-### 6.1 `build_query_window`
+### 6.1 `build_daily_windows`
 
-하나의 DAG run이 담당할 나라장터 API 조회 구간을 계산한다.
+`nara_bid_backfill_sync`가 전체/과거 데이터 수집을 위해 사용할 하루 단위 query window 목록을 만든다.
+
+입력 예시:
+
+```json
+{
+  "startDate": "2024-01-01",
+  "endDate": "2026-06-13"
+}
+```
+
+출력 예시:
+
+```json
+[
+  {
+    "collectionMode": "BACKFILL",
+    "inqryBgnDt": "202401010000",
+    "inqryEndDt": "202401012359",
+    "windowStart": "2024-01-01T00:00:00+09:00",
+    "windowEnd": "2024-01-01T23:59:59+09:00"
+  }
+]
+```
+
+### 6.2 `build_incremental_window`
+
+`nara_bid_incremental_sync`의 하나의 DAG run이 담당할 30분 query window를 계산한다.
 
 출력 예시:
 
 ```json
 {
-  "inqryBgnDt": "202605190000",
-  "inqryEndDt": "202605192359",
-  "windowDate": "2026-05-19"
+  "collectionMode": "INCREMENTAL",
+  "inqryBgnDt": "202606131000",
+  "inqryEndDt": "202606131029",
+  "windowStart": "2026-06-13T10:00:00+09:00",
+  "windowEnd": "2026-06-13T10:29:59+09:00"
 }
 ```
 
 메모:
 
 - 로컬 수동 테스트에서는 날짜를 설정할 수 있어야 한다.
-- 매일 스케줄 실행에서는 Airflow logical date 기준으로 결정적이어야 한다.
+- 30분 스케줄 실행에서는 Airflow logical date 기준으로 결정적이어야 한다.
 - 업무 기준 timezone은 KST를 사용한다.
+- overlap을 쓰더라도 같은 logical date와 같은 설정은 같은 window를 만들어야 한다.
 
-### 6.2 `collect_bid_notice_list`
+### 6.3 `build_page_plan`
+
+첫 page 응답의 total count를 기준으로 page별 수집 계획을 만든다.
+
+page plan은 아래 값을 포함한다.
+
+```text
+collectionMode
+operation
+inqryBgnDt
+inqryEndDt
+pageNo
+numOfRows
+```
+
+### 6.4 `collect_bid_notice_list`
 
 나라장터 공사 입찰공고 목록 API를 호출한다.
 
@@ -131,7 +217,7 @@ GET_BID_PBLANC_LIST_INFO_CNSTWK
 
 이 task는 예산, 입찰 방식, 지역, 업종 같은 Mate 도메인 필드를 파싱하지 않는다. 그 책임은 mate-backend에 있다.
 
-### 6.3 `post_source_payload_to_backend`
+### 6.5 `post_source_payload_to_backend`
 
 나라장터 응답 한 page를 메타데이터와 함께 감싸서 mate-backend로 보낸다.
 
@@ -158,11 +244,12 @@ POST /internal/v1/nara/source-payloads
 {
   "source": "NARA",
   "operation": "GET_BID_PBLANC_LIST_INFO_CNSTWK",
-  "requestKey": "NARA:GET_BID_PBLANC_LIST_INFO_CNSTWK:2026-05-19:page=1:rows=100",
+  "collectionMode": "INCREMENTAL",
+  "requestKey": "NARA:GET_BID_PBLANC_LIST_INFO_CNSTWK:from=202606131000:to=202606131029:page=1:rows=100",
   "requestParams": {
     "inqryDiv": "1",
-    "inqryBgnDt": "202605190000",
-    "inqryEndDt": "202605192359",
+    "inqryBgnDt": "202606131000",
+    "inqryEndDt": "202606131029",
     "pageNo": 1,
     "numOfRows": 100
   },
@@ -172,7 +259,7 @@ POST /internal/v1/nara/source-payloads
       "body": {}
     }
   },
-  "fetchedAt": "2026-05-19T03:00:00"
+  "fetchedAt": "2026-06-13T10:30:05+09:00"
 }
 ```
 
@@ -183,7 +270,7 @@ POST /internal/v1/nara/source-payloads
 ```json
 {
   "id": 123,
-  "requestKey": "NARA:GET_BID_PBLANC_LIST_INFO_CNSTWK:2026-05-19:page=1:rows=100",
+  "requestKey": "NARA:GET_BID_PBLANC_LIST_INFO_CNSTWK:from=202606131000:to=202606131029:page=1:rows=100",
   "status": "RECEIVED",
   "duplicate": false
 }
@@ -194,7 +281,7 @@ POST /internal/v1/nara/source-payloads
 ```json
 {
   "id": 123,
-  "requestKey": "NARA:GET_BID_PBLANC_LIST_INFO_CNSTWK:2026-05-19:page=1:rows=100",
+  "requestKey": "NARA:GET_BID_PBLANC_LIST_INFO_CNSTWK:from=202606131000:to=202606131029:page=1:rows=100",
   "status": "RECEIVED",
   "duplicate": true
 }
@@ -209,21 +296,22 @@ Airflow는 두 응답 모두 성공으로 다룬다.
 추천 형식:
 
 ```text
-NARA:{operation}:{windowDate}:page={pageNo}:rows={numOfRows}
+NARA:{operation}:from={inqryBgnDt}:to={inqryEndDt}:page={pageNo}:rows={numOfRows}
 ```
 
 예시:
 
 ```text
-NARA:GET_BID_PBLANC_LIST_INFO_CNSTWK:2026-05-19:page=1:rows=100
+NARA:GET_BID_PBLANC_LIST_INFO_CNSTWK:from=202606131000:to=202606131029:page=1:rows=100
 ```
 
 성질:
 
-- 같은 source operation, 같은 window, 같은 page, 같은 row count는 같은 key를 만들어야 한다.
+- 같은 source operation, 같은 시작/종료 조회 시각, 같은 page, 같은 row count는 같은 key를 만들어야 한다.
 - Airflow task retry는 같은 key를 재사용해야 한다.
-- 같은 날짜 backfill은 같은 key를 재사용해야 한다.
-- 조회 구간이나 page number가 바뀌면 다른 key가 만들어져야 한다.
+- 같은 날짜 backfill은 같은 하루 window key를 재사용해야 한다.
+- 같은 30분 증분 수집 retry는 같은 30분 window key를 재사용해야 한다.
+- 조회 시작/종료 시각, page number, row count 중 하나라도 바뀌면 다른 key가 만들어져야 한다.
 
 ## 9. 설정
 
@@ -241,6 +329,9 @@ MATE_BACKEND_BASE_URL
 ```text
 NARA_BID_NOTICE_LIST_URL
 NARA_NUM_OF_ROWS
+NARA_BACKFILL_START_DATE
+NARA_INCREMENTAL_WINDOW_MINUTES
+NARA_INCREMENTAL_OVERLAP_MINUTES
 NARA_HTTP_TIMEOUT_SECONDS
 MATE_BACKEND_INGESTION_TOKEN
 MATE_BACKEND_HTTP_TIMEOUT_SECONDS
@@ -250,6 +341,9 @@ MATE_BACKEND_HTTP_TIMEOUT_SECONDS
 
 - `MATE_BACKEND_BASE_URL`: `http://host.docker.internal:8080`
 - `NARA_NUM_OF_ROWS`: `100`
+- `NARA_BACKFILL_START_DATE`: `2024-01-01`
+- `NARA_INCREMENTAL_WINDOW_MINUTES`: `30`
+- `NARA_INCREMENTAL_OVERLAP_MINUTES`: `0`
 - HTTP timeout: `10` seconds
 
 Airflow가 Docker Desktop이 아닌 Linux Docker에서 실행되면 `host.docker.internal`을 쓰기 위해 별도 Docker 설정 또는 compose network alias가 필요할 수 있다.
@@ -266,13 +360,27 @@ Airflow가 Docker Desktop이 아닌 Linux Docker에서 실행되면 `host.docker
 
 ### Backfill
 
-Backfill은 date/page별 안정적인 `requestKey` 덕분에 안전해야 한다.
+Backfill은 하루 window/page별 안정적인 `requestKey` 덕분에 안전해야 한다.
 
 예시:
 
 ```text
 2026-05-01 backfill
--> 같은 window
+-> from=202605010000
+-> to=202605012359
+-> 같은 page numbers
+-> 같은 request keys
+-> backend가 기존 payload를 deduplicate
+```
+
+Incremental retry도 30분 window/page별 안정적인 `requestKey` 덕분에 안전해야 한다.
+
+예시:
+
+```text
+2026-06-13 10:30 incremental retry
+-> from=202606131000
+-> to=202606131029
 -> 같은 page numbers
 -> 같은 request keys
 -> backend가 기존 payload를 deduplicate
@@ -293,7 +401,7 @@ Pagination은 page 단위 retry와 idempotency가 유지되도록 명시적으�
 - 첫 구현은 `numOfRows=100`을 기본값으로 사용한다.
 - 첫 page 응답에서 source API의 total count 값을 읽어 전체 page plan을 만든다.
 - total count가 없거나 파싱할 수 없으면 명시적으로 실패시킨다. 조용히 한 page만 수집하지 않는다.
-- page plan은 `pageNo`, `numOfRows`, `windowDate`, `operation`을 포함한다.
+- page plan은 `pageNo`, `numOfRows`, `inqryBgnDt`, `inqryEndDt`, `collectionMode`, `operation`을 포함한다.
 - 각 page는 독립적인 수집/전송 단위가 되어야 한다.
 - 각 page의 backend handoff는 canonical `requestKey`를 사용한다.
 - 같은 page retry는 같은 `requestKey`를 재사용한다.
@@ -307,9 +415,11 @@ Pagination은 page 단위 retry와 idempotency가 유지되도록 명시적으�
 
 ```text
 operation
-window_date
+collection_mode
 inqry_bgn_dt
 inqry_end_dt
+window_start
+window_end
 page_no
 num_of_rows
 request_key
@@ -332,10 +442,11 @@ elapsed_ms
 1. `mate-backend` PostgreSQL과 Spring Boot를 실행한다.
 2. backend internal ingestion endpoint가 사용 가능한지 확인한다.
 3. `mate-pipelines`에서 local Airflow를 실행한다.
-4. Airflow UI에서 `daily_nara_bid_sync`가 로딩되는지 확인한다.
-5. 작은 날짜 구간 또는 고정 테스트 날짜로 DAG를 수동 실행한다.
-6. backend가 raw payload를 받았는지 확인한다.
-7. `bid_notice_source_payloads`에 payload가 저장되었는지 확인한다.
+4. Airflow UI에서 `nara_bid_backfill_sync`와 `nara_bid_incremental_sync`가 로딩되는지 확인한다.
+5. `nara_bid_backfill_sync`를 작은 날짜 구간으로 수동 실행한다.
+6. `nara_bid_incremental_sync`를 고정 테스트 시각으로 수동 실행한다.
+7. backend가 raw payload를 받았는지 확인한다.
+8. `bid_notice_source_payloads`에 payload가 저장되었는지 확인한다.
 
 ## 13. 테스트 계획
 
@@ -345,7 +456,8 @@ elapsed_ms
 
 - DAG import test: DAG가 import 시점에 외부 API를 호출하지 않고 로딩되는지 확인.
 - DAG shape test: 기대하는 task id와 dependency가 있는지 확인.
-- Request key test: 같은 입력이 같은 key를 만드는지 확인.
+- Request key test: 같은 from/to/page/rows 입력이 같은 key를 만드는지 확인.
+- Window test: backfill 하루 window와 incremental 30분 window가 KST 기준으로 계산되는지 확인.
 - Nara client test: 성공, 빈 응답, API error, timeout.
 - Backend client test: accepted payload, duplicate success, rejection, timeout.
 - Payload wrapping test: 나라장터 응답이 backend request 형식으로 변환되는지 확인.
@@ -375,7 +487,8 @@ Test handoff:
 
 목표:
 
-- 외부 API 호출이 없는 `daily_nara_bid_sync` DAG skeleton과 task placeholder를 추가한다.
+- 외부 API 호출이 없는 나라장터 수집 DAG skeleton과 task placeholder를 추가한다.
+- 서비스 기준 최종 DAG는 `nara_bid_backfill_sync`, `nara_bid_incremental_sync` 두 개다.
 
 기대 결과:
 
@@ -392,16 +505,18 @@ Test handoff:
 목표:
 
 - KST query window와 `requestKey` 생성을 위한 순수 Python 함수를 추가한다.
+- backfill용 하루 window와 운영 증분용 30분 window를 모두 지원한다.
 
 기대 결과:
 
-- 같은 logical date/page는 안정적인 request key를 만든다.
+- 같은 from/to/page/rows는 안정적인 request key를 만든다.
+- 전체 적재용 하루 window와 운영 증분용 30분 window가 구분된다.
 
 Test handoff:
 
 - window formatting test.
 - stable request key test.
-- 다른 page/date가 다른 request key를 만드는지 확인.
+- 다른 page/from/to/rows가 다른 request key를 만드는지 확인.
 
 ### Slice P4. Nara API Client
 
@@ -444,16 +559,20 @@ Test handoff:
 목표:
 
 - request window, Nara client, payload wrapping, backend client를 DAG에 연결한다.
+- backfill DAG는 수동 날짜 범위를 하루 단위로 처리한다.
+- incremental DAG는 30분 window를 처리한다.
 
 기대 결과:
 
-- 수동 DAG run으로 특정 날짜/page range를 수집하고 raw payload를 backend로 전달할 수 있다.
+- 수동 backfill DAG run으로 특정 날짜/page range를 수집하고 raw payload를 backend로 전달할 수 있다.
+- 수동 incremental DAG run으로 특정 30분 window를 수집하고 raw payload를 backend로 전달할 수 있다.
 
 Test handoff:
 
 - DAG task dependency test.
 - mocked end-to-end task function test.
 - backend failure가 task failure가 되는지 확인.
+- backfill과 incremental이 같은 request key builder 규칙을 사용하는지 확인.
 
 ### Slice P7. Local Runbook
 
@@ -477,8 +596,9 @@ Test handoff:
 - 정확한 나라장터 목록 API URL과 operation path.
 - backend internal API가 첫날부터 token을 요구할지 여부.
 - 첫 로컬 DAG가 실제 나라장터 API를 호출할지, fixture/mock부터 사용할지 여부.
-- Airflow 로컬 실행 방식: 공식 Docker Compose quickstart 스타일 또는 custom minimal compose.
-- 초기 schedule: manual-only first, 이후 daily schedule.
+- 전체 적재 시작일은 1차로 `2024-01-01`을 사용한다. 더 과거 데이터가 필요하면 별도 backfill 범위로 확장한다.
+- 운영 증분 수집은 30분마다 실행한다.
+- 운영 overlap은 초기값 `0`분으로 두고, source API 반영 지연이 확인되면 5~10분으로 조정한다.
 
 ## 16. 승인 게이트
 
