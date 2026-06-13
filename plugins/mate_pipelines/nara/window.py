@@ -68,7 +68,7 @@ def build_incremental_window(
 ) -> dict[str, str]:
     logical_kst = logical_date.in_timezone(KST)
 
-    window_end = logical_kst.subtract(minutes=1)
+    window_end = logical_kst.subtract(seconds=1)
     window_start = logical_kst.subtract(minutes=window_minutes + overlap_minutes)
 
     return _build_query_window(CollectionMode.INCREMENTAL, window_start, window_end)
