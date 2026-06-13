@@ -15,7 +15,7 @@ with DAG(
     schedule=None,
     catchup=False,
     default_args=DEFAULT_ARGS,
-    tags=["mate", "nara", "bid-notice"],
+    tags={"mate", "nara", "bid-notice"},
 ) as dag:
     @task(task_id="build_query_window")
     def build_query_window() -> dict[str, str]:
