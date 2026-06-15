@@ -95,7 +95,7 @@
 
 ## Slice 5. Backend ingestion client
 
-- 상태: 예정
+- 상태: 완료
 - 유형: AFK
 - 선행 조건: Slice 3
 - 목표: raw payload batch를 `mate-backend` internal ingestion API로 보내는 client를 만든다.
@@ -107,6 +107,12 @@
   - `plugins/mate_pipelines/backend/__init__.py`
   - `plugins/mate_pipelines/backend/client.py`
   - 필요하면 공통 config 모듈
+- 구현 메모:
+  - `build_source_payload_request`는 backend internal API에 보낼 raw source payload request body를 만든다.
+  - `post_source_payload_to_backend`는 configurable endpoint URL로 `POST` 요청을 보낸다.
+  - HTTP `4xx`/`5xx`는 `raise_for_status`로 실패 처리한다.
+  - backend 응답의 `status`가 `RECEIVED`면 성공으로 보고, `duplicate: true`도 idempotent success로 유지한다.
+  - backend 응답 `requestKey`가 요청 `requestKey`와 다르면 `BackendIngestionError`로 실패시킨다.
 - 테스트 workflow에 넘길 확인 포인트:
   - accepted response test.
   - duplicate response test.
