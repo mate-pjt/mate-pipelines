@@ -121,7 +121,7 @@
 
 ## Slice 6. DAG 재정렬
 
-- 상태: 예정
+- 상태: 완료
 - 유형: HITL
 - 선행 조건: Slice 3
 - 목표: 기존 `daily_nara_bid_sync` skeleton을 새 서비스 수집 구조에 맞게 정리한다.
@@ -137,6 +137,8 @@
   - backfill DAG는 manual-only로 시작한다.
   - incremental DAG는 최종적으로 30분 schedule을 사용한다.
   - 처음 연결 전에는 placeholder task로 DAG shape부터 안전하게 확인한다.
+  - `daily_nara_bid_sync` 연습용 DAG는 제거하고, `nara_bid_backfill_sync`와 `nara_bid_incremental_sync`로 분리한다.
+  - DAG 파일에는 Airflow 학습과 구조 파악을 돕기 위한 task 역할 주석을 남긴다.
 - 테스트 workflow에 넘길 확인 포인트:
   - DAG import test.
   - backfill DAG shape test.
