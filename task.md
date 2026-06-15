@@ -50,8 +50,8 @@
 - 확인 가능해지는 것:
   - 전체/과거 데이터 수집용 하루 window를 만들 수 있다.
   - 서비스 운영 증분 수집용 30분 window를 만들 수 있다.
-  - 같은 `operation`, `inqryBgnDt`, `inqryEndDt`, `pageNo`, `numOfRows`는 같은 `requestKey`를 만든다.
-  - 조회 시작/종료 시각, page, row count가 달라지면 다른 `requestKey`를 만든다.
+  - 같은 `operation`, `inqryDiv`, `inqryBgnDt`, `inqryEndDt`, `pageNo`, `numOfRows`는 같은 `requestKey`를 만든다.
+  - 조회구분, 조회 시작/종료 시각, page, row count가 달라지면 다른 `requestKey`를 만든다.
 - 주로 건드릴 파일:
   - `plugins/mate_pipelines/__init__.py`
   - `plugins/mate_pipelines/nara/__init__.py`
@@ -60,16 +60,16 @@
 - 구현 메모:
   - `build_daily_windows`는 backfill 날짜 범위를 하루 단위 window 목록으로 바꾼다.
   - `build_incremental_window`는 Airflow logical date 기준 직전 30분 window를 만든다.
-  - `build_request_key`는 `NARA:{operation}:from={inqryBgnDt}:to={inqryEndDt}:page={pageNo}:rows={numOfRows}` 형식을 사용한다.
+  - `build_request_key`는 `NARA:{operation}:div={inqryDiv}:from={inqryBgnDt}:to={inqryEndDt}:page={pageNo}:rows={numOfRows}` 형식을 사용한다.
 - 테스트 workflow에 넘길 확인 포인트:
   - 하루 window formatting test.
   - 30분 incremental window formatting test.
   - stable request key test.
-  - page/from/to/rows 변경 시 key가 달라지는지 확인.
+  - div/page/from/to/rows 변경 시 key가 달라지는지 확인.
 
 ## Slice 4. 나라장터 API client
 
-- 상태: 예정
+- 상태: 완료
 - 유형: AFK
 - 선행 조건: Slice 3
 - 목표: 나라장터 공사 입찰공고 목록 API를 한 page 호출하는 작은 client를 만든다.
@@ -78,9 +78,15 @@
   - client가 명시적인 timeout을 사용한다.
   - 재시도 가능한 실패가 예외로 드러난다.
   - 원본 JSON 응답이 보존된다.
+  - 운영 증분 수집에서 사용할 등록일시 기준(`inqryDiv=1`)과 변경일시 기준(`inqryDiv=3`) 요청을 모두 만들 수 있다.
 - 주로 건드릴 파일:
   - `plugins/mate_pipelines/nara/client.py`
   - 필요하면 공통 config 모듈
+- 구현 메모:
+  - `InqryDiv`는 공식 문서의 조회구분 값(`1`, `2`, `3`)을 `StrEnum`으로 표현한다.
+  - `build_bid_notice_list_params`는 나라장터 요청 parameter dict를 만든다.
+  - `fetch_bid_notice_list_page`는 명시적인 timeout으로 한 page를 호출하고 원본 JSON을 반환한다.
+  - HTTP 오류는 `raise_for_status`로 드러내고, API 내부 실패 응답은 `NaraApiError`로 드러낸다.
 - 테스트 workflow에 넘길 확인 포인트:
   - 성공 응답 mock test.
   - timeout mock test.
