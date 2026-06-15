@@ -17,6 +17,7 @@ Airflow가 지정한 기간을 하루 단위 window로 쪼개 나라장터 입�
 
 서비스 운영 증분 수집:
 Airflow가 30분마다 최근 30분 window를 계산해 나라장터 입찰공고 목록 API를 호출한다
+-> 같은 window에 대해 등록일시 기준(`inqryDiv=1`)과 변경일시 기준(`inqryDiv=3`)을 모두 조회한다
 -> Airflow가 원본 응답에 안정적인 메타데이터를 붙인다
 -> Airflow가 원본 payload를 mate-backend 내부 수집 API로 보낸다
 -> mate-backend가 중복 원본과 도메인 공고를 idempotent하게 처리한다
@@ -109,6 +110,7 @@ nara_bid_incremental_sync
 
 - 30분마다 자동 실행한다.
 - 하나의 DAG run은 하나의 30분 query window를 담당한다.
+- 하나의 30분 query window 안에서 `inqryDiv=1` 등록일시 기준 조회와 `inqryDiv=3` 변경일시 기준 조회를 모두 수행한다.
 - API 반영 지연을 고려해 운영 설정으로 overlap minutes를 둘 수 있다.
 - backend는 같은 공고가 여러 window에서 반복 수집되어도 source identity와 request metadata 기준으로 idempotent하게 처리한다.
 
@@ -191,6 +193,7 @@ page plan은 아래 값을 포함한다.
 ```text
 collectionMode
 operation
+inqryDiv
 inqryBgnDt
 inqryEndDt
 pageNo
@@ -245,7 +248,7 @@ POST /internal/v1/nara/source-payloads
   "source": "NARA",
   "operation": "GET_BID_PBLANC_LIST_INFO_CNSTWK",
   "collectionMode": "INCREMENTAL",
-  "requestKey": "NARA:GET_BID_PBLANC_LIST_INFO_CNSTWK:from=202606131000:to=202606131029:page=1:rows=100",
+  "requestKey": "NARA:GET_BID_PBLANC_LIST_INFO_CNSTWK:div=1:from=202606131000:to=202606131029:page=1:rows=100",
   "requestParams": {
     "inqryDiv": "1",
     "inqryBgnDt": "202606131000",
@@ -270,7 +273,7 @@ POST /internal/v1/nara/source-payloads
 ```json
 {
   "id": 123,
-  "requestKey": "NARA:GET_BID_PBLANC_LIST_INFO_CNSTWK:from=202606131000:to=202606131029:page=1:rows=100",
+  "requestKey": "NARA:GET_BID_PBLANC_LIST_INFO_CNSTWK:div=1:from=202606131000:to=202606131029:page=1:rows=100",
   "status": "RECEIVED",
   "duplicate": false
 }
@@ -281,7 +284,7 @@ POST /internal/v1/nara/source-payloads
 ```json
 {
   "id": 123,
-  "requestKey": "NARA:GET_BID_PBLANC_LIST_INFO_CNSTWK:from=202606131000:to=202606131029:page=1:rows=100",
+  "requestKey": "NARA:GET_BID_PBLANC_LIST_INFO_CNSTWK:div=1:from=202606131000:to=202606131029:page=1:rows=100",
   "status": "RECEIVED",
   "duplicate": true
 }
@@ -296,22 +299,41 @@ Airflow는 두 응답 모두 성공으로 다룬다.
 추천 형식:
 
 ```text
-NARA:{operation}:from={inqryBgnDt}:to={inqryEndDt}:page={pageNo}:rows={numOfRows}
+NARA:{operation}:div={inqryDiv}:from={inqryBgnDt}:to={inqryEndDt}:page={pageNo}:rows={numOfRows}
 ```
 
 예시:
 
 ```text
-NARA:GET_BID_PBLANC_LIST_INFO_CNSTWK:from=202606131000:to=202606131029:page=1:rows=100
+NARA:GET_BID_PBLANC_LIST_INFO_CNSTWK:div=1:from=202606131000:to=202606131029:page=1:rows=100
 ```
 
 성질:
 
-- 같은 source operation, 같은 시작/종료 조회 시각, 같은 page, 같은 row count는 같은 key를 만들어야 한다.
+- 같은 source operation, 같은 조회구분, 같은 시작/종료 조회 시각, 같은 page, 같은 row count는 같은 key를 만들어야 한다.
 - Airflow task retry는 같은 key를 재사용해야 한다.
 - 같은 날짜 backfill은 같은 하루 window key를 재사용해야 한다.
 - 같은 30분 증분 수집 retry는 같은 30분 window key를 재사용해야 한다.
-- 조회 시작/종료 시각, page number, row count 중 하나라도 바뀌면 다른 key가 만들어져야 한다.
+- 조회구분, 조회 시작/종료 시각, page number, row count 중 하나라도 바뀌면 다른 key가 만들어져야 한다.
+
+### `inqryDiv` 조회구분
+
+공식 참고 문서 기준 `getBidPblancListInfoCnstwk`의 `inqryDiv` 의미는 아래와 같다.
+
+```text
+1: 등록일시
+2: 입찰공고번호
+3: 변경일시
+```
+
+Mate 운영 증분 수집은 신규 공고와 수정 공고를 모두 반영해야 하므로 같은 30분 window에 대해 `inqryDiv=1`과 `inqryDiv=3`을 모두 조회한다.
+
+```text
+inqryDiv=1 -> 해당 window에 등록된 신규 공고 수집
+inqryDiv=3 -> 해당 window에 변경된 기존 공고 수집
+```
+
+`inqryDiv=2`는 입찰공고번호 직접 조회용이므로 30분 window 기반 증분 수집의 기본 경로에서는 사용하지 않는다.
 
 ## 9. 설정
 
@@ -379,6 +401,7 @@ Incremental retry도 30분 window/page별 안정적인 `requestKey` 덕분에 �
 
 ```text
 2026-06-13 10:30 incremental retry
+-> div=1 또는 div=3
 -> from=202606131000
 -> to=202606131029
 -> 같은 page numbers
@@ -401,7 +424,7 @@ Pagination은 page 단위 retry와 idempotency가 유지되도록 명시적으�
 - 첫 구현은 `numOfRows=100`을 기본값으로 사용한다.
 - 첫 page 응답에서 source API의 total count 값을 읽어 전체 page plan을 만든다.
 - total count가 없거나 파싱할 수 없으면 명시적으로 실패시킨다. 조용히 한 page만 수집하지 않는다.
-- page plan은 `pageNo`, `numOfRows`, `inqryBgnDt`, `inqryEndDt`, `collectionMode`, `operation`을 포함한다.
+- page plan은 `pageNo`, `numOfRows`, `inqryDiv`, `inqryBgnDt`, `inqryEndDt`, `collectionMode`, `operation`을 포함한다.
 - 각 page는 독립적인 수집/전송 단위가 되어야 한다.
 - 각 page의 backend handoff는 canonical `requestKey`를 사용한다.
 - 같은 page retry는 같은 `requestKey`를 재사용한다.
@@ -416,6 +439,7 @@ Pagination은 page 단위 retry와 idempotency가 유지되도록 명시적으�
 ```text
 operation
 collection_mode
+inqry_div
 inqry_bgn_dt
 inqry_end_dt
 window_start
@@ -456,7 +480,7 @@ elapsed_ms
 
 - DAG import test: DAG가 import 시점에 외부 API를 호출하지 않고 로딩되는지 확인.
 - DAG shape test: 기대하는 task id와 dependency가 있는지 확인.
-- Request key test: 같은 from/to/page/rows 입력이 같은 key를 만드는지 확인.
+- Request key test: 같은 div/from/to/page/rows 입력이 같은 key를 만드는지 확인.
 - Window test: backfill 하루 window와 incremental 30분 window가 KST 기준으로 계산되는지 확인.
 - Nara client test: 성공, 빈 응답, API error, timeout.
 - Backend client test: accepted payload, duplicate success, rejection, timeout.
@@ -509,14 +533,14 @@ Test handoff:
 
 기대 결과:
 
-- 같은 from/to/page/rows는 안정적인 request key를 만든다.
+- 같은 div/from/to/page/rows는 안정적인 request key를 만든다.
 - 전체 적재용 하루 window와 운영 증분용 30분 window가 구분된다.
 
 Test handoff:
 
 - window formatting test.
 - stable request key test.
-- 다른 page/from/to/rows가 다른 request key를 만드는지 확인.
+- 다른 div/page/from/to/rows가 다른 request key를 만드는지 확인.
 
 ### Slice P4. Nara API Client
 
@@ -528,6 +552,7 @@ Test handoff:
 
 - client가 timeout과 명시적 parameter를 사용해 한 page를 요청할 수 있다.
 - retry 가능한 실패는 예외로 드러난다.
+- 운영 incremental에서 사용할 `inqryDiv=1`, `inqryDiv=3` 요청을 모두 만들 수 있다.
 
 Test handoff:
 
