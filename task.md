@@ -147,7 +147,7 @@
 
 ## Slice 7. 최소 end-to-end DAG 연결
 
-- 상태: 예정
+- 상태: 완료
 - 유형: HITL
 - 선행 조건: Slice 3, Slice 4, Slice 5, Slice 6
 - 목표: 조회 기간, 나라장터 client, payload wrapping, backend ingestion을 DAG에 연결한다.
@@ -160,6 +160,11 @@
   - `dags/nara_bid_incremental_sync.py`
   - `plugins/mate_pipelines/nara/*`
   - `plugins/mate_pipelines/backend/*`
+- 구현 메모:
+  - backfill DAG는 첫 번째 하루 window의 page 1을 수집해 backend로 전송한다.
+  - incremental DAG는 같은 30분 window에 대해 `inqryDiv=1`, `inqryDiv=3` page 1을 각각 수집해 backend로 전송한다.
+  - `NARA_SERVICE_KEY`와 `MATE_BACKEND_INGESTION_TOKEN`은 task 실행 중 환경변수에서 읽고 XCom으로 넘기지 않는다.
+  - source API request metadata에는 `serviceKey`를 포함하지 않는다.
 - 테스트 workflow에 넘길 확인 포인트:
   - DAG task dependency test.
   - mocked end-to-end task function test.

@@ -1,10 +1,27 @@
 import pendulum
 
 from airflow.sdk import DAG, get_current_context, task
+from mate_pipelines.backend.client import post_source_payload_to_backend
+from mate_pipelines.nara.client import InqryDiv
+from mate_pipelines.nara.payloads import (
+    BID_NOTICE_LIST_ENDPOINT_PATH,
+    DEFAULT_BID_NOTICE_LIST_URL,
+    collect_bid_notice_source_payload,
+)
 from mate_pipelines.nara.window import build_daily_windows
+from mate_pipelines.runtime_config import (
+    get_env,
+    get_env_int,
+    get_optional_env,
+    get_required_env,
+    join_url,
+)
 
 
 KST = "Asia/Seoul"
+DEFAULT_NUM_OF_ROWS = 100
+DEFAULT_PAGE_NO = 1
+DEFAULT_TIMEOUT_SECONDS = 10
 
 DEFAULT_ARGS = {
     "owner": "mate-pipelines",
@@ -14,10 +31,11 @@ DEFAULT_ARGS = {
 
 # 이 DAG는 과거/전체 데이터를 채우기 위한 수동 실행용 DAG다.
 # 예를 들어 2024-01-01부터 오늘까지의 공고 원본을 하루 단위로 다시 수집할 때 사용한다.
-# Slice 6에서는 외부 API를 아직 호출하지 않고, "어떤 window들을 처리할지"만 계산하는 구조를 만든다.
+# 현재 최소 구현은 한 번의 수동 실행에서 첫 번째 하루 window의 page 1만 수집한다.
+# 이후 pagination과 dynamic task mapping을 붙이면 여러 날짜/page를 같은 흐름으로 확장할 수 있다.
 with DAG(
     dag_id="nara_bid_backfill_sync",
-    description="Build manual backfill windows for Nara bid notice source payload collection.",
+    description="Collect one manual backfill page from Nara bid notice API and send it to mate-backend.",
     start_date=pendulum.datetime(2026, 1, 1, tz=KST),
     schedule=None,
     catchup=False,
@@ -25,6 +43,8 @@ with DAG(
     params={
         "start_date": "2024-01-01",
         "end_date": "2024-01-01",
+        "page_no": DEFAULT_PAGE_NO,
+        "inqry_div": InqryDiv.REGISTERED_AT.value,
     },
     tags=["mate", "nara", "bid-notice", "backfill"],
 ) as dag:
@@ -38,7 +58,7 @@ with DAG(
         end_date = params["end_date"]
 
         # build_daily_windows는 날짜 범위를 나라장터 조회용 하루 window 목록으로 바꾼다.
-        # 실제 API 호출은 다음 slice에서 이 window들을 page 단위 task로 연결하면서 붙인다.
+        # 최소 연결 단계에서는 첫 번째 window만 선택하고, 이후 slice에서 여러 날짜 fan-out으로 확장한다.
         windows = build_daily_windows(start_date=start_date, end_date=end_date)
 
         return {
@@ -50,15 +70,52 @@ with DAG(
             "lastWindow": windows[-1] if windows else None,
         }
 
-    @task(task_id="summarize_backfill_plan")
-    def summarize_backfill_plan(window_plan: dict[str, object]) -> dict[str, object]:
-        # 지금 단계에서는 backend 전송 대신 plan summary만 반환한다.
-        # 이렇게 하면 Airflow UI에서 backfill DAG의 입력/출력 흐름을 안전하게 확인할 수 있다.
-        return {
-            "collectionMode": window_plan["collectionMode"],
-            "windowCount": window_plan["windowCount"],
-            "readyForCollection": True,
-        }
+    @task(task_id="select_backfill_window")
+    def select_backfill_window(window_plan: dict[str, object]) -> dict[str, str]:
+        # 현재는 전체 날짜 범위 중 첫 번째 하루만 실제 수집한다.
+        # 여러 날짜를 한 번에 처리하는 dynamic task mapping은 pagination과 함께 다음 단계에서 확장한다.
+        first_window = window_plan["firstWindow"]
+        if not isinstance(first_window, dict):
+            raise ValueError("Backfill window plan does not contain a first window")
+
+        return first_window
+
+    @task(task_id="collect_bid_notice_page")
+    def collect_bid_notice_page(query_window: dict[str, str]) -> dict[str, object]:
+        # 나라장터 service key는 비밀값이므로 XCom으로 넘기지 않고 task 실행 중 환경변수에서 직접 읽는다.
+        # 이 task의 반환값은 backend로 보낼 source payload request body다.
+        context = get_current_context()
+        params = context["params"]
+
+        return collect_bid_notice_source_payload(
+            nara_base_url=get_env("NARA_BID_NOTICE_LIST_URL", DEFAULT_BID_NOTICE_LIST_URL),
+            service_key=get_required_env("NARA_SERVICE_KEY"),
+            query_window=query_window,
+            page_no=int(params["page_no"]),
+            num_of_rows=get_env_int("NARA_NUM_OF_ROWS", DEFAULT_NUM_OF_ROWS),
+            inqry_div=InqryDiv(params["inqry_div"]),
+            timeout_seconds=get_env_int("NARA_HTTP_TIMEOUT_SECONDS", DEFAULT_TIMEOUT_SECONDS),
+        )
+
+    @task(task_id="post_source_payload_to_backend")
+    def post_source_payload(source_payload: dict[str, object]) -> dict[str, object]:
+        # backend token도 선택적 비밀값이므로 task 내부에서만 읽고 로그/XCom으로 반환하지 않는다.
+        endpoint_url = join_url(
+            get_required_env("MATE_BACKEND_BASE_URL"),
+            BID_NOTICE_LIST_ENDPOINT_PATH,
+        )
+
+        return post_source_payload_to_backend(
+            endpoint_url=endpoint_url,
+            request_payload=source_payload,
+            timeout_seconds=get_env_int(
+                "MATE_BACKEND_HTTP_TIMEOUT_SECONDS",
+                DEFAULT_TIMEOUT_SECONDS,
+            ),
+            auth_token=get_optional_env("MATE_BACKEND_INGESTION_TOKEN"),
+        )
 
     backfill_window_plan = build_backfill_window_plan()
-    summarize_backfill_plan(backfill_window_plan)
+    backfill_window = select_backfill_window(backfill_window_plan)
+    source_payload = collect_bid_notice_page(backfill_window)
+    post_source_payload(source_payload)
