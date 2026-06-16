@@ -1,16 +1,16 @@
 # mate-pipelines
 
-Airflow data pipelines for Mate.
+Mate 서비스의 Airflow 데이터 파이프라인 저장소다.
 
-## Initial Scope
+## 초기 범위
 
-- Collect Nara bidding notice source payloads.
-- Send raw JSON batches to `mate-backend` internal ingestion APIs.
-- Keep orchestration, retry, and backfill logic outside the Spring Boot API server.
+- 나라장터 입찰공고 원본 payload를 수집한다.
+- 수집한 raw JSON batch를 `mate-backend` 내부 수집 API로 전달한다.
+- orchestration, retry, backfill 책임을 Spring Boot API 서버 밖에서 관리한다.
 
-## Codex Harness
+## Codex 하네스
 
-This repository has its own pipeline-specific Codex harness.
+이 저장소는 파이프라인 작업 전용 Codex 하네스를 사용한다.
 
 ```bash
 .agents/bin/workflow design
@@ -20,76 +20,85 @@ This repository has its own pipeline-specific Codex harness.
 .agents/bin/workflow inspect
 ```
 
-The harness is intentionally different from `mate-backend`: it focuses on Airflow DAG safety, retry/idempotency, source payload preservation, backend ingestion boundaries, and pipeline tests.
+이 하네스는 `mate-backend`와 의도적으로 다르다. Airflow DAG 안전성, retry/idempotency, source payload 보존, backend ingestion 경계, pipeline test를 중심으로 작업을 제어한다.
 
-## Airflow Study Mode
+## Airflow 학습 모드
 
-Airflow is also a learning target for interviews and real operation. Follow [docs/study-method.md](docs/study-method.md) when studying or explaining Airflow.
+Airflow는 면접과 실제 운영을 위한 학습 대상이기도 하다. Airflow를 공부하거나 설명할 때는 [docs/study-method.md](docs/study-method.md)를 따른다.
 
-In study mode, the assistant explains architecture, low-level mechanics, commands, expected results, Mate application, and interview answers. The user directly runs installation, setup, Airflow UI checks, DAG triggers, and local commands.
+학습 모드에서는 assistant가 아키텍처, 내부 동작, 명령어, 예상 결과, Mate 프로젝트 적용 방식, 면접 답변 포인트를 설명한다. 사용자는 설치, 설정, Airflow UI 확인, DAG trigger, 로컬 명령 실행을 직접 수행한다.
 
-## Local Airflow
+## 로컬 Airflow
 
-Local Airflow is run with Docker Compose. This setup is for local learning and development, not production.
+로컬 Airflow는 Docker Compose로 실행한다. 이 구성은 로컬 학습과 개발용이며 운영용 구성이 아니다.
 
-The local stack contains:
+로컬 stack은 다음 서비스로 구성된다.
 
-- `airflow-postgres`: Airflow metadata DB. This is separate from the Mate service DB.
-- `airflow-init`: one-time initialization for Airflow DB migration and local folder permissions.
-- `airflow-api-server`: Airflow UI/API server exposed on `localhost:8080`.
-- `airflow-scheduler`: schedules DAG runs and task execution.
-- `airflow-dag-processor`: parses DAG files under `dags/`.
+- `airflow-postgres`: Airflow metadata DB. Mate 서비스 DB와 역할이 다르다.
+- `airflow-init`: Airflow DB migration과 로컬 폴더 권한 설정을 위한 1회성 초기화 서비스다.
+- `airflow-api-server`: `localhost:8080`으로 노출되는 Airflow UI/API 서버다.
+- `airflow-scheduler`: DAG run과 task 실행을 스케줄링한다.
+- `airflow-dag-processor`: `dags/` 아래 DAG 파일을 파싱한다.
 
-### 1. Create Local Environment File
+### 1. 로컬 환경 파일 생성
 
 ```bash
 cp .env.example .env
 ```
 
-This copies safe local defaults for the Airflow image, local UI account, and development-only auth secret.
+이 명령은 로컬 개발용 기본값을 `.env`로 복사한다. `.env.example`은 템플릿이고, 실제 로컬 설정값은 `.env`에 넣는다.
 
-### 2. Validate Compose Configuration
+### 2. Compose 설정 검증
 
 ```bash
 docker compose --env-file .env config
 ```
 
-This checks whether `docker-compose.yaml` and `.env` can be parsed before starting containers.
+컨테이너를 띄우기 전에 `docker-compose.yaml`과 `.env`가 정상적으로 해석되는지 확인한다.
 
-### 3. Start Airflow
+### 3. Airflow 시작
 
 ```bash
 docker compose --env-file .env up
 ```
 
-Airflow UI will be available at:
+Airflow UI는 다음 주소에서 확인한다.
 
 ```text
 http://localhost:8080
 ```
 
-Airflow 3 uses the Simple auth manager by default in this local setup. The API server logs print the generated local admin password when the container starts.
+이 로컬 구성의 Airflow 3는 기본적으로 Simple auth manager를 사용한다. 컨테이너가 시작될 때 API server 로그에 로컬 admin password가 출력된다.
 
-To find the local admin login hint, inspect the API server logs:
+로컬 admin 로그인 정보를 확인하려면 API server 로그를 본다.
 
 ```bash
 docker compose --env-file .env logs airflow-api-server
 ```
 
-Look for the line that names the `admin` user password. This password is for local development only.
+`admin` 사용자 password를 안내하는 로그를 찾으면 된다. 이 password는 로컬 개발 전용이다.
 
-### 4. Stop Airflow
+### 4. Airflow 중지
 
 ```bash
 docker compose --env-file .env down
 ```
 
-This stops the containers but keeps the Airflow metadata DB volume.
+컨테이너는 중지하지만 Airflow metadata DB volume은 유지한다.
 
-To delete the local Airflow metadata DB as well:
+로컬 Airflow metadata DB까지 삭제하려면 다음 명령을 사용한다.
 
 ```bash
 docker compose --env-file .env down --volumes
 ```
 
-Use `--volumes` only when resetting local Airflow state is intentional.
+`--volumes`는 로컬 Airflow 상태를 의도적으로 초기화할 때만 사용한다.
+
+## 나라장터 입찰공고 로컬 실행 Runbook
+
+나라장터 입찰공고 파이프라인은 두 DAG로 구성된다.
+
+- `nara_bid_backfill_sync`: 과거/전체 데이터 수집용 수동 backfill DAG.
+- `nara_bid_incremental_sync`: 운영 중 30분 단위 증분 수집 DAG.
+
+`.env` 설정, backend 실행 전제, Airflow DAG 확인, 수동 DAG 실행 예시, 자주 나는 오류는 [docs/nara-local-runbook.md](docs/nara-local-runbook.md)에 자세히 정리되어 있다.

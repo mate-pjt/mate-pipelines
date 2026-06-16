@@ -173,7 +173,7 @@
 
 ## Slice 8. 로컬 실행 runbook
 
-- 상태: 예정
+- 상태: 완료
 - 유형: HITL
 - 선행 조건: Slice 7
 - 목표: backend 실행, Airflow 실행, backfill 수동 실행, incremental 수동 실행, DB 확인 과정을 사용자가 직접 따라할 수 있게 문서화한다.
@@ -184,6 +184,9 @@
 - 주로 건드릴 파일:
   - `README.md`
   - `docs/study-method.md` 또는 별도 runbook 문서
+- 구현 메모:
+  - `docs/nara-local-runbook.md`에 backend 실행 전제, `.env` 설정, Airflow 재시작, DAG 수동 실행, 오류 점검 절차를 정리한다.
+  - `README.md`에는 상세 runbook 링크와 DAG 용도 요약만 둔다.
 - 테스트 workflow에 넘길 확인 포인트:
   - 깨끗한 환경에서 setup walkthrough.
   - 흔한 오류 checklist.

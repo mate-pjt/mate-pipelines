@@ -1,0 +1,299 @@
+# 나라장터 입찰공고 로컬 실행 Runbook
+
+이 문서는 로컬에서 `mate-backend`와 Airflow를 함께 실행하고, 나라장터 입찰공고 원본 수집 DAG를 직접 확인하기 위한 절차다.
+
+현재 파이프라인은 최소 end-to-end 단계다. 즉, 전체 pagination과 여러 날짜 fan-out을 모두 처리하기 전에, 안전하게 한 page를 수집하고 backend로 넘기는 경로를 먼저 확인한다.
+
+## 1. 전체 흐름
+
+```text
+나라장터 OpenAPI
+-> Airflow DAG task
+-> raw source payload request 생성
+-> mate-backend internal ingestion API
+-> backend DB의 raw payload 저장/도메인 정규화
+```
+
+Airflow는 Mate 도메인 테이블에 직접 쓰지 않는다. Airflow의 책임은 수집 시점, 조회 window, retry, requestKey, 원본 payload 전달이다. 도메인 파싱과 `bid_notices` upsert는 `mate-backend` 책임이다.
+
+## 2. DAG 종류
+
+### `nara_bid_backfill_sync`
+
+과거/전체 데이터 수집용 수동 DAG다.
+
+현재 최소 구현:
+
+```text
+build_backfill_window_plan
+-> select_backfill_window
+-> collect_bid_notice_page
+-> post_source_payload_to_backend
+```
+
+지금은 수동 실행으로 받은 `start_date`, `end_date` 중 첫 번째 하루 window의 `page_no`만 수집한다. 이후 pagination과 dynamic task mapping을 붙이면 여러 날짜와 여러 page로 확장한다.
+
+### `nara_bid_incremental_sync`
+
+서비스 운영 증분 수집용 DAG다.
+
+현재 최소 구현:
+
+```text
+build_incremental_query_window
+-> build_incremental_collection_plan
+-> collect_registered_bid_notice_page
+-> post_registered_source_payload_to_backend
+
+build_incremental_collection_plan
+-> collect_changed_bid_notice_page
+-> post_changed_source_payload_to_backend
+```
+
+하나의 30분 window에 대해 두 조회를 수행한다.
+
+- `inqryDiv=1`: 등록일시 기준. 새로 등록된 공고를 수집한다.
+- `inqryDiv=3`: 변경일시 기준. 기존 공고 중 수정된 공고를 수집한다.
+
+## 3. 로컬 설정 파일
+
+처음 세팅할 때는 예시 파일을 복사한다.
+
+```bash
+cp .env.example .env
+```
+
+`.env.example`은 필요한 설정 이름을 보여주는 템플릿이다. 실제 키를 넣는 파일은 `.env`다. `.env`는 git ignore 대상이므로 commit하지 않는다.
+
+필수로 확인할 값:
+
+```env
+NARA_SERVICE_KEY=공공데이터포털_Decoding_인증키
+MATE_BACKEND_BASE_URL=http://host.docker.internal:8080
+```
+
+선택값:
+
+```env
+NARA_NUM_OF_ROWS=100
+NARA_HTTP_TIMEOUT_SECONDS=10
+MATE_BACKEND_INGESTION_TOKEN=
+MATE_BACKEND_HTTP_TIMEOUT_SECONDS=10
+```
+
+`MATE_BACKEND_INGESTION_TOKEN`은 backend internal ingestion API가 Bearer token을 요구할 때만 채운다. 현재 backend가 token을 검사하지 않으면 빈 값으로 둔다.
+
+## 4. 공공데이터 service key
+
+`NARA_SERVICE_KEY`는 공공데이터포털에서 발급받은 나라장터 OpenAPI 인증키다.
+
+이 프로젝트는 `requests.get(..., params=params)` 방식으로 요청 parameter를 보낸다. `requests`가 URL encoding을 처리하므로 `.env`에는 보통 Decoding 인증키를 넣는다.
+
+주의:
+
+- 실제 service key를 README, PR, issue, 코드에 남기지 않는다.
+- `.env`에 넣은 뒤 컨테이너를 다시 만들어야 Airflow task가 새 환경변수를 읽는다.
+
+## 5. mate-backend 준비
+
+Airflow DAG는 수집한 raw payload를 backend internal API로 보낸다.
+
+필요한 backend endpoint:
+
+```http
+POST /internal/v1/nara/source-payloads
+```
+
+로컬 Docker Airflow에서 호스트의 backend에 접근할 때 기본값은 다음과 같다.
+
+```env
+MATE_BACKEND_BASE_URL=http://host.docker.internal:8080
+```
+
+backend가 다른 port에서 뜨면 `.env`의 `MATE_BACKEND_BASE_URL`을 바꾼다.
+
+## 6. Airflow 시작
+
+Compose 설정이 정상인지 먼저 확인한다.
+
+```bash
+docker compose --env-file .env config
+```
+
+`.env`를 수정했거나 service key를 새로 넣었다면 컨테이너를 recreate한다.
+
+```bash
+docker compose --env-file .env up -d --force-recreate
+```
+
+Airflow UI는 다음 주소에서 확인한다.
+
+```text
+http://localhost:8080
+```
+
+Airflow 3 로컬 설정은 Simple auth manager를 사용한다. local admin password는 API server 로그에서 확인한다.
+
+```bash
+docker compose --env-file .env logs airflow-api-server
+```
+
+## 7. DAG 로딩 확인
+
+Airflow가 DAG 파일을 import할 수 있는지 확인한다.
+
+```bash
+docker compose --env-file .env exec airflow-scheduler airflow dags list-import-errors
+```
+
+정상이라면 다음과 같이 나온다.
+
+```text
+No data found
+```
+
+DAG 목록도 확인한다.
+
+```bash
+docker compose --env-file .env exec airflow-scheduler airflow dags list
+```
+
+확인할 DAG:
+
+```text
+nara_bid_backfill_sync
+nara_bid_incremental_sync
+```
+
+이전에 쓰던 `daily_nara_bid_sync`가 UI나 CLI 목록에 잠깐 남을 수 있다. 실제 파일은 제거되었고, Airflow metadata DB의 serialized DAG 기록이 늦게 정리되는 경우다.
+
+## 8. Backfill DAG 수동 실행
+
+Airflow UI에서 `nara_bid_backfill_sync`를 선택하고 수동 실행한다.
+
+추천 첫 실행 conf:
+
+```json
+{
+  "start_date": "2024-01-01",
+  "end_date": "2024-01-01",
+  "page_no": 1,
+  "inqry_div": "1"
+}
+```
+
+이 실행은 다음 의미다.
+
+```text
+2024-01-01 하루 window를 만들고,
+그중 첫 번째 window의 page 1을,
+등록일시 기준(inqryDiv=1)으로 수집한다.
+```
+
+성공 확인:
+
+- `build_backfill_window_plan`: 하루 window 계획 생성
+- `select_backfill_window`: 첫 번째 window 선택
+- `collect_bid_notice_page`: 나라장터 API 호출
+- `post_source_payload_to_backend`: backend ingestion API 호출
+
+## 9. Incremental DAG 확인
+
+`nara_bid_incremental_sync`는 30분 schedule을 가진 운영 증분 DAG다.
+
+수동 테스트 conf:
+
+```json
+{
+  "window_minutes": 30,
+  "overlap_minutes": 0,
+  "page_no": 1
+}
+```
+
+이 DAG는 하나의 30분 window에 대해 두 경로를 만든다.
+
+```text
+등록일시 기준(inqryDiv=1) page 1 수집
+변경일시 기준(inqryDiv=3) page 1 수집
+```
+
+처음 로컬 테스트에서는 DAG를 활성화하기 전에 수동 실행으로 확인하는 편이 안전하다.
+
+## 10. Backend DB 확인
+
+backend가 raw payload를 저장한다면 backend DB에서 다음 기준으로 확인한다.
+
+확인할 값:
+
+- `source`: `NARA`
+- `operation`: `GET_BID_PBLANC_LIST_INFO_CNSTWK`
+- `requestKey`: `NARA:GET_BID_PBLANC_LIST_INFO_CNSTWK:div=...:from=...:to=...:page=...:rows=...`
+- `payloadJson`: 나라장터 원본 JSON
+- `status`: backend 처리 상태
+
+정확한 table 이름과 query는 `mate-backend`의 현재 schema에 맞춘다.
+
+## 11. 자주 나는 오류
+
+### `Required environment variable is missing: NARA_SERVICE_KEY`
+
+원인:
+
+- `.env`에 `NARA_SERVICE_KEY`가 비어 있다.
+- `.env` 수정 후 Airflow 컨테이너를 recreate하지 않았다.
+
+해결:
+
+```bash
+docker compose --env-file .env up -d --force-recreate
+```
+
+### backend connection refused
+
+원인:
+
+- `mate-backend`가 실행 중이 아니다.
+- `MATE_BACKEND_BASE_URL`이 현재 backend port와 다르다.
+
+확인:
+
+```env
+MATE_BACKEND_BASE_URL=http://host.docker.internal:8080
+```
+
+### 나라장터 인증 실패
+
+원인 후보:
+
+- service key가 틀렸다.
+- Encoding 키를 넣어서 double encoding이 발생했다.
+- 공공데이터포털 활용신청이 승인되지 않았거나 API 사용 권한이 없다.
+
+이 프로젝트는 `requests`의 `params`를 사용하므로 Decoding 키를 우선 사용한다.
+
+### DAG import error
+
+확인:
+
+```bash
+docker compose --env-file .env exec airflow-scheduler airflow dags list-import-errors
+```
+
+Python 문법과 import 가능 여부도 확인한다.
+
+```bash
+python3 -m compileall dags plugins/mate_pipelines
+```
+
+## 12. 현재 한계와 다음 확장
+
+현재 구현은 page 1 최소 연결이다.
+
+남은 확장:
+
+- 나라장터 pagination 전체 처리
+- backfill 날짜 범위 전체 fan-out
+- incremental page별 fan-out
+- 실제 backend DB query runbook 보강
+- `/test` workflow에서 mock 기반 DAG/task/client 테스트 추가
