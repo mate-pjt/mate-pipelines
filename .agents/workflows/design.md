@@ -23,7 +23,18 @@ description: Airflow pipeline feature design and approval workflow
    - 로컬 실행 방법
    - 테스트 계획
    - 운영 전환 시 고려사항
-4. 설계안을 유저에게 보여줘라.
-5. "Go", "좋아", "승인" 등의 명시적 사인이 올 때까지 DAG나 Python 코드를 작성하지 마라.
-6. 승인을 받으면 `.agents/bin/workflow approve plan`을 실행하라고 안내하거나 직접 기록한 뒤, "설계가 승인되었습니다. `/implement` 워크플로우로 구현을 시작할 수 있습니다." 라고 안내하라.
-7. 절대 이 워크플로우 안에서 기능 구현으로 넘어가지 마라.
+4. 설계안의 작업 범위를 식별하는 짧고 안정적인 `active_track` 값을 정하라.
+   - 기존 파이프라인의 후속 설계라면 기존 `active_track`을 유지한다.
+   - 독립된 새 파이프라인/목표라면 새 `active_track`을 사용한다.
+   - design workflow는 task 문서를 지우지 않는다. 새 track의 task 문서 초기화는 각 downstream workflow가 시작할 때 자기 문서에 대해서만 수행한다.
+5. `active_track` 메타데이터를 포함한 설계안을 유저에게 보여줘라.
+6. "Go", "좋아", "승인" 등의 명시적 사인이 올 때까지 DAG나 Python 코드를 작성하지 마라.
+7. 승인을 받으면 Wiki Update Check를 수행하라.
+   - 새 track이면 `../mate-docs/workboard/{active_track}.md` 생성 또는 갱신이 필요한지 판단하라.
+   - 새 track이 현재 진행 작업이면 `../mate-docs/llms.md`의 `현재 작업판` 섹션에 해당 workboard 링크를 추가하거나 교체하라.
+   - 완료된 track은 `workboard/` 파일을 남기더라도 `llms.md`의 `현재 작업판` 메인 목록에서는 제거하라.
+   - 장기 파이프라인/백엔드 계약 결정이면 `../mate-docs/docs/decisions` 또는 관련 domain/architecture 문서를 갱신하라.
+   - 같은 혼동이 반복될 수 있는 내용이면 `../mate-docs/docs/lessons`에 남겨라.
+   - 단순 설계 진행 로그는 남기지 마라.
+8. 승인을 받으면 `.agents/bin/workflow approve plan`을 실행하라고 안내하거나 직접 기록한 뒤, "설계가 승인되었습니다. `/implement` 워크플로우로 구현을 시작할 수 있습니다." 라고 안내하라.
+9. 절대 이 워크플로우 안에서 기능 구현으로 넘어가지 마라.

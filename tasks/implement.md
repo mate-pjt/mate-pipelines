@@ -1,10 +1,12 @@
-# 나라장터 입찰공고 파이프라인 구현 작업표
+# Pipelines 구현 작업표
+
+track: nara-bid-source-backfill-incremental
 
 원본 설계안: `implementation_plan.md`
 설계 승인: `nara-bid-source-plan-backfill-incremental`
 구현 조각 승인: `nara-backfill-incremental-slices`
 
-이 문서는 내가 대신 구현하기 위한 목록이 아니다. 사용자가 직접 코드를 치면서 구현할 수 있도록, 각 조각의 목표와 순서, 확인 지점을 정리한 작업표다.
+이 문서는 `mate-pipelines` implement workflow가 관리한다. 내가 대신 구현하기 위한 목록이 아니라, 사용자가 직접 코드를 치면서 구현할 수 있도록 각 조각의 목표와 순서, 확인 지점을 정리한 작업표다.
 
 ## Slice 1. 로컬 Airflow 실행 뼈대
 

@@ -53,6 +53,53 @@ has_plan_approval() {
   [[ "$(approval_value PLAN_APPROVED)" == "true" ]] || has_approved_plan_file
 }
 
+metadata_value() {
+  local file="$1"
+  local key="$2"
+  [[ -f "$file" ]] || return 0
+  sed -n "s/^${key}:[[:space:]]*//p" "$file" | head -n 1
+}
+
+task_file_for_workflow() {
+  case "$1" in
+    implement) printf '%s\n' "tasks/implement.md" ;;
+    test) printf '%s\n' "tasks/test.md" ;;
+    review) printf '%s\n' "tasks/review.md" ;;
+    inspect) printf '%s\n' "tasks/inspect.md" ;;
+  esac
+}
+
+active_track() {
+  metadata_value "$ROOT_DIR/implementation_plan.md" "active_track"
+}
+
+task_track() {
+  local task_file
+  task_file="$(task_file_for_workflow "$1")"
+  [[ -n "$task_file" ]] && metadata_value "$ROOT_DIR/$task_file" "track"
+}
+
+check_inspect_tracks() {
+  local plan_track
+  local workflow
+  local current_task_track
+  plan_track="$(active_track)"
+
+  [[ -n "$plan_track" ]] || {
+    echo "ERROR: implementation_plan.md has no active_track." >&2
+    return 1
+  }
+
+  for workflow in implement test review inspect; do
+    current_task_track="$(task_track "$workflow")"
+    [[ "$current_task_track" == "$plan_track" ]] || {
+      echo "ERROR: track mismatch: active_track=$plan_track, $workflow track=${current_task_track:-missing}." >&2
+      echo "Run the mismatched workflow lifecycle preflight before inspect." >&2
+      return 1
+    }
+  done
+}
+
 workflow_contract() {
   local workflow="$1"
 
@@ -63,7 +110,7 @@ workflow_contract() {
       PHASE="interviewing"
       SKILLS="airflow-dag-designer, pipeline-conventions-check"
       FIRST_ACTION=".agents/skills/pipeline-conventions-check/scripts/refresh-rules.sh"
-      GATES="Interview until requirements, data contract, schedule, retry/backfill, and ownership are settled; write implementation_plan.md; stop until explicit approval."
+      GATES="Interview until requirements, data contract, schedule, retry/backfill, and ownership are settled; write implementation_plan.md; stop until explicit approval; after approval run Wiki Update Check for workboard/ADR/lessons and update llms.md current workboard when the active_track changes."
       VALIDATION="No code validation expected. Validate the plan against Mate pipeline rules and Airflow reliability rules."
       STOP_CONDITION="Stop after approval guidance: 설계가 승인되었습니다. 구현은 implement workflow로 시작합니다."
       ;;
@@ -73,7 +120,7 @@ workflow_contract() {
       PHASE="slicing"
       SKILLS="to-issues, airflow-task-implementer, pipeline-conventions-check, diagnose"
       FIRST_ACTION=".agents/skills/pipeline-conventions-check/scripts/refresh-rules.sh"
-      GATES="Require approved implementation_plan.md; get approval for small logical slices; report detailed implementation strategy before edits; keep test writing as test workflow handoff; ask before next slice."
+      GATES="Require approved implementation_plan.md; read ../mate-docs/llms.md and ../mate-docs/workboard/{active_track}.md when present before planning; compare active_track with tasks/implement.md track and roll over only this workflow document when a closed previous track differs; preserve completed slices while the track is unchanged; report workboard/task/git context mismatches before continuing; write implementation slices to tasks/implement.md; record Changed files, DAG/behavior changed, Backend contract impact, Test handoff, Review focus after each slice; run Wiki Update Check after each completed slice; get approval for small logical slices; report detailed implementation strategy before edits; ask every slice whether the user will type the code or the agent should apply it; keep test writing as test workflow handoff; ask before next slice."
       VALIDATION="Run available Python/Airflow checks for the slice. Prefer DAG import checks, pytest, and formatting/linting when configured."
       STOP_CONDITION="Stop if no approved implementation_plan.md exists, or after each completed slice until user approves continuing."
       ;;
@@ -83,7 +130,7 @@ workflow_contract() {
       PHASE="matrix_draft"
       SKILLS="pipeline-test-planner, airflow-task-implementer, diagnose"
       FIRST_ACTION=".agents/skills/pipeline-conventions-check/scripts/refresh-rules.sh"
-      GATES="Propose test matrix first; ask user approval before writing tests; ask before proceeding to next logical test slice."
+      GATES="Read ../mate-docs/llms.md, workboard for active_track when present, implementation_plan.md, tasks/implement.md, tasks/test.md, and git diff first; verify plan/implement track alignment and roll over only tasks/test.md when its closed previous track differs; preserve completed test slices while the track is unchanged; report workboard/task/git context mismatches before continuing; derive tests from completed implementation slice handoff and Implement Done/Test Pending workboard rows; propose test matrix first; write test slices/results to tasks/test.md; run Wiki Update Check after completed test slices; ask user approval before writing tests; ask before proceeding to next logical test slice."
       VALIDATION="Run focused pytest/DAG loader checks after each test slice; final configured checks."
       STOP_CONDITION="Stop after reporting each successful slice unless user asked to continue through all approved slices."
       ;;
@@ -93,7 +140,7 @@ workflow_contract() {
       PHASE="reviewing"
       SKILLS="pipeline-conventions-check, pipeline-test-planner, diagnose"
       FIRST_ACTION=".agents/skills/pipeline-conventions-check/scripts/refresh-rules.sh"
-      GATES="List changed files first; propose fixes for findings; ask approval before applying review-driven changes."
+      GATES="Read ../mate-docs/llms.md, workboard for active_track when present, implementation_plan.md, tasks/implement.md, tasks/test.md, tasks/review.md, and git diff first; verify upstream track alignment and roll over only tasks/review.md when its closed previous track differs; preserve resolved findings while the track is unchanged; list changed files; report workboard/task/git context mismatches; record findings in tasks/review.md; run Wiki Update Check for repeated findings or decision changes; propose fixes; ask approval before applying review-driven changes."
       VALIDATION="Review git diff and run focused checks when findings require verification."
       STOP_CONDITION="Stop after findings and approved/applicable fixes, then recommend inspect workflow."
       ;;
@@ -103,7 +150,7 @@ workflow_contract() {
       PHASE="qc"
       SKILLS="pipeline-conventions-check, diagnose"
       FIRST_ACTION=".agents/skills/pipeline-conventions-check/scripts/refresh-rules.sh"
-      GATES="If any QC gate fails, stop and diagnose. If all pass, propose commit message and ask before committing."
+      GATES="Read ../mate-docs/llms.md, workboard for active_track when present, implementation_plan.md, and all task documents first; require every task track to match active_track; require workboard/task status consistency before QC; never perform track rollover in inspect; verify required wiki/workboard updates and report missing ones without editing; stop if required tests or P0/P1 findings remain; if any QC gate fails, stop and diagnose; if all pass, report QC results, remaining risks, and proposed commit message in the final response; ask before committing; do not edit files during inspect."
       VALIDATION="Run configured formatting, linting, DAG import, and pytest checks when available."
       STOP_CONDITION="Stop after proposing the commit message unless user explicitly approves commit."
       ;;
@@ -124,6 +171,9 @@ start_workflow() {
   ensure_state_dir
   workflow_contract "$workflow"
 
+  local plan_track=""
+  local current_task_track=""
+
   if [[ "$workflow" == "implement" ]] && ! has_plan_approval; then
     cat >&2 <<'ERROR'
 ERROR: implement workflow requires an approved implementation_plan.md.
@@ -137,6 +187,15 @@ ERROR
     exit 1
   fi
 
+  if [[ "$workflow" != "design" ]]; then
+    plan_track="$(active_track)"
+    [[ -n "$plan_track" ]] || {
+      echo "ERROR: implementation_plan.md requires active_track metadata." >&2
+      exit 1
+    }
+    current_task_track="$(task_track "$workflow")"
+  fi
+
   cat > "$STATE_FILE" <<STATE
 {
   "workflow": "$workflow",
@@ -148,6 +207,8 @@ ERROR
   "approval_gates": "$GATES",
   "validation": "$VALIDATION",
   "stop_condition": "$STOP_CONDITION",
+  "active_track": "$plan_track",
+  "task_track": "$current_task_track",
   "state_file": "$STATE_FILE",
   "approval_file": "$APPROVAL_FILE"
 }
@@ -163,6 +224,8 @@ title: $TITLE
 read: $FILE
 state: $STATE_FILE
 approvals: $APPROVAL_FILE
+active track: ${plan_track:-not-set-during-design}
+task track: ${current_task_track:-not-set}
 
 first action:
 - $FIRST_ACTION
@@ -248,6 +311,9 @@ check_workflow() {
         echo "ERROR: test writing requires approved test matrix." >&2
         exit 1
       fi
+      ;;
+    inspect)
+      check_inspect_tracks || exit 1
       ;;
   esac
 
