@@ -1,6 +1,7 @@
 # 나라장터 입찰공고 원본 수집 파이프라인 설계안
 
 status: approved
+active_track: nara-bid-source-backfill-incremental
 
 ## 1. 목적
 
@@ -54,7 +55,8 @@ Airflow가 30분마다 최근 30분 window를 계산해 나라장터 입찰공�
 - 중복 `requestKey`에 대한 idempotent 처리.
 - 나라장터 payload를 Mate 도메인 command로 파싱.
 - `bid_notices` upsert.
-- source payload 상태 전이. 예: `RECEIVED`, `PROCESSED`, `FAILED`.
+- source payload 상태 전이: `RECEIVED`, `PROCESSED`, `PROCESSED_WITH_ERRORS`, `FAILED`.
+- 공고 item별 데이터 품질 오류 기록과 선택적 재처리.
 
 ## 4. 전체 데이터 흐름
 
@@ -379,6 +381,9 @@ Airflow가 Docker Desktop이 아닌 Linux Docker에서 실행되면 `host.docker
 - Backend `5xx`: retry.
 - Backend connection failure: retry.
 - Backend `4xx`: 문제를 숨기지 않고 실패로 둔다. 단, backend가 해당 응답을 idempotent duplicate success로 명확히 문서화한 경우는 예외다.
+- Backend가 저장한 source payload의 `PROCESSED_WITH_ERRORS`는 완료 상태이므로 page 전체를 자동 재전송하지 않는다.
+
+Airflow의 자동 재시도 대상은 외부 API, 네트워크, backend 연결, backend 시스템 오류처럼 같은 요청을 다시 실행했을 때 성공할 가능성이 있는 오류다. `bidNtceNo` 누락이나 날짜 형식 오류 같은 item 데이터 품질 오류는 backend가 실패 item을 보존하고 `PROCESSED_WITH_ERRORS`로 완료한다. 같은 원본 page를 Airflow가 반복 전송해도 입력이 바뀌지 않으므로 자동 재시도하지 않는다.
 
 ### Backfill
 
@@ -409,13 +414,27 @@ Incremental retry도 30분 window/page별 안정적인 `requestKey` 덕분에 �
 -> backend가 기존 payload를 deduplicate
 ```
 
-### Partial failure
+### DAG page 단위 부분 실패
 
 page 1은 성공했고 page 2가 실패한 경우:
 
 - page 1은 backend에 accepted 상태로 남아도 된다.
 - DAG를 다시 실행하면 page 1은 같은 `requestKey`로 안전하게 skip 또는 재사용되어야 한다.
 - page 2는 다시 시도되어야 한다.
+
+### Backend item 단위 부분 실패
+
+한 page의 100개 item 중 일부만 데이터 품질 오류인 경우는 DAG page 실패와 구분한다.
+
+```text
+page 1의 100건을 backend에 전달
+-> 정상 99건은 bid_notices 반영
+-> 오류 1건은 backend 실패 테이블에 기록
+-> source payload PROCESSED_WITH_ERRORS
+-> Airflow는 page 1 전체를 자동 재시도하지 않음
+```
+
+실패 item의 원본 보존, 오류 분류, 운영자 선택 재처리는 mate-backend 책임이다. mate-pipelines는 개별 item을 파싱하거나 실패 테이블에 직접 접근하지 않는다. backend가 DB/SQL 오류 등으로 page 전체 처리를 실패시키고 재시도 가능한 `5xx`를 반환하는 경우에만 Airflow task 재시도 정책을 적용한다.
 
 ### Pagination execution contract
 
