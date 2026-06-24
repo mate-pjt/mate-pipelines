@@ -7,12 +7,32 @@ description: Final Airflow pipeline quality gate and commit proposal workflow
 # Description: 커밋 전 최종 QC를 수행하고 커밋 메시지를 제안하는 프로세스
 
 1. `.agents/skills/pipeline-conventions-check/scripts/refresh-rules.sh`를 실행하여 pipeline 헌법 규칙을 읽어라.
-2. `git status`로 변경 범위를 확인하라.
-3. 가능한 QC gate를 실행하라.
+2. **Upstream context preflight (필수)**:
+   - 최종 점검 전에 아래 문서를 반드시 읽어라.
+     - `../mate-docs/llms.md`
+     - `../mate-docs/workboard/{active_track}.md` (존재할 때)
+     - `implementation_plan.md`
+     - `tasks/implement.md`
+     - `tasks/test.md`
+     - `tasks/review.md`
+     - `tasks/inspect.md`
+   - workboard의 Implement/Test/Review/Inspect 상태와 task 문서 상태가 맞는지 확인하라.
+   - workboard와 task 문서가 충돌하면 QC를 시작하지 말고 context mismatch로 보고하라.
+   - 구현 완료 상태, 테스트 완료 상태, 리뷰 finding의 미해결 여부를 확인하라.
+   - `implementation_plan.md`의 `active_track`과 모든 task 문서의 `track`이 같은지 확인하라.
+   - track이 하나라도 다르면 오래된 작업 문서가 섞인 상태이므로 QC를 시작하지 말고 해당 workflow에서 lifecycle preflight를 먼저 수행하도록 보고하라.
+   - 미해결 P0/P1 리뷰 finding이나 실행되지 않은 필수 테스트가 있으면 QC gate 전에 멈추고 유저에게 보고하라.
+3. `git status`로 변경 범위를 확인하라.
+4. 가능한 QC gate를 실행하라.
    - Python 포맷/린트 도구가 설정되어 있으면 실행
    - `pytest`가 설정되어 있으면 실행
    - Airflow가 로컬에 설치되어 있으면 DAG import/list check 실행
    - Docker Compose가 준비되어 있으면 Airflow container 기준 DAG load check 실행
-4. 실패하면 멈추고 `diagnose` 스킬 절차로 원인을 분석하라.
-5. 성공하면 변경 요약과 conventional commit 메시지를 제안하라.
-6. 유저가 명시적으로 승인하기 전에는 commit/push를 실행하지 마라.
+5. 실패하면 멈추고 `diagnose` 스킬 절차로 원인을 분석하라.
+6. 성공하면 변경 요약과 conventional commit 메시지를 제안하라.
+7. 최종 QC 결과, 변경 요약, 남은 위험, 커밋 메시지 제안은 final response로 보고하라.
+8. inspect workflow는 코드와 작업 문서를 수정하지 않는다.
+9. `tasks/inspect.md`는 실행 로그를 누적하는 파일이 아니라, 커밋 전 점검 기준과 현재 점검 대기 항목을 확인하는 preflight 문서로만 사용한다.
+10. inspect는 track rollover를 수행하지 않는다. task 문서의 초기화는 implement/test/review workflow가 각자 담당한다.
+11. Wiki Update Check를 검증하라. 필요한 `../mate-docs/workboard` 또는 `../mate-docs/docs` 업데이트가 누락됐으면 파일을 직접 수정하지 말고 final response에 누락 항목으로 보고한다.
+12. 유저가 명시적으로 승인하기 전에는 commit/push를 실행하지 마라.
