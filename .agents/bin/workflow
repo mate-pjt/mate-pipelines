@@ -120,7 +120,7 @@ workflow_contract() {
       PHASE="slicing"
       SKILLS="to-issues, airflow-task-implementer, pipeline-conventions-check, diagnose"
       FIRST_ACTION=".agents/skills/pipeline-conventions-check/scripts/refresh-rules.sh"
-      GATES="Require approved implementation_plan.md; read ../mate-docs/llms.md and ../mate-docs/workboard/{active_track}.md when present before planning; compare active_track with tasks/implement.md track and roll over only this workflow document when a closed previous track differs; preserve completed slices while the track is unchanged; report workboard/task/git context mismatches before continuing; write implementation slices to tasks/implement.md; record Changed files, DAG/behavior changed, Backend contract impact, Test handoff, Review focus after each slice; run Wiki Update Check after each completed slice; get approval for small logical slices; report detailed implementation strategy before edits; ask every slice whether the user will type the code or the agent should apply it; keep test writing as test workflow handoff; ask before next slice."
+      GATES="Require approved implementation_plan.md; read ../mate-docs/llms.md and ../mate-docs/workboard/{active_track}.md when present before planning; compare active_track with tasks/implement.md track and roll over only this workflow document when a closed previous track differs; preserve completed slices while the track is unchanged; report workboard/task/git context mismatches before continuing; write implementation slices to tasks/implement.md; record Status, Changed files, DAG/behavior changed, Backend contract impact, Acceptance criteria result, and Validation run after each slice; do not write testing or review guidance; run Wiki Update Check after each completed slice; get approval for small logical slices; report detailed implementation strategy before edits; ask every slice whether the user will type the code or the agent should apply it; keep test writing as test workflow responsibility; ask before next slice."
       VALIDATION="Run available Python/Airflow checks for the slice. Prefer DAG import checks, pytest, and formatting/linting when configured."
       STOP_CONDITION="Stop if no approved implementation_plan.md exists, or after each completed slice until user approves continuing."
       ;;
@@ -130,8 +130,8 @@ workflow_contract() {
       PHASE="matrix_draft"
       SKILLS="pipeline-test-planner, airflow-task-implementer, diagnose"
       FIRST_ACTION=".agents/skills/pipeline-conventions-check/scripts/refresh-rules.sh"
-      GATES="Read ../mate-docs/llms.md, workboard for active_track when present, implementation_plan.md, tasks/implement.md, tasks/test.md, and git diff first; verify plan/implement track alignment and roll over only tasks/test.md when its closed previous track differs; preserve completed test slices while the track is unchanged; report workboard/task/git context mismatches before continuing; derive tests from completed implementation slice handoff and Implement Done/Test Pending workboard rows; propose test matrix first; write test slices/results to tasks/test.md; run Wiki Update Check after completed test slices; ask user approval before writing tests; ask before proceeding to next logical test slice."
-      VALIDATION="Run focused pytest/DAG loader checks after each test slice; final configured checks."
+      GATES="Read ../mate-docs/llms.md, workboard for active_track when present, implementation_plan.md, tasks/implement.md, tasks/test.md, and git diff first; verify plan/implement track alignment and roll over only tasks/test.md when its closed previous track differs; preserve completed test slices while the track is unchanged; report workboard/task/git context mismatches before continuing; derive tests by independently analyzing actual code changes, existing tests, runtime contracts, and Implement Done/Test Pending workboard rows; propose test matrix first; write test slices/results to tasks/test.md; run Wiki Update Check after completed test slices; ask user approval before writing tests; ask before proceeding to next logical test slice."
+      VALIDATION="Run slice-scoped pytest/DAG loader checks after each test slice; final configured checks."
       STOP_CONDITION="Stop after reporting each successful slice unless user asked to continue through all approved slices."
       ;;
     review)
@@ -141,7 +141,7 @@ workflow_contract() {
       SKILLS="pipeline-conventions-check, pipeline-test-planner, diagnose"
       FIRST_ACTION=".agents/skills/pipeline-conventions-check/scripts/refresh-rules.sh"
       GATES="Read ../mate-docs/llms.md, workboard for active_track when present, implementation_plan.md, tasks/implement.md, tasks/test.md, tasks/review.md, and git diff first; verify upstream track alignment and roll over only tasks/review.md when its closed previous track differs; preserve resolved findings while the track is unchanged; list changed files; report workboard/task/git context mismatches; record findings in tasks/review.md; run Wiki Update Check for repeated findings or decision changes; propose fixes; ask approval before applying review-driven changes."
-      VALIDATION="Review git diff and run focused checks when findings require verification."
+      VALIDATION="Review git diff and run finding-scoped checks when findings require verification."
       STOP_CONDITION="Stop after findings and approved/applicable fixes, then recommend inspect workflow."
       ;;
     inspect)

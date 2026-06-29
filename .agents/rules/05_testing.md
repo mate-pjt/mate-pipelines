@@ -7,4 +7,4 @@
 - Mock network calls in unit tests.
 - Add idempotency tests for retry-sensitive behavior.
 - Add failure-path tests for malformed payloads, empty pages, API errors, backend rejection, and timeout handling.
-- Run focused tests during a slice and a full available test suite before final completion.
+- Run slice-scoped tests during a slice and a full available test suite before final completion.
