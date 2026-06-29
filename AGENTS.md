@@ -62,9 +62,9 @@ After running the launcher:
 - Treat each Airflow task as retryable and idempotent.
 - Prefer raw source preservation plus backend ingestion APIs over direct writes to the Mate application schema.
 - Implement work must be split by small logical pipeline slices, not by an arbitrary file-count target.
-- Workflow task documents are split by responsibility under `tasks/`, use `active_track`/`track`, and are linked by handoff rules defined in the workflow files.
-- Before editing during implement workflow, report the detailed implementation strategy: slice goal, files to create/update, why each file is needed, implementation approach, alternatives/trade-offs, risks, test handoff points, and validation commands.
+- Workflow task documents are split by responsibility under `tasks/`, use `active_track`/`track`, and are linked by lifecycle rules defined in the workflow files.
+- Before editing during implement workflow, report the detailed implementation strategy: slice goal, files to create/update, why each file is needed, implementation approach, alternatives/trade-offs, risks, acceptance criteria, and validation commands.
 - After the user approves an implementation strategy, ask every slice whether the user wants to type the code directly or wants the agent to apply the edits. If the user chooses direct typing, provide file-by-file code and do not edit files.
 - Do not distort DAG/module structure to satisfy a small file count. If a coherent slice touches several files, keep the structure right and make the slice small enough for review.
 - Implement agents should hand off test scenarios to the test workflow; test agents own test writing and test expansion unless the user explicitly combines the roles.
-- Prefer focused validation during a slice, then run available pipeline checks before declaring completion.
+- Prefer slice-scoped validation during a slice, then run available pipeline checks before declaring completion.

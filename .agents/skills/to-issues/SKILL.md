@@ -11,7 +11,7 @@ Run `.agents/skills/pipeline-conventions-check/scripts/refresh-rules.sh` first.
 
 Break the plan into small vertical slices. Each slice should be verifiable on its own and small enough for the user to review comfortably.
 
-Do not use file count as the slicing rule. Prefer logical pipeline boundaries such as one DAG skeleton, one API client, one payload transformer, one backend handoff, or one retry/idempotency behavior.
+Do not use file count as the slicing rule. Prefer logical pipeline boundaries such as one DAG skeleton, one API client, one payload transformer, one backend delivery boundary, or one retry/idempotency behavior.
 
 For each slice, show:
 
@@ -20,7 +20,7 @@ For each slice, show:
 - Blocked by
 - What becomes runnable or testable
 - Files likely touched
-- Test handoff points for the test workflow
+- Acceptance criteria and validation commands
 
 Ask the user whether the granularity and dependency order feel right. After approval, write the slices to the correct workflow task document:
 
@@ -43,4 +43,4 @@ Prefer slices like:
 - One task sends a raw payload batch to backend
 - One retry/idempotency test proves rerun safety
 
-Implementation slices should not absorb the test workflow. Leave clear test handoff points so a separate test agent can write or expand tests after each implementation slice.
+Implementation slices should not absorb the test workflow. Record acceptance criteria and changed behavior only; a separate test agent must independently derive test scenarios from the actual implementation and git diff.

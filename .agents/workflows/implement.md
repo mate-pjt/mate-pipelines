@@ -47,8 +47,8 @@ description: Approved Airflow pipeline implementation workflow
    - DAG 파일에는 orchestration만 두고, 커지는 비즈니스 로직은 테스트 가능한 Python 모듈로 분리하라.
    - Task는 멱등하게 작성하라. 재시도 시 중복 저장, 중복 API 호출 부작용, 부분 완료 상태가 깨지지 않게 하라.
    - 파일 작성 후 `pipeline-conventions-check` 스킬로 점검하라.
-   - 가능한 경우 DAG import check, lint/format check, 또는 현재 slice에 맞는 focused validation을 실행하라.
-   - 테스트 파일 작성과 테스트 매트릭스 확장은 `/test` workflow의 책임이다. 구현 완료 보고에는 test handoff를 포함하라.
+   - 가능한 경우 DAG import check, lint/format check, 또는 현재 slice에 맞는 범위 제한 검증을 실행하라.
+   - 테스트 파일 작성과 테스트 매트릭스 확장은 `/test` workflow의 책임이다. 구현 완료 보고에는 후속 workflow를 지시하는 안내를 포함하지 마라.
    - 에러가 나면 `diagnose` 스킬의 재현 -> 가설 -> 계측 -> 수정 절차를 따른다.
    - 하나의 조각이 완료되면 `tasks/implement.md`의 해당 slice에 아래 내용을 반드시 기록하라.
      - `Status`
@@ -56,9 +56,10 @@ description: Approved Airflow pipeline implementation workflow
      - `DAG/behavior changed`
      - `Backend contract impact`
      - `Acceptance criteria result`
-     - `Test handoff`
-     - `Review focus`
      - `Validation run`
+     - 구현 agent는 테스트나 리뷰를 위한 안내 섹션을 작성하지 않는다.
+     - 후속 workflow용 후보 목록을 남기지 않는다.
+     - 후속 workflow는 변경된 코드와 실제 상태를 기준으로 독립적으로 판단한다.
    - 하나의 조각이 완료되면 Wiki Update Check를 수행하라.
      - `../mate-docs/workboard/{active_track}.md`의 Implement 상태를 갱신해야 하는가?
      - backend/pipelines 공통 계약, Airflow 운영 원칙, 반복될 장애/혼동이 생겼는가?

@@ -14,14 +14,16 @@ description: Airflow pipeline test design and implementation workflow
      - `implementation_plan.md`
      - `tasks/implement.md`
      - `tasks/test.md`
-   - workboard에서 Implement Done 또는 In Progress인데 Test Pending인 slice를 우선 테스트 후보로 삼아라.
+   - workboard에서 Implement Done 또는 In Progress인데 Test Pending인 slice를 테스트 범위 후보로 확인하되, 테스트 시나리오는 반드시 실제 DAG/Python 코드와 git diff를 직접 분석해서 도출하라.
    - workboard, `tasks/implement.md`, `tasks/test.md`, 실제 git diff가 서로 다른 진행 상태를 말하면 테스트 매트릭스 전에 context mismatch로 보고하라.
-   - `tasks/implement.md`에서 `Status: Done`, `Implemented`, 또는 방금 완료된 slice를 찾고, 해당 slice의 `Changed files`, `DAG/behavior changed`, `Backend contract impact`, `Acceptance criteria`, `Test handoff`를 테스트 범위의 출발점으로 삼아라.
+   - `tasks/implement.md`에서 `Status: Done`, `Implemented`, 또는 방금 완료된 slice를 찾고, 해당 slice의 `Changed files`, `DAG/behavior changed`, `Backend contract impact`, `Acceptance criteria result`, `Validation run`은 범위 확인과 문맥 정합성 검사용으로만 사용하라.
+   - 구현자가 남긴 완료 기록을 테스트 설계의 정답으로 간주하지 마라.
    - `git status`와 `git diff --name-only`로 실제 변경 파일을 확인하고, 구현 작업표의 `Changed files`와 불일치하면 먼저 불일치 내용을 유저에게 보고하라.
-   - 구현 handoff가 없거나 불충분하면 테스트를 추측해서 작성하지 말고, 필요한 보완 정보를 먼저 요청하라.
+   - 변경된 DAG/Python 코드, 기존 테스트, backend 계약, 운영 실패 가능성을 독립적으로 분석해서 테스트 매트릭스를 작성하라.
+   - 구현 완료 기록이 없거나 불충분하면 테스트를 추측해서 작성하지 말고, 필요한 보완 정보를 먼저 요청하라.
    - 테스트 매트릭스에는 어떤 implementation slice를 검증하는지 명시하라.
    - `implementation_plan.md`의 `active_track`, `tasks/implement.md`의 `track`, `tasks/test.md`의 `track`을 비교하라.
-   - plan과 implement track이 다르면 구현 handoff가 준비되지 않은 것이므로 중단하라.
+   - plan과 implement track이 다르면 구현 완료 기록이 준비되지 않은 것이므로 중단하라.
    - test track만 다르고 이전 test track이 커밋·검증 완료됐다면 `tasks/test.md`만 현재 track의 빈 작업표로 교체하라.
    - 이전 test track에 미완료 테스트가 있거나 uncommitted 변경이 있으면 삭제하지 말고 blocker를 보고하라.
    - 같은 track이면 완료된 테스트 slice도 유지하고 archive 파일은 만들지 마라.
@@ -37,7 +39,7 @@ description: Airflow pipeline test design and implementation workflow
 5. 테스트 매트릭스를 유저에게 보여주고 승인을 받아라.
 6. 승인 전에는 테스트 파일을 작성하지 마라.
 7. 승인된 테스트 slice는 `tasks/test.md`에 기록하라.
-8. 승인 후 논리 조각 단위로 테스트를 작성하고, 각 조각마다 가능한 focused check를 실행하라.
+8. 승인 후 논리 조각 단위로 테스트를 작성하고, 각 조각마다 가능한 범위 제한 검증을 실행하라.
 9. 실패 시 `diagnose` 스킬의 재현 -> 가설 -> 계측 -> 수정 절차를 따른다.
 10. 각 조각 완료 후 `tasks/test.md`에 실행 결과와 남은 공백을 기록하라.
 11. Wiki Update Check를 수행하라.
