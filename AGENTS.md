@@ -39,7 +39,7 @@ After running the launcher:
 - `implement`: read the approved plan, slice work into `tasks/implement.md`, implement one vertical slice at a time.
 - `test`: propose a DAG and pipeline test matrix, get approval, then add tests by logical slice.
 - `review`: inspect changed files with Airflow, data quality, reliability, security, and maintainability lenses.
-- `inspect`: run final QC gates and propose a conventional commit message.
+- `inspect`: run final QC gates, propose a conventional commit message, and after explicit user approval handle commit/push/PR preparation.
 
 ## Airflow Learning Contract
 
@@ -52,7 +52,11 @@ After running the launcher:
 ## Project Rules
 
 - Shared Mate domain and architecture context lives in `../mate-docs/llms.md`. Read it before work that crosses pipelines, backend, product domain, or long-lived design decisions.
-- Before workflow-specific planning, read `../mate-docs/llms.md`, find `active_track` from `implementation_plan.md`, and read `../mate-docs/workboard/{active_track}.md` when it exists. Use the workboard as the current slice status board, and report mismatches between workboard, task docs, and git diff before continuing.
+- Current work status lives in Linear, not in the LLM Wiki. Before workflow-specific planning, identify the Linear issue or project track from the user/context, then compare it with `implementation_plan.md`, `tasks/*.md`, and the actual git state. If no Linear issue is available, report that gap before continuing.
+- If the user does not name a Linear issue, agents must infer the next candidate from Linear instead of asking for a ticket number immediately: prefer the current branch key, then `current-focus` issues for this repository label, then unblocked issues in the active project. Report the selected candidate and ask for confirmation before changing code.
+- Design/orchestrator owns `current-focus`, parent/child issue shape, and blocking relationships. Implement/test/review/inspect agents may read those signals, but should not move focus or close parent issues unless the user explicitly asks.
+- Prefer branches that include the Linear issue key: `<type>/<MAT-123>-<short-description>`. If the user does not provide an issue key, infer it from the current branch before asking.
+- PRs should link Linear intentionally: use `Fixes MAT-child` when the PR completes a child issue, and `Refs MAT-parent` when the PR only contributes to a larger parent feature.
 - Before finishing design, implement, test, or review work, run a Wiki Update Check using `../mate-docs/docs/architecture/llm-wiki-operating-system.md` as the standard.
 - Keep `AGENTS.md` as a high-level harness contract. Put detailed domain, feature, study, lessons, and decision-writing standards in `mate-docs`, not here.
 - Before architecture-sensitive work, run `.agents/skills/pipeline-conventions-check/scripts/refresh-rules.sh`.
@@ -66,5 +70,6 @@ After running the launcher:
 - Before editing during implement workflow, report the detailed implementation strategy: slice goal, files to create/update, why each file is needed, implementation approach, alternatives/trade-offs, risks, acceptance criteria, and validation commands.
 - After the user approves an implementation strategy, ask every slice whether the user wants to type the code directly or wants the agent to apply the edits. If the user chooses direct typing, provide file-by-file code and do not edit files.
 - Do not distort DAG/module structure to satisfy a small file count. If a coherent slice touches several files, keep the structure right and make the slice small enough for review.
-- Implement agents should hand off test scenarios to the test workflow; test agents own test writing and test expansion unless the user explicitly combines the roles.
+- Implement agents record factual completion details only. Test agents independently derive test scenarios from the actual code, task state, and git diff unless the user explicitly combines the roles.
 - Prefer slice-scoped validation during a slice, then run available pipeline checks before declaring completion.
+- Git operations and PR creation are only performed when the user explicitly asks for a workflow that handles them. The inspect workflow may prepare them after final QC and user approval.

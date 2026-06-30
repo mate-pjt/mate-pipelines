@@ -10,8 +10,12 @@ description: Approved Airflow pipeline implementation workflow
 2. 유저가 승인한 설계안(`implementation_plan.md`)을 읽어라. 승인된 설계안이 없으면 "먼저 `/design`을 실행해주세요."라고 안내하고 멈춰라.
 3. **Track lifecycle preflight (필수)**:
    - `implementation_plan.md`의 `active_track`과 `tasks/implement.md`의 `track`을 비교하라.
-   - `../mate-docs/llms.md`를 읽고, `../mate-docs/workboard/{active_track}.md`가 있으면 반드시 읽어 현재 slice 상태를 확인하라.
-   - workboard와 `tasks/implement.md`, 실제 git diff가 서로 다른 진행 상태를 말하면 구현 계획 전에 context mismatch로 보고하라.
+   - 사용자 메시지, 대화 맥락, 현재 브랜치명에서 Linear issue/project track을 확인하라. 브랜치명에 `MAT-123` 같은 key가 있으면 우선 사용하라.
+   - 사용자가 Linear issue를 직접 지정하지 않았다면 스스로 후보를 찾되, 순서는 `현재 브랜치 MAT key` -> `current-focus + repo:mate-pipelines + unblocked` -> `active project 안의 repo:mate-pipelines + unblocked`이다.
+   - 후보가 하나면 "이 이슈로 진행하겠습니다"라고 보고하고 유저 확인을 받은 뒤 진행하라. 후보가 여러 개면 우선순위, blocking 관계, parent/child 순서 기준으로 추천 1개와 대안을 제시하라.
+   - pipelines label이 없거나 blocked 상태인 issue는 구현 대상으로 선택하지 마라. blocked라면 무엇에 막혔는지 보고하고 선행 작업을 제안하라.
+   - Linear issue를 끝내 식별할 수 없으면 현재 작업 상태의 원천이 없다고 보고하고, issue 생성 또는 지정이 필요하다고 말하라.
+   - `../mate-docs/llms.md`를 읽고, Linear issue와 `tasks/implement.md`, 실제 git diff가 서로 다른 진행 상태를 말하면 구현 계획 전에 context mismatch로 보고하라.
    - 값이 같으면 같은 큰 작업 범위이므로 완료된 slice를 포함한 기존 내용을 보존하고 이어서 작업하라.
    - 값이 다르면 이전 track의 커밋, 필수 테스트, 리뷰 미해결 여부를 확인하라.
    - 이전 track이 미완료이거나 uncommitted이면 기존 문서를 지우지 말고 blocker를 보고하라.
@@ -61,10 +65,9 @@ description: Approved Airflow pipeline implementation workflow
      - 후속 workflow용 후보 목록을 남기지 않는다.
      - 후속 workflow는 변경된 코드와 실제 상태를 기준으로 독립적으로 판단한다.
    - 하나의 조각이 완료되면 Wiki Update Check를 수행하라.
-     - `../mate-docs/workboard/{active_track}.md`의 Implement 상태를 갱신해야 하는가?
+     - Linear issue의 Implement 상태 또는 코멘트를 갱신해야 하는가?
      - backend/pipelines 공통 계약, Airflow 운영 원칙, 반복될 장애/혼동이 생겼는가?
      - 필요하면 `../mate-docs/docs/decisions`, `../mate-docs/docs/lessons`, domain/architecture 문서를 갱신하라.
      - 단순 명령 실행 결과나 Git diff로 충분한 내용은 기록하지 마라.
-   - 하나의 조각이 완료되면 커밋 메시지를 제안하고, 유저가 명시적으로 승인할 때까지 `git commit`을 실행하지 마라.
    - 유저에게 "다음 조각 진행할까?" 확인을 받아라.
 7. 모든 조각이 완료되면 "모든 파이프라인 구현 조각이 완료되었습니다. `/test`로 테스트를 보강하거나 `/review`로 자가 검토를 진행하세요."라고 안내하라.

@@ -30,9 +30,12 @@ description: Airflow pipeline feature design and approval workflow
 5. `active_track` 메타데이터를 포함한 설계안을 유저에게 보여줘라.
 6. "Go", "좋아", "승인" 등의 명시적 사인이 올 때까지 DAG나 Python 코드를 작성하지 마라.
 7. 승인을 받으면 Wiki Update Check를 수행하라.
-   - 새 track이면 `../mate-docs/workboard/{active_track}.md` 생성 또는 갱신이 필요한지 판단하라.
-   - 새 track이 현재 진행 작업이면 `../mate-docs/llms.md`의 `현재 작업판` 섹션에 해당 workboard 링크를 추가하거나 교체하라.
-   - 완료된 track은 `workboard/` 파일을 남기더라도 `llms.md`의 `현재 작업판` 메인 목록에서는 제거하라.
+   - 새 track이면 Linear issue/project 생성 또는 갱신이 필요한지 판단하라.
+   - 새 track이 현재 진행 작업이면 Linear issue에 설계 문서, repo, 예상 slice를 연결하라.
+   - 새 track 또는 다음 집중 작업이 확정되면 `current-focus` 라벨을 parent issue와 즉시 실행할 child issue에만 붙이고, 이전 focus에서는 제거할지 유저에게 제안하라.
+   - parent issue는 큰 capability를 표현하고, child issue는 한 repo의 implement/test/review/inspect가 실제로 집을 수 있는 작업 단위로 유지하라.
+   - backend와 pipelines가 함께 필요한 작업은 parent issue 아래에 repo별 child issue로 나누고 blocking 관계를 명시하라.
+   - `llms.md`에는 현재 작업판을 만들지 말고, 장기 지식 문서 링크만 추가하라.
    - 장기 파이프라인/백엔드 계약 결정이면 `../mate-docs/docs/decisions` 또는 관련 domain/architecture 문서를 갱신하라.
    - 같은 혼동이 반복될 수 있는 내용이면 `../mate-docs/docs/lessons`에 남겨라.
    - 단순 설계 진행 로그는 남기지 마라.
