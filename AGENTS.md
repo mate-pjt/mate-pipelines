@@ -36,7 +36,7 @@ After running the launcher:
 ## Workflow Map
 
 - `design`: clarify the pipeline goal, data contract, schedule, retry/backfill behavior, storage boundary, and write `implementation_plan.md`.
-- `implement`: read the approved plan, slice work into `tasks/implement.md`, implement one vertical slice at a time.
+- `implement`: read the approved plan, propose logical slices, implement one vertical slice at a time.
 - `test`: propose a DAG and pipeline test matrix, get approval, then add tests by logical slice.
 - `review`: inspect changed files with Airflow, data quality, reliability, security, and maintainability lenses.
 - `inspect`: run final QC gates, propose a conventional commit message, and after explicit user approval handle commit/push/PR preparation.
@@ -52,7 +52,7 @@ After running the launcher:
 ## Project Rules
 
 - Shared Mate domain and architecture context lives in `../mate-docs/llms.md`. Read it before work that crosses pipelines, backend, product domain, or long-lived design decisions.
-- Current work status lives in Linear, not in the LLM Wiki. Before workflow-specific planning, identify the Linear issue or project track from the user/context, then compare it with `implementation_plan.md`, `tasks/*.md`, and the actual git state. If no Linear issue is available, report that gap before continuing.
+- Current work status lives in Linear, not in the LLM Wiki. Before workflow-specific planning, identify the Linear issue or project track from the user/context, then compare it with `implementation_plan.md` and the actual git state. If no Linear issue is available, report that gap before continuing.
 - If the user does not name a Linear issue, agents must infer the next candidate from Linear instead of asking for a ticket number immediately: prefer the current branch key, then `current-focus` issues for this repository label, then unblocked issues in the active project. Report the selected candidate and ask for confirmation before changing code.
 - Use context-budget discipline before reading external tools or large files. Treat Linear as a status board, not a document store: fetch full issue details only when starting a new track or when summary/status data is insufficient. If `implementation_plan.md` already matches the active issue, use it as the implementation source of truth and avoid re-reading long Linear descriptions.
 - Read large docs, diffs, and logs by targeted section: prefer `rg`, `git diff --stat`, file-specific diffs, and short log tails before opening full content. If broad context is needed, state why before loading it.
@@ -68,11 +68,9 @@ After running the launcher:
 - Treat each Airflow task as retryable and idempotent.
 - Prefer raw source preservation plus backend ingestion APIs over direct writes to the Mate application schema.
 - Implement work must be split by small logical pipeline slices, not by an arbitrary file-count target.
-- Workflow task documents are split by responsibility under `tasks/`, use `active_track`/`track`, and are linked by lifecycle rules defined in the workflow files.
-- Workflow task documents must keep a short `Handoff Summary` near the top. Downstream workflows read that summary first and open detailed task sections only when the summary is missing, inconsistent, or insufficient.
 - Before editing during implement workflow, report the detailed implementation strategy: slice goal, files to create/update, why each file is needed, implementation approach, alternatives/trade-offs, risks, acceptance criteria, and validation commands.
 - After the user approves an implementation strategy, ask every slice whether the user wants to type the code directly or wants the agent to apply the edits. If the user chooses direct typing, provide file-by-file code and do not edit files.
 - Do not distort DAG/module structure to satisfy a small file count. If a coherent slice touches several files, keep the structure right and make the slice small enough for review.
-- Implement agents record factual completion details only. Test agents independently derive test scenarios from the actual code, task state, and git diff unless the user explicitly combines the roles.
+- Implement agents report factual completion details only. Test agents independently derive test scenarios from the actual code and git diff unless the user explicitly combines the roles.
 - Prefer slice-scoped validation during a slice, then run available pipeline checks before declaring completion.
 - Git operations and PR creation are only performed when the user explicitly asks for a workflow that handles them. The inspect workflow may prepare them after final QC and user approval.

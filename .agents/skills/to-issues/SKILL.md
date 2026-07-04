@@ -1,6 +1,6 @@
 ---
 name: to-issues
-description: Break an approved pipeline plan into independently implementable vertical slices and write them to the workflow-specific task document after user approval.
+description: Break an approved pipeline plan into independently implementable vertical slices for user approval.
 ---
 
 # To Issues
@@ -22,18 +22,7 @@ For each slice, show:
 - Files likely touched
 - Acceptance criteria and validation commands
 
-Ask the user whether the granularity and dependency order feel right. After approval, write the slices to the correct workflow task document:
-
-- implementation slices: `tasks/implement.md`
-- test slices: `tasks/test.md`
-- review follow-ups: `tasks/review.md`
-- inspect preflight criteria or current QC queue: `tasks/inspect.md`
-
-Before writing, compare `implementation_plan.md` `active_track` with the target task document `track`:
-
-- preserve completed slices when the track is unchanged.
-- when a different previous track is fully closed, replace only the current workflow's task document and set its `track` to the new value.
-- never create a task archive; use Git history.
+Ask the user whether the granularity and dependency order feel right. If persistent status is needed, keep it short in Linear or the final response.
 
 Prefer slices like:
 
@@ -43,4 +32,4 @@ Prefer slices like:
 - One task sends a raw payload batch to backend
 - One retry/idempotency test proves rerun safety
 
-Implementation slices should not absorb the test workflow. Record acceptance criteria and changed behavior only; a separate test agent must independently derive test scenarios from the actual implementation and git diff.
+Implementation slices should not absorb the test workflow. A separate test agent must independently derive test scenarios from the actual implementation and git diff.
