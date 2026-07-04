@@ -9,17 +9,21 @@ description: Approved Airflow pipeline implementation workflow
 1. `.agents/skills/pipeline-conventions-check/scripts/refresh-rules.sh`를 실행하여 pipeline 헌법 규칙을 읽어라.
 2. 유저가 승인한 설계안(`implementation_plan.md`)을 읽어라. 승인된 설계안이 없으면 "먼저 `/design`을 실행해주세요."라고 안내하고 멈춰라.
 3. **Track lifecycle preflight (필수)**:
+   - 공통 Linear/track/source-of-truth 판단은 `../mate-docs/docs/architecture/workflow-preflight-policy.md`를 따른다.
+   - Context Pack은 필수가 아니다. 이미 있거나 cross-repo/장기 작업처럼 반복 조회 비용이 큰 경우에만 `tasks/context/MAT-xx.md`를 읽거나 생성을 제안하라.
    - `implementation_plan.md`의 `active_track`과 `tasks/implement.md`의 `track`을 비교하라.
    - 사용자 메시지, 대화 맥락, 현재 브랜치명에서 Linear issue/project track을 확인하라. 브랜치명에 `MAT-123` 같은 key가 있으면 우선 사용하라.
    - 사용자가 Linear issue를 직접 지정하지 않았다면 스스로 후보를 찾되, 순서는 `현재 브랜치 MAT key` -> `current-focus + repo:mate-pipelines + unblocked` -> `active project 안의 repo:mate-pipelines + unblocked`이다.
    - 후보가 하나면 "이 이슈로 진행하겠습니다"라고 보고하고 유저 확인을 받은 뒤 진행하라. 후보가 여러 개면 우선순위, blocking 관계, parent/child 순서 기준으로 추천 1개와 대안을 제시하라.
    - pipelines label이 없거나 blocked 상태인 issue는 구현 대상으로 선택하지 마라. blocked라면 무엇에 막혔는지 보고하고 선행 작업을 제안하라.
    - Linear issue를 끝내 식별할 수 없으면 현재 작업 상태의 원천이 없다고 보고하고, issue 생성 또는 지정이 필요하다고 말하라.
-   - `../mate-docs/llms.md`를 읽고, Linear issue와 `tasks/implement.md`, 실제 git diff가 서로 다른 진행 상태를 말하면 구현 계획 전에 context mismatch로 보고하라.
+   - 작업 시작 시 Linear issue를 `In Progress + phase:implement`로 맞춘다. Linear 도구를 사용할 수 없으면 최종 응답에 필요한 상태 업데이트를 명시한다.
+   - `../mate-docs/llms.md`와 `../mate-docs/docs/architecture/agent-eval-checks.md`의 Start Gate를 읽고, Linear issue와 `tasks/implement.md`, 실제 git diff가 서로 다른 진행 상태를 말하면 구현 계획 전에 context mismatch로 보고하라.
    - 값이 같으면 같은 큰 작업 범위이므로 완료된 slice를 포함한 기존 내용을 보존하고 이어서 작업하라.
    - 값이 다르면 이전 track의 커밋, 필수 테스트, 리뷰 미해결 여부를 확인하라.
    - 이전 track이 미완료이거나 uncommitted이면 기존 문서를 지우지 말고 blocker를 보고하라.
    - 이전 track이 닫혔다면 `tasks/implement.md`만 새 track의 빈 작업표로 교체하라. 다른 workflow task 문서는 수정하지 마라.
+   - 새 `tasks/implement.md`를 만들 때 최상단에 `Handoff Summary` 섹션을 포함하라. 이 섹션은 downstream workflow가 전체 구현 로그를 읽지 않고도 다음 단계를 시작할 수 있는 짧은 요약이다.
    - archive 파일은 만들지 않고 Git 이력을 사용한다.
 4. `to-issues` 스킬을 활성화하여 설계안을 독립적으로 구현 가능한 수직 조각으로 쪼개라.
    - 조각의 기준은 파일 개수가 아니라 논리적 완결성이다.
@@ -64,10 +68,13 @@ description: Approved Airflow pipeline implementation workflow
      - 구현 agent는 테스트나 리뷰를 위한 안내 섹션을 작성하지 않는다.
      - 후속 workflow용 후보 목록을 남기지 않는다.
      - 후속 workflow는 변경된 코드와 실제 상태를 기준으로 독립적으로 판단한다.
+     - 파일 최상단의 `Handoff Summary`를 최신 상태로 갱신하라. summary에는 `Track`, `Implemented slices`, `Changed files`, `DAG/behavior changed`, `Backend contract impact`, `Validation`, `Known gaps/risks`, `Next phase`만 짧게 남긴다.
    - 하나의 조각이 완료되면 Wiki Update Check를 수행하라.
      - Linear issue의 Implement 상태 또는 코멘트를 갱신해야 하는가?
+     - 모든 구현 조각이 완료되면 Linear issue를 `In Progress + phase:test`로 넘긴다. Linear 도구를 사용할 수 없으면 최종 응답에 필요한 상태 업데이트를 명시한다.
      - backend/pipelines 공통 계약, Airflow 운영 원칙, 반복될 장애/혼동이 생겼는가?
      - 필요하면 `../mate-docs/docs/decisions`, `../mate-docs/docs/lessons`, domain/architecture 문서를 갱신하라.
      - 단순 명령 실행 결과나 Git diff로 충분한 내용은 기록하지 마라.
+     - `../mate-docs/docs/architecture/agent-eval-checks.md`의 Finish Gate를 확인하라.
    - 유저에게 "다음 조각 진행할까?" 확인을 받아라.
 7. 모든 조각이 완료되면 "모든 파이프라인 구현 조각이 완료되었습니다. `/test`로 테스트를 보강하거나 `/review`로 자가 검토를 진행하세요."라고 안내하라.
