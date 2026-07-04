@@ -101,6 +101,75 @@ class BackendClientTests(unittest.TestCase):
         self.assertTrue(response_payload["duplicate"])
 
     @patch("mate_pipelines.backend.client.requests.post")
+    def test_post_source_payload_to_backend_accepts_processed_statuses(self, requests_post):
+        for status in ("PROCESSED", "PROCESSED_WITH_ERRORS"):
+            with self.subTest(status=status):
+                requests_post.reset_mock()
+                requests_post.return_value = FakeResponse(
+                    {"id": 1, "requestKey": "NARA:key", "status": status}
+                )
+
+                response_payload = post_source_payload_to_backend(
+                    endpoint_url="http://backend/internal/v1/nara/source-payloads",
+                    request_payload=REQUEST_PAYLOAD,
+                )
+
+                self.assertEqual(response_payload["status"], status)
+
+    @patch("mate_pipelines.backend.client.requests.post")
+    def test_post_source_payload_to_backend_unwraps_common_response(self, requests_post):
+        requests_post.return_value = FakeResponse(
+            {
+                "isSuccess": True,
+                "data": {"id": 1, "requestKey": "NARA:key", "status": "PROCESSED"},
+            }
+        )
+
+        response_payload = post_source_payload_to_backend(
+            endpoint_url="http://backend/internal/v1/nara/source-payloads",
+            request_payload=REQUEST_PAYLOAD,
+        )
+
+        self.assertEqual(
+            response_payload,
+            {"id": 1, "requestKey": "NARA:key", "status": "PROCESSED"},
+        )
+
+    @patch("mate_pipelines.backend.client.requests.post")
+    def test_post_source_payload_to_backend_unwraps_success_common_response(self, requests_post):
+        requests_post.return_value = FakeResponse(
+            {
+                "success": True,
+                "data": {"id": 1, "requestKey": "NARA:key", "status": "PROCESSED"},
+            }
+        )
+
+        response_payload = post_source_payload_to_backend(
+            endpoint_url="http://backend/internal/v1/nara/source-payloads",
+            request_payload=REQUEST_PAYLOAD,
+        )
+
+        self.assertEqual(
+            response_payload,
+            {"id": 1, "requestKey": "NARA:key", "status": "PROCESSED"},
+        )
+
+    @patch("mate_pipelines.backend.client.requests.post")
+    def test_post_source_payload_to_backend_raises_for_common_response_failure(
+        self,
+        requests_post,
+    ):
+        requests_post.return_value = FakeResponse(
+            {"isSuccess": False, "code": "BAD_REQUEST", "message": "invalid payload"}
+        )
+
+        with self.assertRaisesRegex(BackendIngestionError, "BAD_REQUEST"):
+            post_source_payload_to_backend(
+                endpoint_url="http://backend/internal/v1/nara/source-payloads",
+                request_payload=REQUEST_PAYLOAD,
+            )
+
+    @patch("mate_pipelines.backend.client.requests.post")
     def test_post_source_payload_to_backend_raises_for_backend_rejection(self, requests_post):
         requests_post.return_value = FakeResponse(
             {"id": 1, "requestKey": "NARA:key", "status": "FAILED"}
