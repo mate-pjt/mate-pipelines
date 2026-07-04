@@ -2,7 +2,7 @@ import unittest
 
 import pendulum
 
-from mate_pipelines.nara.keys import build_request_key
+from mate_pipelines.nara.keys import build_industry_master_request_key, build_request_key
 from mate_pipelines.nara.window import build_daily_windows, build_incremental_window
 
 
@@ -90,6 +90,26 @@ class RequestKeyTests(unittest.TestCase):
 
         self.assertNotEqual(base_key, changed_page_key)
         self.assertNotEqual(base_key, changed_div_key)
+
+    def test_build_industry_master_request_key_is_stable_and_compacts_snapshot_date(self):
+        first_key = build_industry_master_request_key(
+            operation="getIndstrytyBaseLawrgltInfoList",
+            snapshot_date="2026-07-04",
+            page_no=1,
+            num_of_rows=999,
+        )
+        second_key = build_industry_master_request_key(
+            operation="getIndstrytyBaseLawrgltInfoList",
+            snapshot_date="20260704",
+            page_no=1,
+            num_of_rows=999,
+        )
+
+        self.assertEqual(first_key, second_key)
+        self.assertEqual(
+            first_key,
+            "NARA:getIndstrytyBaseLawrgltInfoList:snapshot=20260704:page=1:rows=999",
+        )
 
 
 if __name__ == "__main__":

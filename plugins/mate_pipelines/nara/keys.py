@@ -17,3 +17,18 @@ def build_request_key(
         f"page={page_no}:"
         f"rows={num_of_rows}"
     )
+
+
+def build_industry_master_request_key(
+    operation: str,
+    snapshot_date: str,
+    page_no: int,
+    num_of_rows: int,
+) -> str:
+    compact_snapshot_date = snapshot_date.replace("-", "")
+    return (
+        f"{SOURCE}:{operation}:"
+        f"snapshot={compact_snapshot_date}:"
+        f"page={page_no}:"
+        f"rows={num_of_rows}"
+    )

@@ -7,7 +7,9 @@ from mate_pipelines.nara.client import (
     InqryDiv,
     NaraApiError,
     build_bid_notice_list_params,
+    build_industry_master_params,
     fetch_bid_notice_list_page,
+    fetch_industry_master_page,
 )
 from mate_pipelines.nara.payloads import (
     BID_NOTICE_LIST_OPERATION,
@@ -136,6 +138,66 @@ class NaraClientTests(unittest.TestCase):
                 query_window=QUERY_WINDOW,
                 page_no=1,
                 num_of_rows=100,
+            )
+
+    def test_build_industry_master_params_includes_explicit_query_values(self):
+        params = build_industry_master_params(
+            service_key="secret-key",
+            page_no=3,
+            num_of_rows=999,
+        )
+
+        self.assertEqual(
+            params,
+            {
+                "serviceKey": "secret-key",
+                "pageNo": 3,
+                "numOfRows": 999,
+                "type": "json",
+            },
+        )
+
+    @patch("mate_pipelines.nara.client.requests.get")
+    def test_fetch_industry_master_page_returns_raw_payload_on_success(self, requests_get):
+        requests_get.return_value = FakeResponse(SUCCESS_PAYLOAD)
+
+        payload = fetch_industry_master_page(
+            base_url="https://example.test/industry",
+            service_key="secret-key",
+            page_no=1,
+            num_of_rows=999,
+            timeout_seconds=8,
+        )
+
+        self.assertEqual(payload, SUCCESS_PAYLOAD)
+        requests_get.assert_called_once_with(
+            "https://example.test/industry",
+            params={
+                "serviceKey": "secret-key",
+                "pageNo": 1,
+                "numOfRows": 999,
+                "type": "json",
+            },
+            timeout=8,
+        )
+
+    @patch("mate_pipelines.nara.client.requests.get")
+    def test_fetch_industry_master_page_raises_for_nara_error_response(self, requests_get):
+        requests_get.return_value = FakeResponse(
+            {
+                "response": {
+                    "header": {"resultCode": "99", "resultMsg": "SERVICE ERROR"},
+                    "body": {},
+                }
+            }
+        )
+
+        with self.assertRaisesRegex(NaraApiError, "resultCode=99"):
+            fetch_industry_master_page(
+                base_url="https://example.test/industry",
+                service_key="secret-key",
+                page_no=1,
+                num_of_rows=999,
             )
 
 
