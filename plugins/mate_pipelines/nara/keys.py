@@ -32,3 +32,19 @@ def build_industry_master_request_key(
         f"page={page_no}:"
         f"rows={num_of_rows}"
     )
+
+
+def build_license_limit_request_key(
+    operation: str,
+    bid_ntce_no: str,
+    bid_ntce_ord: str,
+    page_no: int,
+    num_of_rows: int,
+) -> str:
+    return (
+        f"{SOURCE}:{operation}:"
+        f"bidNtceNo={bid_ntce_no}:"
+        f"bidNtceOrd={bid_ntce_ord}:"
+        f"page={page_no}:"
+        f"rows={num_of_rows}"
+    )

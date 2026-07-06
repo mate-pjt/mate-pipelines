@@ -2,7 +2,11 @@ import unittest
 
 import pendulum
 
-from mate_pipelines.nara.keys import build_industry_master_request_key, build_request_key
+from mate_pipelines.nara.keys import (
+    build_industry_master_request_key,
+    build_license_limit_request_key,
+    build_request_key,
+)
 from mate_pipelines.nara.window import build_daily_windows, build_incremental_window
 
 
@@ -109,6 +113,37 @@ class RequestKeyTests(unittest.TestCase):
         self.assertEqual(
             first_key,
             "NARA:getIndstrytyBaseLawrgltInfoList:snapshot=20260704:page=1:rows=999",
+        )
+
+    def test_build_license_limit_request_key_is_stable_for_notice_and_page(self):
+        first_key = build_license_limit_request_key(
+            operation="getBidPblancListInfoLicenseLimit",
+            bid_ntce_no="R25BK00937461",
+            bid_ntce_ord="000",
+            page_no=1,
+            num_of_rows=100,
+        )
+        second_key = build_license_limit_request_key(
+            operation="getBidPblancListInfoLicenseLimit",
+            bid_ntce_no="R25BK00937461",
+            bid_ntce_ord="000",
+            page_no=1,
+            num_of_rows=100,
+        )
+        next_page_key = build_license_limit_request_key(
+            operation="getBidPblancListInfoLicenseLimit",
+            bid_ntce_no="R25BK00937461",
+            bid_ntce_ord="000",
+            page_no=2,
+            num_of_rows=100,
+        )
+
+        self.assertEqual(first_key, second_key)
+        self.assertNotEqual(first_key, next_page_key)
+        self.assertEqual(
+            first_key,
+            "NARA:getBidPblancListInfoLicenseLimit:"
+            "bidNtceNo=R25BK00937461:bidNtceOrd=000:page=1:rows=100",
         )
 
 

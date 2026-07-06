@@ -6,7 +6,9 @@ import requests
 
 from mate_pipelines.backend.client import (
     BackendIngestionError,
+    BackendTargetFetchError,
     build_source_payload_request,
+    fetch_license_limit_collection_targets,
     post_source_payload_to_backend,
 )
 from mate_pipelines.runtime_config import (
@@ -102,7 +104,7 @@ class BackendClientTests(unittest.TestCase):
 
     @patch("mate_pipelines.backend.client.requests.post")
     def test_post_source_payload_to_backend_accepts_processed_statuses(self, requests_post):
-        for status in ("PROCESSED", "PROCESSED_WITH_ERRORS"):
+        for status in ("PROCESSED", "PROCESSED_WITH_ERRORS", "PARTIALLY_PROCESSED"):
             with self.subTest(status=status):
                 requests_post.reset_mock()
                 requests_post.return_value = FakeResponse(
@@ -214,6 +216,81 @@ class BackendClientTests(unittest.TestCase):
             post_source_payload_to_backend(
                 endpoint_url="http://backend/internal/v1/nara/source-payloads",
                 request_payload=REQUEST_PAYLOAD,
+            )
+
+    @patch("mate_pipelines.backend.client.requests.get")
+    def test_fetch_license_limit_collection_targets_unwraps_common_response(self, requests_get):
+        requests_get.return_value = FakeResponse(
+            {
+                "isSuccess": True,
+                "data": {
+                    "items": [
+                        {"bidNtceNo": "R25BK00937461", "bidNtceOrd": "000"},
+                        {"bidNtceNo": "R25BK00937462", "bidNtceOrd": "001"},
+                    ]
+                },
+            }
+        )
+
+        targets = fetch_license_limit_collection_targets(
+            endpoint_url="http://backend/internal/targets",
+            limit=50,
+            business_type="공사",
+            mode="RECENT",
+            include_failed=True,
+            only_open=False,
+            from_bid_notice_date="2026-07-01",
+            to_bid_notice_date="2026-07-06",
+            timeout_seconds=4,
+            auth_token="token",
+        )
+
+        self.assertEqual(
+            targets,
+            [
+                {"bidNtceNo": "R25BK00937461", "bidNtceOrd": "000"},
+                {"bidNtceNo": "R25BK00937462", "bidNtceOrd": "001"},
+            ],
+        )
+        requests_get.assert_called_once_with(
+            "http://backend/internal/targets",
+            params={
+                "mode": "RECENT",
+                "includeFailed": True,
+                "limit": 50,
+                "businessType": "공사",
+                "onlyOpen": False,
+                "fromBidNoticeDate": "2026-07-01",
+                "toBidNoticeDate": "2026-07-06",
+            },
+            headers={
+                "Accept": "application/json",
+                "Authorization": "Bearer token",
+            },
+            timeout=4,
+        )
+
+    @patch("mate_pipelines.backend.client.requests.get")
+    def test_fetch_license_limit_collection_targets_rejects_malformed_response(
+        self,
+        requests_get,
+    ):
+        requests_get.return_value = FakeResponse({"isSuccess": True, "data": {"items": {}}})
+
+        with self.assertRaisesRegex(BackendTargetFetchError, "items is not a list"):
+            fetch_license_limit_collection_targets(
+                endpoint_url="http://backend/internal/targets",
+                limit=50,
+            )
+
+    @patch("mate_pipelines.backend.client.requests.get")
+    def test_fetch_license_limit_collection_targets_propagates_timeout(self, requests_get):
+        requests_get.side_effect = requests.Timeout("timed out")
+
+        with self.assertRaises(requests.Timeout):
+            fetch_license_limit_collection_targets(
+                endpoint_url="http://backend/internal/targets",
+                limit=50,
             )
 
 

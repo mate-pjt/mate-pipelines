@@ -8,8 +8,10 @@ from mate_pipelines.nara.client import (
     NaraApiError,
     build_bid_notice_list_params,
     build_industry_master_params,
+    build_license_limit_params,
     fetch_bid_notice_list_page,
     fetch_industry_master_page,
+    fetch_license_limit_page,
 )
 from mate_pipelines.nara.payloads import (
     BID_NOTICE_LIST_OPERATION,
@@ -198,6 +200,78 @@ class NaraClientTests(unittest.TestCase):
                 service_key="secret-key",
                 page_no=1,
                 num_of_rows=999,
+            )
+
+    def test_build_license_limit_params_includes_explicit_query_values(self):
+        params = build_license_limit_params(
+            service_key="secret-key",
+            bid_ntce_no="R25BK00937461",
+            bid_ntce_ord="000",
+            page_no=2,
+            num_of_rows=50,
+        )
+
+        self.assertEqual(
+            params,
+            {
+                "serviceKey": "secret-key",
+                "inqryDiv": "2",
+                "bidNtceNo": "R25BK00937461",
+                "bidNtceOrd": "000",
+                "pageNo": 2,
+                "numOfRows": 50,
+                "type": "json",
+            },
+        )
+
+    @patch("mate_pipelines.nara.client.requests.get")
+    def test_fetch_license_limit_page_returns_raw_payload_on_success(self, requests_get):
+        requests_get.return_value = FakeResponse(SUCCESS_PAYLOAD)
+
+        payload = fetch_license_limit_page(
+            base_url="https://example.test/license-limit",
+            service_key="secret-key",
+            bid_ntce_no="R25BK00937461",
+            bid_ntce_ord="000",
+            page_no=1,
+            num_of_rows=100,
+            timeout_seconds=6,
+        )
+
+        self.assertEqual(payload, SUCCESS_PAYLOAD)
+        requests_get.assert_called_once_with(
+            "https://example.test/license-limit",
+            params={
+                "serviceKey": "secret-key",
+                "inqryDiv": "2",
+                "bidNtceNo": "R25BK00937461",
+                "bidNtceOrd": "000",
+                "pageNo": 1,
+                "numOfRows": 100,
+                "type": "json",
+            },
+            timeout=6,
+        )
+
+    @patch("mate_pipelines.nara.client.requests.get")
+    def test_fetch_license_limit_page_raises_for_nara_error_response(self, requests_get):
+        requests_get.return_value = FakeResponse(
+            {
+                "response": {
+                    "header": {"resultCode": "99", "resultMsg": "SERVICE ERROR"},
+                    "body": {},
+                }
+            }
+        )
+
+        with self.assertRaisesRegex(NaraApiError, "resultCode=99"):
+            fetch_license_limit_page(
+                base_url="https://example.test/license-limit",
+                service_key="secret-key",
+                bid_ntce_no="R25BK00937461",
+                bid_ntce_ord="000",
+                page_no=1,
+                num_of_rows=100,
             )
 
 

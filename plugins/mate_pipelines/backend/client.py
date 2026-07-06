@@ -5,10 +5,15 @@ ACCEPTED_STATUSES = {
     "RECEIVED",
     "PROCESSED",
     "PROCESSED_WITH_ERRORS",
+    "PARTIALLY_PROCESSED",
 }
 
 
 class BackendIngestionError(RuntimeError):
+    pass
+
+
+class BackendTargetFetchError(RuntimeError):
     pass
 
 
@@ -106,3 +111,77 @@ def post_source_payload_to_backend(
     _raise_for_backend_rejection(unwrapped_payload, request_key)
 
     return unwrapped_payload
+
+
+def _build_license_limit_collection_target_params(
+    limit: int,
+    business_type: str | None,
+    mode: str,
+    include_failed: bool,
+    only_open: bool | None,
+    from_bid_notice_date: str | None,
+    to_bid_notice_date: str | None,
+) -> dict[str, object]:
+    params: dict[str, object] = {
+        "mode": mode,
+        "includeFailed": include_failed,
+        "limit": limit,
+    }
+    if business_type is not None:
+        params["businessType"] = business_type
+    if only_open is not None:
+        params["onlyOpen"] = only_open
+    if from_bid_notice_date:
+        params["fromBidNoticeDate"] = from_bid_notice_date
+    if to_bid_notice_date:
+        params["toBidNoticeDate"] = to_bid_notice_date
+
+    return params
+
+
+def fetch_license_limit_collection_targets(
+    endpoint_url: str,
+    limit: int,
+    business_type: str | None = "공사",
+    mode: str = "RECENT",
+    include_failed: bool = False,
+    only_open: bool | None = None,
+    from_bid_notice_date: str | None = None,
+    to_bid_notice_date: str | None = None,
+    timeout_seconds: int = 10,
+    auth_token: str | None = None,
+) -> list[dict[str, object]]:
+    headers = {"Accept": "application/json"}
+    if auth_token:
+        headers["Authorization"] = f"Bearer {auth_token}"
+
+    response = requests.get(
+        endpoint_url,
+        params=_build_license_limit_collection_target_params(
+            limit=limit,
+            business_type=business_type,
+            mode=mode,
+            include_failed=include_failed,
+            only_open=only_open,
+            from_bid_notice_date=from_bid_notice_date,
+            to_bid_notice_date=to_bid_notice_date,
+        ),
+        headers=headers,
+        timeout=timeout_seconds,
+    )
+    response.raise_for_status()
+
+    response_payload = response.json()
+    if not isinstance(response_payload, dict):
+        raise BackendTargetFetchError("Backend target response is not a JSON object")
+
+    unwrapped_payload = _unwrap_backend_response(response_payload)
+    items = unwrapped_payload.get("items")
+    if not isinstance(items, list):
+        raise BackendTargetFetchError("Backend target response data.items is not a list")
+
+    for item in items:
+        if not isinstance(item, dict):
+            raise BackendTargetFetchError("Backend target response item is not a JSON object")
+
+    return items
