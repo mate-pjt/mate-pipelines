@@ -125,3 +125,53 @@ def fetch_industry_master_page(
     _raise_for_nara_error(payload)
 
     return payload
+
+
+def build_license_limit_params(
+    service_key: str,
+    bid_ntce_no: str,
+    bid_ntce_ord: str,
+    page_no: int,
+    num_of_rows: int,
+    inqry_div: InqryDiv = InqryDiv.BID_NOTICE_NO,
+    response_type: str = DEFAULT_RESPONSE_TYPE,
+) -> dict[str, object]:
+    return {
+        "serviceKey": service_key,
+        "inqryDiv": inqry_div.value,
+        "bidNtceNo": bid_ntce_no,
+        "bidNtceOrd": bid_ntce_ord,
+        "pageNo": page_no,
+        "numOfRows": num_of_rows,
+        "type": response_type,
+    }
+
+
+def fetch_license_limit_page(
+    base_url: str,
+    service_key: str,
+    bid_ntce_no: str,
+    bid_ntce_ord: str,
+    page_no: int,
+    num_of_rows: int = 100,
+    timeout_seconds: int = 10,
+) -> dict[str, object]:
+    params = build_license_limit_params(
+        service_key=service_key,
+        bid_ntce_no=bid_ntce_no,
+        bid_ntce_ord=bid_ntce_ord,
+        page_no=page_no,
+        num_of_rows=num_of_rows,
+    )
+
+    response = requests.get(
+        base_url,
+        params=params,
+        timeout=timeout_seconds,
+    )
+    response.raise_for_status()
+
+    payload = response.json()
+    _raise_for_nara_error(payload)
+
+    return payload
