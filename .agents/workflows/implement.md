@@ -6,7 +6,7 @@ description: Approved Airflow pipeline implementation workflow
 
 # Description: 승인된 설계안을 기반으로 Airflow 파이프라인을 작은 수직 조각으로 구현하는 프로세스
 
-1. `.agents/skills/pipeline-conventions-check/scripts/refresh-rules.sh`를 실행하여 pipeline 헌법 규칙을 읽어라.
+1. `.agents/bin/refresh-rules`를 실행하여 pipeline 헌법 규칙을 읽어라.
 2. 승인된 `implementation_plan.md`를 읽어라. 승인된 설계안이 없으면 "먼저 `/design`을 실행해주세요."라고 안내하고 멈춰라.
 3. 작업 시작 전 공통 preflight를 수행하라.
    - 공통 Linear/track/source-of-truth 판단은 `../mate-docs/docs/architecture/workflow-preflight-policy.md`를 따른다.
