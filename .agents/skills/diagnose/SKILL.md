@@ -7,7 +7,7 @@ description: Disciplined diagnosis loop for failing DAGs, broken tasks, schedule
 
 ## Instructions
 
-Run `.agents/skills/pipeline-conventions-check/scripts/refresh-rules.sh` first.
+Run `.agents/bin/refresh-rules` first.
 
 Use this loop:
 

@@ -7,7 +7,7 @@ description: Break an approved pipeline plan into independently implementable ve
 
 ## Instructions
 
-Run `.agents/skills/pipeline-conventions-check/scripts/refresh-rules.sh` first.
+Run `.agents/bin/refresh-rules` first.
 
 Break the plan into small vertical slices. Each slice should be verifiable on its own and small enough for the user to review comfortably.
 

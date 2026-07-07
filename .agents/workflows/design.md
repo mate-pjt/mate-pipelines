@@ -6,7 +6,7 @@ description: Airflow pipeline feature design and approval workflow
 
 # Description: Airflow DAG, 데이터 수집, 변환, 백엔드 연동 작업 전 설계안을 작성하고 승인을 받는 프로세스
 
-1. `.agents/skills/pipeline-conventions-check/scripts/refresh-rules.sh`를 실행하여 pipeline 헌법 규칙을 읽어라.
+1. `.agents/bin/refresh-rules`를 실행하여 pipeline 헌법 규칙을 읽어라.
 2. `airflow-dag-designer` 스킬을 활성화하여 유저를 인터뷰하라.
    - 한 번에 하나씩 질문하라.
    - 데이터 출처, 실행 주기, 백필, 재시도, 중복 처리, 저장 위치, 백엔드 API 계약을 반드시 점검하라.
