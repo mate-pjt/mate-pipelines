@@ -9,9 +9,11 @@ from mate_pipelines.nara.client import (
     build_bid_notice_list_params,
     build_industry_master_params,
     build_license_limit_params,
+    build_license_limit_window_params,
     fetch_bid_notice_list_page,
     fetch_industry_master_page,
     fetch_license_limit_page,
+    fetch_license_limit_window_page,
 )
 from mate_pipelines.nara.payloads import (
     BID_NOTICE_LIST_OPERATION,
@@ -273,6 +275,55 @@ class NaraClientTests(unittest.TestCase):
                 page_no=1,
                 num_of_rows=100,
             )
+
+    def test_build_license_limit_window_params_uses_query_window(self):
+        params = build_license_limit_window_params(
+            service_key="secret-key",
+            query_window=QUERY_WINDOW,
+            page_no=2,
+            num_of_rows=100,
+        )
+
+        self.assertEqual(
+            params,
+            {
+                "serviceKey": "secret-key",
+                "inqryDiv": "1",
+                "inqryBgnDt": "202606160000",
+                "inqryEndDt": "202606162359",
+                "pageNo": 2,
+                "numOfRows": 100,
+                "type": "json",
+            },
+        )
+
+    @patch("mate_pipelines.nara.client.requests.get")
+    def test_fetch_license_limit_window_page_returns_raw_payload_on_success(self, requests_get):
+        requests_get.return_value = FakeResponse(SUCCESS_PAYLOAD)
+
+        payload = fetch_license_limit_window_page(
+            base_url="https://example.test/license-limit",
+            service_key="secret-key",
+            query_window=QUERY_WINDOW,
+            page_no=1,
+            num_of_rows=100,
+            timeout_seconds=6,
+        )
+
+        self.assertEqual(payload, SUCCESS_PAYLOAD)
+        requests_get.assert_called_once_with(
+            "https://example.test/license-limit",
+            params={
+                "serviceKey": "secret-key",
+                "inqryDiv": "1",
+                "inqryBgnDt": "202606160000",
+                "inqryEndDt": "202606162359",
+                "pageNo": 1,
+                "numOfRows": 100,
+                "type": "json",
+            },
+            timeout=6,
+        )
 
 
 class NaraPayloadTests(unittest.TestCase):

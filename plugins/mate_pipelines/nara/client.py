@@ -147,6 +147,25 @@ def build_license_limit_params(
     }
 
 
+def build_license_limit_window_params(
+    service_key: str,
+    query_window: dict[str, str],
+    page_no: int,
+    num_of_rows: int,
+    inqry_div: InqryDiv = DEFAULT_INQRY_DIV,
+    response_type: str = DEFAULT_RESPONSE_TYPE,
+) -> dict[str, object]:
+    return {
+        "serviceKey": service_key,
+        "inqryDiv": inqry_div.value,
+        "inqryBgnDt": query_window["inqryBgnDt"],
+        "inqryEndDt": query_window["inqryEndDt"],
+        "pageNo": page_no,
+        "numOfRows": num_of_rows,
+        "type": response_type,
+    }
+
+
 def fetch_license_limit_page(
     base_url: str,
     service_key: str,
@@ -162,6 +181,36 @@ def fetch_license_limit_page(
         bid_ntce_ord=bid_ntce_ord,
         page_no=page_no,
         num_of_rows=num_of_rows,
+    )
+
+    response = requests.get(
+        base_url,
+        params=params,
+        timeout=timeout_seconds,
+    )
+    response.raise_for_status()
+
+    payload = response.json()
+    _raise_for_nara_error(payload)
+
+    return payload
+
+
+def fetch_license_limit_window_page(
+    base_url: str,
+    service_key: str,
+    query_window: dict[str, str],
+    page_no: int,
+    num_of_rows: int = 100,
+    inqry_div: InqryDiv = DEFAULT_INQRY_DIV,
+    timeout_seconds: int = 10,
+) -> dict[str, object]:
+    params = build_license_limit_window_params(
+        service_key=service_key,
+        query_window=query_window,
+        page_no=page_no,
+        num_of_rows=num_of_rows,
+        inqry_div=inqry_div,
     )
 
     response = requests.get(

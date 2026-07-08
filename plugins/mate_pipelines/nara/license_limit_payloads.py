@@ -2,8 +2,16 @@ from math import ceil
 
 import pendulum
 
-from mate_pipelines.nara.client import InqryDiv, fetch_license_limit_page
-from mate_pipelines.nara.keys import SOURCE, build_license_limit_request_key
+from mate_pipelines.nara.client import (
+    InqryDiv,
+    fetch_license_limit_page,
+    fetch_license_limit_window_page,
+)
+from mate_pipelines.nara.keys import (
+    SOURCE,
+    build_license_limit_request_key,
+    build_license_limit_window_request_key,
+)
 
 
 LICENSE_LIMIT_OPERATION = "getBidPblancListInfoLicenseLimit"
@@ -16,6 +24,7 @@ DEFAULT_LICENSE_LIMIT_URL = (
 )
 DEFAULT_LICENSE_LIMIT_NUM_OF_ROWS = 100
 KST = "Asia/Seoul"
+WINDOW_REQUEST_SCOPE = "WINDOW"
 
 
 class LicenseLimitPayloadError(RuntimeError):
@@ -35,6 +44,24 @@ def build_license_limit_request_metadata(
         "inqryDiv": inqry_div.value,
         "bidNtceNo": bid_ntce_no,
         "bidNtceOrd": bid_ntce_ord,
+        "pageNo": page_no,
+        "numOfRows": num_of_rows,
+        "type": response_type,
+    }
+
+
+def build_license_limit_window_request_metadata(
+    query_window: dict[str, str],
+    page_no: int,
+    num_of_rows: int,
+    inqry_div: InqryDiv = InqryDiv.REGISTERED_AT,
+    response_type: str = "json",
+) -> dict[str, object]:
+    # window 주수집은 특정 공고 1건이 아니라 시간 범위 안의 면허제한 row들을 조회한다.
+    return {
+        "inqryDiv": inqry_div.value,
+        "inqryBgnDt": query_window["inqryBgnDt"],
+        "inqryEndDt": query_window["inqryEndDt"],
         "pageNo": page_no,
         "numOfRows": num_of_rows,
         "type": response_type,
@@ -110,6 +137,41 @@ def build_remaining_license_limit_page_plans(
     return remaining_plans
 
 
+def build_remaining_license_limit_window_page_plans(
+    collection_plan: dict[str, object],
+    first_source_payload: dict[str, object],
+) -> list[dict[str, object]]:
+    # window 수집은 특정 공고번호 없이 같은 시간 범위의 나머지 page를 이어서 조회한다.
+    payload_json = first_source_payload["payloadJson"]
+    if not isinstance(payload_json, dict):
+        raise LicenseLimitPayloadError(
+            "License-limit source payload does not contain payloadJson object"
+        )
+
+    query_window = collection_plan["queryWindow"]
+    if not isinstance(query_window, dict):
+        raise LicenseLimitPayloadError(
+            "License-limit collection plan does not contain queryWindow object"
+        )
+
+    num_of_rows = int(collection_plan["numOfRows"])
+    first_page_no = int(collection_plan["pageNo"])
+    total_count = get_license_limit_total_count(payload_json)
+    page_count = ceil(total_count / num_of_rows) if total_count > 0 else 0
+
+    return [
+        {
+            "queryWindow": query_window,
+            "inqryDiv": collection_plan["inqryDiv"],
+            "pageNo": page_no,
+            "numOfRows": num_of_rows,
+            "collectionRunId": collection_plan["collectionRunId"],
+            "collectionOperation": collection_plan["collectionOperation"],
+        }
+        for page_no in range(first_page_no + 1, page_count + 1)
+    ]
+
+
 def collect_license_limit_source_payload(
     nara_base_url: str,
     service_key: str,
@@ -154,4 +216,54 @@ def collect_license_limit_source_payload(
         "requestParams": request_params,
         "payloadJson": payload_json,
         "fetchedAt": pendulum.now(KST).to_iso8601_string(),
+    }
+
+
+def collect_license_limit_window_source_payload(
+    nara_base_url: str,
+    service_key: str,
+    query_window: dict[str, str],
+    page_no: int,
+    num_of_rows: int,
+    timeout_seconds: int,
+    collection_run_id: int,
+    collection_operation: str,
+    inqry_div: InqryDiv | str = InqryDiv.REGISTERED_AT,
+) -> dict[str, object]:
+    # enrichment DAG의 면허제한 수집은 공고 단건이 아니라 공고 목록과 같은 window를 조회한다.
+    normalized_inqry_div = InqryDiv(inqry_div)
+    payload_json = fetch_license_limit_window_page(
+        base_url=nara_base_url,
+        service_key=service_key,
+        query_window=query_window,
+        page_no=page_no,
+        num_of_rows=num_of_rows,
+        inqry_div=normalized_inqry_div,
+        timeout_seconds=timeout_seconds,
+    )
+
+    request_key = build_license_limit_window_request_key(
+        operation=LICENSE_LIMIT_OPERATION,
+        inqry_bgn_dt=query_window["inqryBgnDt"],
+        inqry_end_dt=query_window["inqryEndDt"],
+        page_no=page_no,
+        num_of_rows=num_of_rows,
+    )
+    request_params = build_license_limit_window_request_metadata(
+        query_window=query_window,
+        page_no=page_no,
+        num_of_rows=num_of_rows,
+        inqry_div=normalized_inqry_div,
+    )
+
+    return {
+        "source": SOURCE,
+        "operation": LICENSE_LIMIT_OPERATION,
+        "requestKey": request_key,
+        "requestParams": request_params,
+        "payloadJson": payload_json,
+        "fetchedAt": pendulum.now(KST).to_iso8601_string(),
+        "requestScope": WINDOW_REQUEST_SCOPE,
+        "collectionRunId": collection_run_id,
+        "collectionOperation": collection_operation,
     }

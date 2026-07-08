@@ -4,7 +4,6 @@ import requests
 ACCEPTED_STATUSES = {
     "RECEIVED",
     "PROCESSED",
-    "PROCESSED_WITH_ERRORS",
     "PARTIALLY_PROCESSED",
 }
 
@@ -17,6 +16,10 @@ class BackendTargetFetchError(RuntimeError):
     pass
 
 
+class BackendCollectionRunError(RuntimeError):
+    pass
+
+
 def build_source_payload_request(
     source: str,
     operation: str,
@@ -25,8 +28,10 @@ def build_source_payload_request(
     request_params: dict[str, object],
     payload_json: dict[str, object],
     fetched_at: str,
+    collection_run_id: int | None = None,
+    collection_operation: str | None = None,
 ) -> dict[str, object]:
-    return {
+    request_payload: dict[str, object] = {
         "source": source,
         "operation": operation,
         "collectionMode": collection_mode,
@@ -35,6 +40,12 @@ def build_source_payload_request(
         "payloadJson": payload_json,
         "fetchedAt": fetched_at,
     }
+    if collection_run_id is not None:
+        request_payload["collectionRunId"] = collection_run_id
+    if collection_operation is not None:
+        request_payload["collectionOperation"] = collection_operation
+
+    return request_payload
 
 
 def _raise_for_backend_rejection(
@@ -111,6 +122,109 @@ def post_source_payload_to_backend(
     _raise_for_backend_rejection(unwrapped_payload, request_key)
 
     return unwrapped_payload
+
+
+def _build_json_headers(auth_token: str | None = None) -> dict[str, str]:
+    headers = {
+        "Accept": "application/json",
+        "Content-Type": "application/json",
+    }
+    if auth_token:
+        headers["Authorization"] = f"Bearer {auth_token}"
+
+    return headers
+
+
+def _extract_collection_run_id(response_payload: dict[str, object]) -> int:
+    collection_run_id = response_payload.get(
+        "collectionRunId",
+        response_payload.get("id"),
+    )
+    if isinstance(collection_run_id, bool):
+        raise BackendCollectionRunError("Backend collection run id must be an integer")
+    if isinstance(collection_run_id, int):
+        return collection_run_id
+    if isinstance(collection_run_id, str) and collection_run_id.strip():
+        try:
+            return int(collection_run_id)
+        except ValueError as exc:
+            raise BackendCollectionRunError(
+                "Backend collection run id must be an integer"
+            ) from exc
+
+    raise BackendCollectionRunError("Backend collection run response does not contain id")
+
+
+def create_collection_run(
+    endpoint_url: str,
+    collection_run_key: str,
+    collection_mode: str,
+    window_start: str,
+    window_end: str,
+    operations: list[str],
+    timeout_seconds: int = 10,
+    auth_token: str | None = None,
+) -> dict[str, object]:
+    # 같은 collectionRunKey로 retry되면 backend가 기존 run을 반환해야 한다.
+    request_payload = {
+        "collectionRunKey": collection_run_key,
+        "collectionMode": collection_mode,
+        "windowStart": window_start,
+        "windowEnd": window_end,
+        "operations": operations,
+    }
+
+    response = requests.post(
+        endpoint_url,
+        json=request_payload,
+        headers=_build_json_headers(auth_token),
+        timeout=timeout_seconds,
+    )
+    response.raise_for_status()
+
+    response_payload = response.json()
+    if not isinstance(response_payload, dict):
+        raise BackendCollectionRunError(
+            "Backend collection run response is not a JSON object"
+        )
+
+    unwrapped_payload = _unwrap_backend_response(response_payload)
+    collection_run_id = _extract_collection_run_id(unwrapped_payload)
+
+    return {
+        **unwrapped_payload,
+        "collectionRunId": collection_run_id,
+    }
+
+
+def complete_collection_operation(
+    endpoint_url: str,
+    collection_run_id: int,
+    operation: str,
+    timeout_seconds: int = 10,
+    auth_token: str | None = None,
+) -> dict[str, object]:
+    # complete 호출도 retry될 수 있으므로 backend가 같은 operation 완료 요청을 멱등하게 처리한다.
+    response = requests.post(
+        endpoint_url,
+        headers=_build_json_headers(auth_token),
+        timeout=timeout_seconds,
+    )
+    response.raise_for_status()
+
+    response_payload = response.json()
+    if not isinstance(response_payload, dict):
+        raise BackendCollectionRunError(
+            "Backend collection operation complete response is not a JSON object"
+        )
+
+    unwrapped_payload = _unwrap_backend_response(response_payload)
+
+    return {
+        **unwrapped_payload,
+        "collectionRunId": collection_run_id,
+        "operation": operation,
+    }
 
 
 def _build_license_limit_collection_target_params(

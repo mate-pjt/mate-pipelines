@@ -1,3 +1,5 @@
+from math import ceil
+
 import pendulum
 
 from mate_pipelines.backend.client import build_source_payload_request
@@ -17,6 +19,10 @@ DEFAULT_BID_NOTICE_LIST_URL = (
 KST = "Asia/Seoul"
 
 
+class BidNoticePayloadError(RuntimeError):
+    pass
+
+
 def build_bid_notice_request_metadata(
     query_window: dict[str, str],
     page_no: int,
@@ -34,6 +40,60 @@ def build_bid_notice_request_metadata(
     }
 
 
+def _get_bid_notice_response_body(payload_json: dict[str, object]) -> dict[str, object]:
+    response = payload_json.get("response")
+    if not isinstance(response, dict):
+        raise BidNoticePayloadError(
+            "Nara bid notice payload does not contain response object"
+        )
+
+    body = response.get("body")
+    if not isinstance(body, dict):
+        raise BidNoticePayloadError("Nara bid notice payload does not contain body object")
+
+    return body
+
+
+def get_bid_notice_total_count(payload_json: dict[str, object]) -> int:
+    body = _get_bid_notice_response_body(payload_json)
+    return int(body["totalCount"])
+
+
+def build_remaining_bid_notice_page_plans(
+    collection_plan: dict[str, object],
+    first_source_payload: dict[str, object],
+) -> list[dict[str, object]]:
+    # 첫 page 응답의 totalCount를 기준으로 page 2부터 마지막 page까지 수집 계획을 만든다.
+    payload_json = first_source_payload["payloadJson"]
+    if not isinstance(payload_json, dict):
+        raise BidNoticePayloadError(
+            "Bid notice source payload does not contain payloadJson object"
+        )
+
+    query_window = collection_plan["queryWindow"]
+    if not isinstance(query_window, dict):
+        raise BidNoticePayloadError(
+            "Bid notice collection plan does not contain queryWindow object"
+        )
+
+    num_of_rows = int(collection_plan["numOfRows"])
+    first_page_no = int(collection_plan["pageNo"])
+    total_count = get_bid_notice_total_count(payload_json)
+    page_count = ceil(total_count / num_of_rows) if total_count > 0 else 0
+
+    return [
+        {
+            "queryWindow": query_window,
+            "inqryDiv": collection_plan["inqryDiv"],
+            "pageNo": page_no,
+            "numOfRows": num_of_rows,
+            "collectionRunId": collection_plan["collectionRunId"],
+            "collectionOperation": collection_plan["collectionOperation"],
+        }
+        for page_no in range(first_page_no + 1, page_count + 1)
+    ]
+
+
 def collect_bid_notice_source_payload(
     nara_base_url: str,
     service_key: str,
@@ -42,6 +102,8 @@ def collect_bid_notice_source_payload(
     num_of_rows: int,
     inqry_div: InqryDiv | str,
     timeout_seconds: int,
+    collection_run_id: int | None = None,
+    collection_operation: str | None = None,
 ) -> dict[str, object]:
     # DAG task가 호출하는 최소 end-to-end helper다.
     # 나라장터 page 1개를 가져오고, 같은 입력값으로 requestKey와 backend request body를 만든다.
@@ -76,7 +138,8 @@ def collect_bid_notice_source_payload(
         inqry_div=normalized_inqry_div,
     )
 
-    # backend는 이 request body를 받아 raw JSON을 저장하고 도메인 정규화를 담당한다.
+    # enrichment DAG에서는 collectionRunId/operation을 붙여
+    # backend가 이 공고 목록 payload를 특정 collection run의 기준 공고 목록으로 묶게 한다.
     return build_source_payload_request(
         source=SOURCE,
         operation=BID_NOTICE_LIST_OPERATION,
@@ -85,4 +148,6 @@ def collect_bid_notice_source_payload(
         request_params=request_params,
         payload_json=payload_json,
         fetched_at=pendulum.now(KST).to_iso8601_string(),
+        collection_run_id=collection_run_id,
+        collection_operation=collection_operation,
     )

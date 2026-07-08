@@ -48,3 +48,20 @@ def build_license_limit_request_key(
         f"page={page_no}:"
         f"rows={num_of_rows}"
     )
+
+
+def build_license_limit_window_request_key(
+    operation: str,
+    inqry_bgn_dt: str,
+    inqry_end_dt: str,
+    page_no: int,
+    num_of_rows: int,
+) -> str:
+    return (
+        f"{SOURCE}:{operation}:"
+        "scope=WINDOW:"
+        f"from={inqry_bgn_dt}:"
+        f"to={inqry_end_dt}:"
+        f"page={page_no}:"
+        f"rows={num_of_rows}"
+    )
