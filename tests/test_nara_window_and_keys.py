@@ -5,6 +5,7 @@ import pendulum
 from mate_pipelines.nara.keys import (
     build_industry_master_request_key,
     build_license_limit_request_key,
+    build_license_limit_window_request_key,
     build_request_key,
 )
 from mate_pipelines.nara.window import build_daily_windows, build_incremental_window
@@ -144,6 +145,21 @@ class RequestKeyTests(unittest.TestCase):
             first_key,
             "NARA:getBidPblancListInfoLicenseLimit:"
             "bidNtceNo=R25BK00937461:bidNtceOrd=000:page=1:rows=100",
+        )
+
+    def test_build_license_limit_window_request_key_uses_window_scope(self):
+        key = build_license_limit_window_request_key(
+            operation="getBidPblancListInfoLicenseLimit",
+            inqry_bgn_dt="202607080300",
+            inqry_end_dt="202607080329",
+            page_no=1,
+            num_of_rows=100,
+        )
+
+        self.assertEqual(
+            key,
+            "NARA:getBidPblancListInfoLicenseLimit:"
+            "scope=WINDOW:from=202607080300:to=202607080329:page=1:rows=100",
         )
 
 

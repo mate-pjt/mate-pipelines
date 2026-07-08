@@ -4,10 +4,14 @@ from unittest.mock import patch
 
 from mate_pipelines.nara.license_limit_payloads import (
     LICENSE_LIMIT_OPERATION,
+    WINDOW_REQUEST_SCOPE,
     LicenseLimitPayloadError,
+    build_license_limit_window_request_metadata,
     build_license_limit_request_metadata,
     build_remaining_license_limit_page_plans,
+    build_remaining_license_limit_window_page_plans,
     collect_license_limit_source_payload,
+    collect_license_limit_window_source_payload,
     get_license_limit_total_count,
 )
 
@@ -68,6 +72,29 @@ class LicenseLimitPayloadTests(unittest.TestCase):
                 "inqryDiv": "2",
                 "bidNtceNo": "R25BK00937461",
                 "bidNtceOrd": "000",
+                "pageNo": 1,
+                "numOfRows": 100,
+                "type": "json",
+            },
+        )
+        self.assertNotIn("serviceKey", metadata)
+
+    def test_build_license_limit_window_request_metadata_excludes_service_key(self):
+        metadata = build_license_limit_window_request_metadata(
+            query_window={
+                "inqryBgnDt": "202607080300",
+                "inqryEndDt": "202607080329",
+            },
+            page_no=1,
+            num_of_rows=100,
+        )
+
+        self.assertEqual(
+            metadata,
+            {
+                "inqryDiv": "1",
+                "inqryBgnDt": "202607080300",
+                "inqryEndDt": "202607080329",
                 "pageNo": 1,
                 "numOfRows": 100,
                 "type": "json",
@@ -147,6 +174,56 @@ class LicenseLimitPayloadTests(unittest.TestCase):
             ],
         )
 
+    def test_build_remaining_license_limit_window_page_plans_uses_same_collection_context(self):
+        query_window = {
+            "collectionMode": "INCREMENTAL",
+            "inqryBgnDt": "202607080300",
+            "inqryEndDt": "202607080329",
+            "windowStart": "2026-07-08T03:00:00+09:00",
+            "windowEnd": "2026-07-08T03:29:59+09:00",
+        }
+
+        plans = build_remaining_license_limit_window_page_plans(
+            collection_plan={
+                "queryWindow": query_window,
+                "inqryDiv": "1",
+                "pageNo": 1,
+                "numOfRows": 100,
+                "collectionRunId": 101,
+                "collectionOperation": "LICENSE_LIMIT",
+            },
+            first_source_payload={
+                "payloadJson": {
+                    "response": {
+                        "header": {"resultCode": "00"},
+                        "body": {"pageNo": 1, "numOfRows": 100, "totalCount": 201},
+                    }
+                }
+            },
+        )
+
+        self.assertEqual(
+            plans,
+            [
+                {
+                    "queryWindow": query_window,
+                    "inqryDiv": "1",
+                    "pageNo": 2,
+                    "numOfRows": 100,
+                    "collectionRunId": 101,
+                    "collectionOperation": "LICENSE_LIMIT",
+                },
+                {
+                    "queryWindow": query_window,
+                    "inqryDiv": "1",
+                    "pageNo": 3,
+                    "numOfRows": 100,
+                    "collectionRunId": 101,
+                    "collectionOperation": "LICENSE_LIMIT",
+                },
+            ],
+        )
+
     def test_build_remaining_license_limit_page_plans_rejects_missing_payload(self):
         with self.assertRaisesRegex(LicenseLimitPayloadError, "payloadJson object"):
             build_remaining_license_limit_page_plans(
@@ -214,6 +291,45 @@ class LicenseLimitPayloadTests(unittest.TestCase):
             num_of_rows=100,
             timeout_seconds=10,
         )
+
+    @patch("mate_pipelines.nara.license_limit_payloads.pendulum.now")
+    @patch("mate_pipelines.nara.license_limit_payloads.fetch_license_limit_window_page")
+    def test_collect_license_limit_window_source_payload_wraps_collection_run_metadata(
+        self,
+        fetch_license_limit_window_page_mock,
+        pendulum_now,
+    ):
+        fetch_license_limit_window_page_mock.return_value = LICENSE_LIMIT_PAYLOAD
+        pendulum_now.return_value.to_iso8601_string.return_value = "2026-07-08T03:40:00+09:00"
+        query_window = {
+            "collectionMode": "INCREMENTAL",
+            "inqryBgnDt": "202607080300",
+            "inqryEndDt": "202607080329",
+        }
+
+        request_payload = collect_license_limit_window_source_payload(
+            nara_base_url="https://example.test/license-limit",
+            service_key="secret-key",
+            query_window=query_window,
+            page_no=1,
+            num_of_rows=100,
+            timeout_seconds=10,
+            collection_run_id=101,
+            collection_operation="LICENSE_LIMIT",
+        )
+
+        self.assertEqual(request_payload["source"], "NARA")
+        self.assertEqual(request_payload["operation"], LICENSE_LIMIT_OPERATION)
+        self.assertEqual(request_payload["requestScope"], WINDOW_REQUEST_SCOPE)
+        self.assertEqual(request_payload["collectionRunId"], 101)
+        self.assertEqual(request_payload["collectionOperation"], "LICENSE_LIMIT")
+        self.assertEqual(
+            request_payload["requestKey"],
+            "NARA:getBidPblancListInfoLicenseLimit:"
+            "scope=WINDOW:from=202607080300:to=202607080329:page=1:rows=100",
+        )
+        self.assertNotIn("serviceKey", request_payload["requestParams"])
+        fetch_license_limit_window_page_mock.assert_called_once()
 
     @patch("mate_pipelines.nara.license_limit_payloads.fetch_license_limit_page")
     def test_collect_license_limit_source_payload_propagates_nara_errors(

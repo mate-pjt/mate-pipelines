@@ -5,9 +5,12 @@ from unittest.mock import Mock, patch
 import requests
 
 from mate_pipelines.backend.client import (
+    BackendCollectionRunError,
     BackendIngestionError,
     BackendTargetFetchError,
     build_source_payload_request,
+    complete_collection_operation,
+    create_collection_run,
     fetch_license_limit_collection_targets,
     post_source_payload_to_backend,
 )
@@ -65,6 +68,22 @@ class BackendClientTests(unittest.TestCase):
             },
         )
 
+    def test_build_source_payload_request_includes_collection_run_metadata_when_present(self):
+        payload = build_source_payload_request(
+            source="NARA",
+            operation="GET_BID_PBLANC_LIST_INFO_CNSTWK",
+            collection_mode="INCREMENTAL",
+            request_key="NARA:key",
+            request_params={"pageNo": 1},
+            payload_json={"response": {}},
+            fetched_at="2026-07-08T03:40:00+09:00",
+            collection_run_id=101,
+            collection_operation="BID_NOTICE_LIST",
+        )
+
+        self.assertEqual(payload["collectionRunId"], 101)
+        self.assertEqual(payload["collectionOperation"], "BID_NOTICE_LIST")
+
     @patch("mate_pipelines.backend.client.requests.post")
     def test_post_source_payload_to_backend_returns_accepted_response(self, requests_post):
         requests_post.return_value = FakeResponse(
@@ -104,7 +123,7 @@ class BackendClientTests(unittest.TestCase):
 
     @patch("mate_pipelines.backend.client.requests.post")
     def test_post_source_payload_to_backend_accepts_processed_statuses(self, requests_post):
-        for status in ("PROCESSED", "PROCESSED_WITH_ERRORS", "PARTIALLY_PROCESSED"):
+        for status in ("PROCESSED", "PARTIALLY_PROCESSED"):
             with self.subTest(status=status):
                 requests_post.reset_mock()
                 requests_post.return_value = FakeResponse(
@@ -178,6 +197,21 @@ class BackendClientTests(unittest.TestCase):
         )
 
         with self.assertRaisesRegex(BackendIngestionError, "status=FAILED"):
+            post_source_payload_to_backend(
+                endpoint_url="http://backend/internal/v1/nara/source-payloads",
+                request_payload=REQUEST_PAYLOAD,
+            )
+
+    @patch("mate_pipelines.backend.client.requests.post")
+    def test_post_source_payload_to_backend_rejects_legacy_partial_status(
+        self,
+        requests_post,
+    ):
+        requests_post.return_value = FakeResponse(
+            {"id": 1, "requestKey": "NARA:key", "status": "PROCESSED_WITH_ERRORS"}
+        )
+
+        with self.assertRaisesRegex(BackendIngestionError, "PROCESSED_WITH_ERRORS"):
             post_source_payload_to_backend(
                 endpoint_url="http://backend/internal/v1/nara/source-payloads",
                 request_payload=REQUEST_PAYLOAD,
@@ -292,6 +326,94 @@ class BackendClientTests(unittest.TestCase):
                 endpoint_url="http://backend/internal/targets",
                 limit=50,
             )
+
+    @patch("mate_pipelines.backend.client.requests.post")
+    def test_create_collection_run_unwraps_common_response_and_normalizes_id(self, requests_post):
+        requests_post.return_value = FakeResponse(
+            {
+                "success": True,
+                "data": {
+                    "id": "101",
+                    "collectionRunKey": "NARA:ENRICHMENT:INCREMENTAL:from:to",
+                    "status": "RUNNING",
+                },
+            }
+        )
+
+        response_payload = create_collection_run(
+            endpoint_url="http://backend/internal/v1/nara/collection-runs",
+            collection_run_key="NARA:ENRICHMENT:INCREMENTAL:from:to",
+            collection_mode="INCREMENTAL",
+            window_start="2026-07-08T03:00:00+09:00",
+            window_end="2026-07-08T03:29:59+09:00",
+            operations=["BID_NOTICE_LIST", "LICENSE_LIMIT"],
+            timeout_seconds=6,
+            auth_token="token",
+        )
+
+        self.assertEqual(response_payload["collectionRunId"], 101)
+        requests_post.assert_called_once_with(
+            "http://backend/internal/v1/nara/collection-runs",
+            json={
+                "collectionRunKey": "NARA:ENRICHMENT:INCREMENTAL:from:to",
+                "collectionMode": "INCREMENTAL",
+                "windowStart": "2026-07-08T03:00:00+09:00",
+                "windowEnd": "2026-07-08T03:29:59+09:00",
+                "operations": ["BID_NOTICE_LIST", "LICENSE_LIMIT"],
+            },
+            headers={
+                "Accept": "application/json",
+                "Content-Type": "application/json",
+                "Authorization": "Bearer token",
+            },
+            timeout=6,
+        )
+
+    @patch("mate_pipelines.backend.client.requests.post")
+    def test_create_collection_run_rejects_missing_id(self, requests_post):
+        requests_post.return_value = FakeResponse({"success": True, "data": {"status": "RUNNING"}})
+
+        with self.assertRaisesRegex(BackendCollectionRunError, "does not contain id"):
+            create_collection_run(
+                endpoint_url="http://backend/internal/v1/nara/collection-runs",
+                collection_run_key="key",
+                collection_mode="INCREMENTAL",
+                window_start="start",
+                window_end="end",
+                operations=["BID_NOTICE_LIST"],
+            )
+
+    @patch("mate_pipelines.backend.client.requests.post")
+    def test_complete_collection_operation_returns_operation_context(self, requests_post):
+        requests_post.return_value = FakeResponse(
+            {"success": True, "data": {"status": "COMPLETED"}}
+        )
+
+        response_payload = complete_collection_operation(
+            endpoint_url="http://backend/internal/v1/nara/collection-runs/101/operations/BID_NOTICE_LIST/complete",
+            collection_run_id=101,
+            operation="BID_NOTICE_LIST",
+            timeout_seconds=7,
+            auth_token="token",
+        )
+
+        self.assertEqual(
+            response_payload,
+            {
+                "status": "COMPLETED",
+                "collectionRunId": 101,
+                "operation": "BID_NOTICE_LIST",
+            },
+        )
+        requests_post.assert_called_once_with(
+            "http://backend/internal/v1/nara/collection-runs/101/operations/BID_NOTICE_LIST/complete",
+            headers={
+                "Accept": "application/json",
+                "Content-Type": "application/json",
+                "Authorization": "Bearer token",
+            },
+            timeout=7,
+        )
 
 
 class RuntimeConfigTests(unittest.TestCase):
