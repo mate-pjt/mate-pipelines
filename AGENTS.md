@@ -18,13 +18,14 @@
 
 launcher 실행 후에는 다음을 지킨다.
 
-- launcher가 출력한 state file을 현재 workflow 계약으로 본다.
-- launcher가 출력한 workflow file을 읽는다.
+- launcher가 출력한 state file은 현재 workflow와 track 상태로 사용한다.
+- launcher가 출력한 workflow file을 현재 실행 계약으로 읽는다.
 - 참조된 skill은 workflow를 대체하는 것이 아니라 보조 절차로 사용한다.
 - approval gate와 stop condition을 그대로 지킨다.
 - workflow 시작 후와 재개 전에는 `.agents/bin/workflow check`를 실행한다.
-- workflow 작업 중 파일을 수정하기 직전에는 `.agents/bin/workflow guard edit`를 실행한다.
+- workflow 작업 중 파일을 수정하기 직전에는 workflow가 정한 승인 label 또는 허용 경로를 넣어 `.agents/bin/workflow guard edit ...`를 실행한다.
 - 사용자가 gate를 명시적으로 승인하면 대응되는 launcher approval command로 기록한다.
+- commit/push/PR 직전에는 inspect workflow에서 승인 label을 기록하고 `.agents/bin/workflow guard commit <label>`을 통과한다.
 
 ## Workflow Map
 
@@ -51,10 +52,7 @@ launcher 실행 후에는 다음을 지킨다.
 - 오래 남길 도메인, 아키텍처, 의사결정, 교훈이 생기면 Wiki Update Check를 수행한다.
 - `AGENTS.md`는 고수준 하네스 계약으로 유지한다. 자세한 도메인, 기능, 학습, 교훈, 의사결정 기준은 `mate-docs` 또는 workflow 파일에 둔다.
 - 사용자 변경사항을 보존한다. 명시적 승인 없이 관련 없는 변경을 reset, checkout, revert하지 않는다.
-- DAG 파일은 `dags/` 아래에 둔다. 로직이 커지면 재사용 가능한 Python 코드는 DAG 파일 밖으로 옮긴다.
-- DAG import 시점에는 network call, DB call, file download, heavy parsing을 하지 않는다.
-- 모든 Airflow task는 retry 가능하고 idempotent하게 작성한다.
-- Mate application schema에 직접 쓰기보다 원본 보존과 backend ingestion API를 우선한다.
+- Airflow 구현 세부 기준은 `.agents/rules`의 DAG, 멱등성, backend 경계 문서를 따른다.
 - 구현은 임의의 파일 개수 기준이 아니라 작은 논리적 pipeline slice로 나눈다.
 - implement workflow에서는 파일 수정 전에 slice 전략을 보고하고, 각 slice마다 사용자가 직접 코드를 입력할지 agent가 적용할지 묻는다.
 - Git 작업과 PR 생성은 사용자가 해당 작업을 처리하는 workflow를 명시적으로 요청했을 때만 수행한다.

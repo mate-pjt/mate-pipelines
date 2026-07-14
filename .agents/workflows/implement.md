@@ -25,6 +25,7 @@ description: Approved Airflow pipeline implementation workflow
    - 좋은 DAG/module 구조를 유지하되, 한 번에 너무 많은 동작을 합치지 마라.
    - 조각을 유저에게 보여주고 승인을 받아라.
 5. 각 조각을 구현하기 전에 코드 수정 없이 먼저 아래 내용을 유저에게 보고하라.
+   - 영문/숫자/하이픈으로 된 짧은 slice label
    - 이번 slice 목표
    - 생성/수정할 파일 목록
    - 각 파일을 왜 건드리는지
@@ -37,6 +38,7 @@ description: Approved Airflow pipeline implementation workflow
    - 유저가 직접 작성한다고 하면 코드를 파일별/순서별로 제시하고, 실제 파일 편집은 하지 마라.
    - 유저가 에이전트 적용을 선택하면 그때만 파일을 수정하라.
    - 이 선택은 slice마다 다시 물어야 한다. 이전 slice의 선택을 다음 slice에 자동 적용하지 마라.
+   - 에이전트 적용을 선택하면 `.agents/bin/workflow approve slice <slice-label>`을 기록하고 `.agents/bin/workflow guard edit <slice-label>`을 통과한 뒤 편집한다.
 7. 수직 구현 루프를 조각 하나당 반복한다.
    - 한 번에 한 논리적 slice만 구현하라.
    - 파일 수를 맞추려고 구조를 비틀지 마라.

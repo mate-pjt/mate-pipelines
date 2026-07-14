@@ -16,7 +16,7 @@ description: Validate Mate Airflow pipeline changes against DAG, idempotency, ba
 
 ### Step 0: Rule refresh
 
-Run `.agents/bin/refresh-rules` before checking code.
+Confirm the active workflow already ran `.agents/bin/refresh-rules`; rerun it only when the workflow or session changed.
 
 ### Checklist
 

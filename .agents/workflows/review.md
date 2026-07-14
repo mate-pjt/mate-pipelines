@@ -22,9 +22,12 @@ description: Airflow pipeline code review workflow
    - 날짜 범위, pagination, rate limit, timeout, retry가 안전한가
    - Backfill 시 중복/누락 위험이 없는가
    - 테스트가 DAG loader와 핵심 task 로직을 커버하는가
+   - 테스트 기대값이 승인된 backend·데이터 계약보다 현재 코드 동작에 맞춰 약화되지 않았는가
+   - 회귀 테스트 삭제, assertion 완화, 과도한 mock, skip 추가에 계약 근거가 있는가
+   - 커버리지 수치를 위해 production 구조나 제외 설정을 왜곡하지 않았는가
 4. Findings를 심각도 순서로 제시하라.
 5. 수정이 필요하면 수정안을 먼저 제안하고, 유저 승인 전에는 review-driven edit을 하지 마라.
-6. 수정 승인을 받으면 `.agents/bin/workflow approve review-fixes`를 기록한 뒤 최소 파일 범위로 수정하라.
+6. 수정 승인을 받으면 finding을 나타내는 짧은 label을 정하고 `.agents/bin/workflow approve review-fixes <finding-label>`과 `.agents/bin/workflow guard edit <finding-label>`을 통과한 뒤 최소 파일 범위로 수정하라.
 7. 수정 후 필요한 범위 제한 검증을 실행하고 결과를 보고하라.
 8. Wiki Update Check를 수행하라.
    - 예외적 실패나 다음 단계에서 반드시 알아야 할 내용이 있을 때만 Linear에 짧은 코멘트를 남겨라.

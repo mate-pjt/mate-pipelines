@@ -1,0 +1,76 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+WORKFLOW="$ROOT_DIR/.agents/bin/workflow"
+TMP_DIR="$(mktemp -d /private/tmp/mate-workflow-self-test.XXXXXX)"
+PLAN_FILE="$TMP_DIR/implementation_plan.md"
+STATE_DIR="$TMP_DIR/state"
+
+cleanup() {
+  rm -rf "$TMP_DIR"
+}
+trap cleanup EXIT
+
+run_workflow() {
+  MATE_WORKFLOW_STATE_DIR="$STATE_DIR" MATE_IMPLEMENTATION_PLAN_FILE="$PLAN_FILE" "$WORKFLOW" "$@"
+}
+
+expect_failure() {
+  local status
+  set +e
+  MATE_WORKFLOW_STATE_DIR="$STATE_DIR" MATE_IMPLEMENTATION_PLAN_FILE="$PLAN_FILE" "$WORKFLOW" "$@" >/dev/null 2>&1
+  status=$?
+  set -e
+  if [[ $status -eq 0 ]]; then
+    echo "FAIL: command unexpectedly succeeded: $*" >&2
+    exit 1
+  fi
+}
+
+write_ready_plan() {
+  local track="$1"
+  printf 'status: approved\nreadiness: ready\nactive_track: %s\n' "$track" > "$PLAN_FILE"
+}
+
+write_ready_plan MAT-100-self-test
+run_workflow implement >/dev/null
+run_workflow approve slice slice-1 >/dev/null
+run_workflow guard edit slice-1 >/dev/null
+expect_failure guard edit slice-2
+
+write_ready_plan MAT-101-self-test
+expect_failure check
+run_workflow implement >/dev/null
+expect_failure guard edit slice-1
+
+run_workflow design >/dev/null
+run_workflow guard edit implementation_plan.md >/dev/null
+expect_failure guard edit dags/example.py
+
+run_workflow test >/dev/null
+run_workflow approve matrix matrix-1 >/dev/null
+run_workflow guard edit matrix-1 >/dev/null
+expect_failure guard edit matrix-2
+
+run_workflow review >/dev/null
+run_workflow approve review-fixes finding-1 >/dev/null
+run_workflow guard edit finding-1 >/dev/null
+expect_failure guard edit finding-2
+
+write_ready_plan MAT-104-self-test
+run_workflow design >/dev/null
+run_workflow approve plan >/dev/null
+printf 'status: draft\nreadiness: ready\nactive_track: MAT-104-self-test\n' > "$PLAN_FILE"
+expect_failure implement
+
+printf 'status: approved\nreadiness: blocked\nactive_track: MAT-102-self-test\n' > "$PLAN_FILE"
+expect_failure implement
+
+write_ready_plan MAT-103-self-test
+run_workflow inspect >/dev/null
+run_workflow approve commit pr-1 >/dev/null
+run_workflow guard commit pr-1 >/dev/null
+expect_failure guard commit pr-2
+
+echo "Workflow self-test passed."

@@ -7,7 +7,7 @@ description: Break an approved pipeline plan into independently implementable ve
 
 ## Instructions
 
-Run `.agents/bin/refresh-rules` first.
+Confirm the active workflow already ran `.agents/bin/refresh-rules`; rerun it only when the workflow or session changed.
 
 Break the plan into small vertical slices. Each slice should be verifiable on its own and small enough for the user to review comfortably.
 

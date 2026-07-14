@@ -14,7 +14,8 @@ description: Airflow pipeline feature design and approval workflow
    - 유저와 도메인/데이터 흐름 이해가 같아질 때까지 인터뷰를 계속하라.
    - 첫 응답에서 바로 `implementation_plan.md`를 작성하지 마라. 먼저 최소 하나의 설계 질문을 하거나, 질문이 정말 불필요한 이유와 함께 문서화해도 되는지 확인하라.
    - 유저가 "승인", "그대로 작성", "질문 없이 문서화"처럼 명시적으로 방향을 확정하기 전까지 설계안을 파일에 쓰지 마라.
-3. 인터뷰가 끝나면 아래 형식의 설계안을 `implementation_plan.md`로 작성하라.
+3. 인터뷰가 끝나면 `.agents/bin/workflow guard edit implementation_plan.md`를 통과한 뒤 아래 형식의 설계안을 `implementation_plan.md`로 작성하라.
+   - 상단 metadata에 `status: draft`, `readiness: blocked`, `active_track: ...`를 정확히 기록한다.
    - 목적과 비목표
    - 전체 데이터 흐름도
    - DAG 목록과 Task 목록
@@ -41,5 +42,6 @@ description: Airflow pipeline feature design and approval workflow
    - 장기 파이프라인/백엔드 계약 결정이면 `../mate-docs/docs/decisions` 또는 관련 domain/architecture 문서를 갱신하라.
    - 같은 혼동이 반복될 수 있는 내용이면 `../mate-docs/docs/lessons`에 남겨라.
    - 단순 설계 진행 로그는 남기지 마라.
-8. 승인을 받으면 `.agents/bin/workflow approve plan`을 실행하라고 안내하거나 직접 기록한 뒤, "설계가 승인되었습니다. `/implement` 워크플로우로 구현을 시작할 수 있습니다."라고 안내하라.
-9. 절대 이 워크플로우 안에서 기능 구현으로 넘어가지 마라.
+8. 승인을 받으면 `.agents/bin/workflow guard edit implementation_plan.md`를 다시 통과하고 계획서 metadata를 `status: approved`, `readiness: ready`로 바꾼 뒤 `.agents/bin/workflow approve plan`을 기록한다. 선행 작업이 남으면 `readiness: blocked`를 유지한다.
+9. 준비 완료라면 "설계가 승인되었습니다. `/implement` 워크플로우로 구현을 시작할 수 있습니다."라고 안내하라.
+10. 절대 이 워크플로우 안에서 기능 구현으로 넘어가지 마라.

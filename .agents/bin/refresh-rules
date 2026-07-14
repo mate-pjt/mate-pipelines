@@ -4,12 +4,12 @@ set -euo pipefail
 cat <<'EOF'
 MATE pipelines rule refresh
 
-Do not continue from memory.
+Re-anchor the work in the current workflow and repository rules.
 
 Required checks before acting:
 - Run `.agents/bin/workflow check` when workflow state is unclear.
 - Follow the active workflow preflight before skill-specific guidance.
-- Read the active workflow and required skill documents before taking action.
+- Read the active workflow first. Open each required skill only when its step begins.
 - If workflow and skill guidance conflict, the workflow wins.
 - Prefer the smallest relevant context: metadata, summaries, diff stat, targeted files.
 

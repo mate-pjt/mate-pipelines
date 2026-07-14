@@ -7,7 +7,7 @@ description: Disciplined diagnosis loop for failing DAGs, broken tasks, schedule
 
 ## Instructions
 
-Run `.agents/bin/refresh-rules` first.
+Confirm the active workflow already ran `.agents/bin/refresh-rules`; rerun it only when the workflow or session changed.
 
 Use this loop:
 

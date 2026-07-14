@@ -28,7 +28,3 @@ logs/*
 # Local virtual environments
 .venv/
 venv/
-
-# Codex local workflow scratchpads
-tasks/*.md
-tasks/context/*.md
