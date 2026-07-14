@@ -11,6 +11,7 @@ description: Final Airflow pipeline quality gate and commit proposal workflow
    - 공통 Linear/track/source-of-truth 판단은 `../mate-docs/docs/architecture/workflow-preflight-policy.md`를 따른다.
    - `../mate-docs/llms.md`는 목차로만 사용하고, 필요한 장기 문서 하나만 연다.
    - Linear issue, `implementation_plan.md`, 브랜치, `git status --short`, `git diff --stat`, `git diff --name-only`, 필수 검증 결과로 QC 범위를 식별하라.
+   - 현재 issue를 `In Review`로 맞춘다.
    - PR을 만들 때는 완료되는 child issue만 `Fixes MAT-xx`로 연결하고, parent issue는 `Refs MAT-yy`로만 연결하라.
    - parent issue 완료 여부는 자동 판단하지 말고, 모든 child 완료와 Done Criteria를 확인한 뒤 유저 승인으로 처리하라.
    - 미해결 P0/P1 리뷰 finding이나 실행되지 않은 필수 테스트가 있으면 QC gate 전에 멈추고 유저에게 보고하라.
@@ -28,4 +29,4 @@ description: Final Airflow pipeline quality gate and commit proposal workflow
 8. 사용자 승인 후에만 commit/push/PR 생성과 Linear issue PR 링크 업데이트를 수행한다.
 9. inspect workflow는 QC/PR 준비 중에는 코드와 작업 문서를 수정하지 않는다.
 10. Wiki Update Check를 검증하라. 필요한 Linear 상태 업데이트 또는 `../mate-docs/docs` 업데이트가 누락됐으면 파일을 직접 수정하지 말고 final response에 누락 항목으로 보고한다.
-11. QC 통과 후 Linear issue는 `In Review`로 유지하고, PR merge 이후에만 Done 전환을 제안한다.
+11. QC 통과 후 PR이 생성되면 Linear issue를 `Ready to Merge`로 바꾼다. 사용자가 merge 완료를 확인하면 `Done`으로 바꾼다.

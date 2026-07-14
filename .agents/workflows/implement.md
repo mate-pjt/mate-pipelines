@@ -11,7 +11,7 @@ description: Approved Airflow pipeline implementation workflow
 3. 작업 시작 전 공통 preflight를 수행하라.
    - 공통 Linear/track/source-of-truth 판단은 `../mate-docs/docs/architecture/workflow-preflight-policy.md`를 따른다.
    - 사용자 메시지, 대화 맥락, 현재 브랜치명에서 Linear issue/project track을 확인하라. 브랜치명에 `MAT-123` 같은 key가 있으면 우선 사용하라.
-   - 사용자가 Linear issue를 직접 지정하지 않았다면 후보를 찾되, 순서는 `현재 브랜치 MAT key` -> `current-focus + repo:mate-pipelines + unblocked` -> `active project 안의 repo:mate-pipelines + unblocked`이다.
+   - 사용자가 Linear issue를 직접 지정하지 않았다면 후보를 찾되, 순서는 `현재 브랜치 MAT key` -> `implementation_plan.md active_track` -> `현재 Cycle + repo:mate-pipelines + Ready + unblocked`이다. 후보가 여러 개면 due date, priority, dependency 순서로 좁힌다.
    - 후보가 하나면 "이 이슈로 진행하겠습니다"라고 보고하고 유저 확인을 받은 뒤 진행하라. 후보가 여러 개면 우선순위, blocking 관계, parent/child 순서 기준으로 추천 1개와 대안을 제시하라.
    - pipelines label이 없거나 blocked 상태인 issue는 구현 대상으로 선택하지 마라. blocked라면 무엇에 막혔는지 보고하고 선행 작업을 제안하라.
    - Linear issue를 끝내 식별할 수 없으면 현재 작업 상태의 원천이 없다고 보고하고, issue 생성 또는 지정이 필요하다고 말하라.

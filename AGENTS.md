@@ -45,7 +45,7 @@ launcher 실행 후에는 다음을 지킨다.
 - 공유 Mate 맥락은 `../mate-docs/llms.md`에 있다. 이 파일은 색인으로만 사용하고, 필요한 장기 문서만 골라서 연다.
 - 현재 작업 상태는 Linear에 있다. issue 선택, track 정합성 확인, context mismatch 처리는 workflow preflight의 책임이다.
 - `../mate-docs/docs/architecture/context-budget-policy.md`를 따른다. 전체 문서, 긴 diff, 긴 로그를 열기 전에 metadata, 요약, diff stat, 필요한 섹션부터 확인한다.
-- `current-focus`, parent/child issue 구조, blocking 관계는 design/orchestrator가 관리한다. 다른 workflow는 이를 읽되, 사용자가 요청하지 않으면 이동시키지 않는다.
+- Cycle, due date, parent/child 구조와 blocking 관계는 design/orchestrator가 관리한다. 실행 workflow는 현재 issue의 상태만 자기 단계에 맞게 전환한다.
 - 브랜치명에는 가능하면 Linear issue key를 포함한다: `<type>/<MAT-123>-<short-description>`.
 - PR은 Linear와 의도적으로 연결한다. 완료되는 child issue는 `Fixes MAT-child`, 관련 parent issue는 `Refs MAT-parent`를 사용한다.
 - 오래 남길 도메인, 아키텍처, 의사결정, 교훈이 생기면 Wiki Update Check를 수행한다.

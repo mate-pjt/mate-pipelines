@@ -33,7 +33,8 @@ description: Airflow pipeline feature design and approval workflow
 7. 승인을 받으면 Wiki Update Check를 수행하라.
    - 새 track이면 Linear issue/project 생성 또는 갱신이 필요한지 판단하라.
    - 새 track이 현재 진행 작업이면 Linear issue에 설계 문서, repo, 예상 slice를 연결하라.
-   - 새 track 또는 다음 집중 작업이 확정되면 `current-focus` 라벨을 parent issue와 즉시 실행할 child issue에만 붙이고, 이전 focus에서는 제거할지 유저에게 제안하라.
+   - 바로 실행할 수 있고 이번 기간에 완료하기로 한 child issue는 현재 Cycle에 배치하고 `Ready`로 둔다. 실제 마감이 있는 경우 due date를 기록하라. 큰 parent issue는 진행률 중복을 피하기 위해 일반적으로 Cycle에서 제외한다.
+   - 선행 작업이 남은 child issue는 Cycle 밖의 `Backlog`에 두고 dependency와 due date를 유지한다. blocker가 모두 끝나면 현재 Cycle과 `Ready`로 이동한다.
    - parent issue는 큰 capability를 표현하고, child issue는 한 repo의 implement/test/review/inspect가 실제로 집을 수 있는 작업 단위로 유지하라.
    - backend와 pipelines가 함께 필요한 작업은 parent issue 아래에 repo별 child issue로 나누고 blocking 관계를 명시하라.
    - `llms.md`에는 현재 작업판을 만들지 말고, 장기 지식 문서 링크만 추가하라.

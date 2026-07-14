@@ -12,6 +12,7 @@ description: Airflow pipeline test design and implementation workflow
    - `../mate-docs/llms.md`는 목차로만 사용하고, 필요한 장기 문서 하나만 연다.
    - `../mate-docs/docs/architecture/agent-eval-checks.md`의 Start Gate를 확인하라.
    - Linear issue, `implementation_plan.md`, 브랜치, `git status --short`, `git diff --stat`, `git diff --name-only`로 테스트 범위를 식별하라.
+   - 현재 issue를 `In Progress`로 유지한다.
    - 실제 DAG/Python 코드, 기존 테스트, backend 계약, 운영 실패 가능성을 독립적으로 분석해서 테스트 매트릭스를 작성하라.
    - 변경 범위가 불명확하면 추측해서 테스트하지 말고 필요한 보완 정보를 먼저 요청하라.
 3. `pipeline-test-planner` 스킬을 활성화하여 테스트 매트릭스를 먼저 작성하라.
@@ -29,7 +30,7 @@ description: Airflow pipeline test design and implementation workflow
 8. 실패 시 `diagnose` 스킬의 재현 -> 가설 -> 계측 -> 수정 절차를 따른다.
 9. 각 조각 완료 후 유저에게 추가/변경된 테스트, 검증 결과, 남은 공백을 짧게 보고하라.
 10. Wiki Update Check를 수행하라.
-   - Linear issue의 Test 상태 또는 코멘트를 갱신해야 하는지 확인하라.
+   - 예외적 실패나 다음 단계에서 반드시 알아야 할 내용이 있을 때만 Linear에 짧은 코멘트를 남겨라.
    - 반복될 테스트 전략, flaky 회피 원칙, backend ingestion 계약 검증 방식이 생겼다면 `../mate-docs/docs/lessons` 또는 architecture 문서에 남겨라.
    - 단순 테스트 실행 로그는 기록하지 마라.
 11. 다음 조각 진행 여부를 유저에게 확인하라.
