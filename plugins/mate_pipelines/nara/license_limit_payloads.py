@@ -6,6 +6,7 @@ from mate_pipelines.nara.client import (
     InqryDiv,
     fetch_license_limit_page,
     fetch_license_limit_window_page,
+    is_nara_no_data_response,
 )
 from mate_pipelines.nara.keys import (
     SOURCE,
@@ -85,6 +86,9 @@ def _get_license_limit_response_body(payload_json: dict[str, object]) -> dict[st
 
 
 def get_license_limit_total_count(payload_json: dict[str, object]) -> int:
+    if is_nara_no_data_response(payload_json):
+        return 0
+
     body = _get_license_limit_response_body(payload_json)
     return int(body["totalCount"])
 

@@ -2,13 +2,46 @@ from enum import StrEnum
 
 import requests
 
+from mate_pipelines.remote_errors import (
+    RemoteCallError,
+    RemoteErrorType,
+    classify_http_status,
+)
 
-class NaraApiError(RuntimeError):
-    pass
+
+class NaraApiError(RemoteCallError):
+    """기존 호출부 이름을 유지하는 나라장터 전용 공통 오류다."""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        error_type: RemoteErrorType = RemoteErrorType.CONTRACT_ERROR,
+        retryable: bool = False,
+        http_status: int | None = None,
+        result_code: str | None = None,
+    ) -> None:
+        super().__init__(
+            message,
+            remote_system="NARA",
+            error_type=error_type,
+            retryable=retryable,
+            http_status=http_status,
+            result_code=result_code,
+        )
 
 
 DEFAULT_RESPONSE_TYPE = "json"
 SUCCESS_RESULT_CODE = "00"
+NO_DATA_RESULT_CODE = "03"
+SUCCESS_RESULT_CODES = {SUCCESS_RESULT_CODE, NO_DATA_RESULT_CODE}
+
+RETRYABLE_SERVER_RESULT_CODES = {"01", "02", "04"}
+RETRYABLE_TIMEOUT_RESULT_CODES = {"05"}
+RETRYABLE_AUTH_RESULT_CODES = {"21"}
+NON_RETRYABLE_RATE_LIMIT_RESULT_CODES = {"22"}
+INVALID_REQUEST_RESULT_CODES = {"06", "07", "08", "10", "11", "12"}
+AUTHENTICATION_RESULT_CODES = {"20", "30", "31", "32", "33"}
 
 
 class InqryDiv(StrEnum):
@@ -21,21 +54,172 @@ DEFAULT_INQRY_DIV = InqryDiv.REGISTERED_AT
 INCREMENTAL_INQRY_DIVS = (InqryDiv.REGISTERED_AT, InqryDiv.CHANGED_AT)
 
 
-def _raise_for_nara_error(payload: dict[str, object]) -> None:
+def _classify_nara_result_code(result_code: str) -> tuple[RemoteErrorType, bool]:
+    if result_code in RETRYABLE_SERVER_RESULT_CODES:
+        return RemoteErrorType.REMOTE_SERVER_ERROR, True
+    if result_code in RETRYABLE_TIMEOUT_RESULT_CODES:
+        return RemoteErrorType.TIMEOUT, True
+    if result_code in RETRYABLE_AUTH_RESULT_CODES:
+        return RemoteErrorType.AUTHENTICATION_ERROR, True
+    if result_code in NON_RETRYABLE_RATE_LIMIT_RESULT_CODES:
+        return RemoteErrorType.RATE_LIMITED, False
+    if result_code in INVALID_REQUEST_RESULT_CODES:
+        return RemoteErrorType.INVALID_REQUEST, False
+    if result_code in AUTHENTICATION_RESULT_CODES:
+        return RemoteErrorType.AUTHENTICATION_ERROR, False
+
+    return RemoteErrorType.UNKNOWN_REMOTE_ERROR, True
+
+
+def _get_nara_result_code(payload: dict[str, object]) -> str:
     response_body = payload.get("response")
     if not isinstance(response_body, dict):
-        raise NaraApiError("Nara API response does not contain response object")
+        raise NaraApiError(
+            "Nara API response does not contain response object",
+            error_type=RemoteErrorType.CONTRACT_ERROR,
+            retryable=False,
+        )
 
     header = response_body.get("header")
     if not isinstance(header, dict):
-        raise NaraApiError("Nara API response does not contain header object")
+        raise NaraApiError(
+            "Nara API response does not contain header object",
+            error_type=RemoteErrorType.CONTRACT_ERROR,
+            retryable=False,
+        )
 
     result_code = header.get("resultCode")
-    if result_code != SUCCESS_RESULT_CODE:
-        result_msg = header.get("resultMsg", "")
+    if not isinstance(result_code, str) or not result_code:
         raise NaraApiError(
-            f"Nara API error resultCode={result_code} resultMsg={result_msg}"
+            "Nara API response resultCode must be a non-empty string",
+            error_type=RemoteErrorType.CONTRACT_ERROR,
+            retryable=False,
         )
+
+    return result_code
+
+
+def is_nara_no_data_response(payload: dict[str, object]) -> bool:
+    """공식 resultCode=03 여부만 확인하며 원문 payload는 변경하지 않는다."""
+
+    response_body = payload.get("response")
+    if not isinstance(response_body, dict):
+        return False
+    header = response_body.get("header")
+    if not isinstance(header, dict):
+        return False
+
+    return header.get("resultCode") == NO_DATA_RESULT_CODE
+
+
+def count_nara_response_items(payload: dict[str, object]) -> int | None:
+    """로그용 현재 page 건수를 안전하게 계산하고, 낯선 구조면 생략한다."""
+
+    if is_nara_no_data_response(payload):
+        return 0
+
+    response_body = payload.get("response")
+    if not isinstance(response_body, dict):
+        return None
+    body = response_body.get("body")
+    if not isinstance(body, dict):
+        return None
+
+    items = body.get("items")
+    if isinstance(items, list):
+        return len(items)
+    if not isinstance(items, dict):
+        return None
+
+    item = items.get("item")
+    if isinstance(item, list):
+        return len(item)
+    if isinstance(item, dict):
+        return 1
+
+    return None
+
+
+def _raise_for_nara_error(payload: dict[str, object]) -> None:
+    result_code = _get_nara_result_code(payload)
+    if result_code in SUCCESS_RESULT_CODES:
+        return
+
+    error_type, retryable = _classify_nara_result_code(result_code)
+    raise NaraApiError(
+        f"Nara API error resultCode={result_code}",
+        error_type=error_type,
+        retryable=retryable,
+        result_code=result_code,
+    )
+
+
+def _fetch_nara_json(
+    base_url: str,
+    params: dict[str, object],
+    timeout_seconds: int,
+) -> dict[str, object]:
+    try:
+        response = requests.get(
+            base_url,
+            params=params,
+            timeout=timeout_seconds,
+        )
+    except requests.Timeout:
+        raise NaraApiError(
+            "Nara API request timed out",
+            error_type=RemoteErrorType.TIMEOUT,
+            retryable=True,
+        ) from None
+    except requests.ConnectionError:
+        raise NaraApiError(
+            "Nara API connection failed",
+            error_type=RemoteErrorType.CONNECTION_ERROR,
+            retryable=True,
+        ) from None
+    except requests.RequestException:
+        raise NaraApiError(
+            "Nara API request failed",
+            error_type=RemoteErrorType.UNKNOWN_REMOTE_ERROR,
+            retryable=True,
+        ) from None
+
+    status_code = getattr(response, "status_code", 200)
+    if not isinstance(status_code, int):
+        raise NaraApiError(
+            "Nara API HTTP status must be an integer",
+            error_type=RemoteErrorType.CONTRACT_ERROR,
+            retryable=False,
+        )
+    if not 200 <= status_code <= 299:
+        error_type, retryable = classify_http_status(status_code)
+        raise NaraApiError(
+            f"Nara API HTTP request failed status={status_code}",
+            error_type=error_type,
+            retryable=retryable,
+            http_status=status_code,
+        )
+
+    try:
+        payload = response.json()
+    except ValueError:
+        raise NaraApiError(
+            "Nara API response is not valid JSON",
+            error_type=RemoteErrorType.CONTRACT_ERROR,
+            retryable=False,
+            http_status=status_code,
+        ) from None
+
+    if not isinstance(payload, dict):
+        raise NaraApiError(
+            "Nara API response is not a JSON object",
+            error_type=RemoteErrorType.CONTRACT_ERROR,
+            retryable=False,
+            http_status=status_code,
+        )
+
+    _raise_for_nara_error(payload)
+    return payload
 
 
 def build_bid_notice_list_params(
@@ -74,17 +258,7 @@ def fetch_bid_notice_list_page(
         inqry_div=inqry_div,
     )
 
-    response = requests.get(
-        base_url,
-        params=params,
-        timeout=timeout_seconds,
-    )
-    response.raise_for_status()
-
-    payload = response.json()
-    _raise_for_nara_error(payload)
-
-    return payload
+    return _fetch_nara_json(base_url, params, timeout_seconds)
 
 
 def build_industry_master_params(
@@ -114,17 +288,7 @@ def fetch_industry_master_page(
         num_of_rows=num_of_rows,
     )
 
-    response = requests.get(
-        base_url,
-        params=params,
-        timeout=timeout_seconds,
-    )
-    response.raise_for_status()
-
-    payload = response.json()
-    _raise_for_nara_error(payload)
-
-    return payload
+    return _fetch_nara_json(base_url, params, timeout_seconds)
 
 
 def build_license_limit_params(
@@ -183,17 +347,7 @@ def fetch_license_limit_page(
         num_of_rows=num_of_rows,
     )
 
-    response = requests.get(
-        base_url,
-        params=params,
-        timeout=timeout_seconds,
-    )
-    response.raise_for_status()
-
-    payload = response.json()
-    _raise_for_nara_error(payload)
-
-    return payload
+    return _fetch_nara_json(base_url, params, timeout_seconds)
 
 
 def fetch_license_limit_window_page(
@@ -213,14 +367,4 @@ def fetch_license_limit_window_page(
         inqry_div=inqry_div,
     )
 
-    response = requests.get(
-        base_url,
-        params=params,
-        timeout=timeout_seconds,
-    )
-    response.raise_for_status()
-
-    payload = response.json()
-    _raise_for_nara_error(payload)
-
-    return payload
+    return _fetch_nara_json(base_url, params, timeout_seconds)

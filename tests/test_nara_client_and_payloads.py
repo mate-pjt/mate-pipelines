@@ -10,16 +10,19 @@ from mate_pipelines.nara.client import (
     build_industry_master_params,
     build_license_limit_params,
     build_license_limit_window_params,
+    count_nara_response_items,
     fetch_bid_notice_list_page,
     fetch_industry_master_page,
     fetch_license_limit_page,
     fetch_license_limit_window_page,
+    is_nara_no_data_response,
 )
 from mate_pipelines.nara.payloads import (
     BID_NOTICE_LIST_OPERATION,
     build_bid_notice_request_metadata,
     collect_bid_notice_source_payload,
 )
+from mate_pipelines.remote_errors import RemoteErrorType
 
 
 QUERY_WINDOW = {
@@ -39,11 +42,15 @@ SUCCESS_PAYLOAD = {
 
 
 class FakeResponse:
-    def __init__(self, payload):
+    def __init__(self, payload, *, status_code=200, json_error=None):
         self.payload = payload
+        self.status_code = status_code
+        self.json_error = json_error
         self.raise_for_status = Mock()
 
     def json(self):
+        if self.json_error is not None:
+            raise self.json_error
         return self.payload
 
 
@@ -132,10 +139,12 @@ class NaraClientTests(unittest.TestCase):
             )
 
     @patch("mate_pipelines.nara.client.requests.get")
-    def test_fetch_bid_notice_list_page_propagates_timeout(self, requests_get):
-        requests_get.side_effect = requests.Timeout("timed out")
+    def test_fetch_bid_notice_list_page_classifies_timeout(self, requests_get):
+        requests_get.side_effect = requests.Timeout(
+            "https://nara.test?serviceKey=nara-secret"
+        )
 
-        with self.assertRaises(requests.Timeout):
+        with self.assertRaises(NaraApiError) as raised:
             fetch_bid_notice_list_page(
                 base_url="https://example.test/nara",
                 service_key="secret-key",
@@ -143,6 +152,196 @@ class NaraClientTests(unittest.TestCase):
                 page_no=1,
                 num_of_rows=100,
             )
+
+        error = raised.exception
+        self.assertEqual(error.remote_system, "NARA")
+        self.assertEqual(error.error_type, RemoteErrorType.TIMEOUT)
+        self.assertTrue(error.retryable)
+        self.assertIsNone(error.http_status)
+        self.assertNotIn("nara-secret", str(error))
+
+    @patch("mate_pipelines.nara.client.requests.get")
+    def test_fetch_bid_notice_list_page_classifies_http_failures(self, requests_get):
+        cases = (
+            (408, RemoteErrorType.TIMEOUT, True),
+            (429, RemoteErrorType.RATE_LIMITED, True),
+            (503, RemoteErrorType.REMOTE_SERVER_ERROR, True),
+            (400, RemoteErrorType.INVALID_REQUEST, False),
+            (401, RemoteErrorType.AUTHENTICATION_ERROR, False),
+            (403, RemoteErrorType.AUTHENTICATION_ERROR, False),
+        )
+
+        for status_code, error_type, retryable in cases:
+            with self.subTest(status_code=status_code):
+                requests_get.return_value = FakeResponse({}, status_code=status_code)
+
+                with self.assertRaises(NaraApiError) as raised:
+                    fetch_bid_notice_list_page(
+                        base_url="https://example.test/nara",
+                        service_key="nara-secret",
+                        query_window=QUERY_WINDOW,
+                        page_no=1,
+                        num_of_rows=100,
+                    )
+
+                self.assertEqual(raised.exception.error_type, error_type)
+                self.assertEqual(raised.exception.retryable, retryable)
+                self.assertEqual(raised.exception.http_status, status_code)
+                self.assertNotIn("nara-secret", str(raised.exception))
+
+    @patch("mate_pipelines.nara.client.requests.get")
+    def test_fetch_bid_notice_list_page_classifies_transport_failures(self, requests_get):
+        cases = (
+            (requests.ConnectionError("nara-secret"), RemoteErrorType.CONNECTION_ERROR),
+            (requests.RequestException("nara-secret"), RemoteErrorType.UNKNOWN_REMOTE_ERROR),
+        )
+
+        for transport_error, error_type in cases:
+            with self.subTest(error_type=error_type):
+                requests_get.side_effect = transport_error
+
+                with self.assertRaises(NaraApiError) as raised:
+                    fetch_bid_notice_list_page(
+                        base_url="https://example.test/nara",
+                        service_key="nara-secret",
+                        query_window=QUERY_WINDOW,
+                        page_no=1,
+                        num_of_rows=100,
+                    )
+
+                self.assertEqual(raised.exception.error_type, error_type)
+                self.assertTrue(raised.exception.retryable)
+                self.assertNotIn("nara-secret", str(raised.exception))
+
+    @patch("mate_pipelines.nara.client.requests.get")
+    def test_fetch_bid_notice_list_page_rejects_invalid_json(self, requests_get):
+        requests_get.return_value = FakeResponse(
+            None,
+            json_error=ValueError("raw payload with nara-secret"),
+        )
+
+        with self.assertRaises(NaraApiError) as raised:
+            fetch_bid_notice_list_page(
+                base_url="https://example.test/nara",
+                service_key="nara-secret",
+                query_window=QUERY_WINDOW,
+                page_no=1,
+                num_of_rows=100,
+            )
+
+        self.assertEqual(raised.exception.error_type, RemoteErrorType.CONTRACT_ERROR)
+        self.assertFalse(raised.exception.retryable)
+        self.assertEqual(raised.exception.http_status, 200)
+        self.assertNotIn("nara-secret", str(raised.exception))
+
+    @patch("mate_pipelines.nara.client.requests.get")
+    def test_fetch_bid_notice_list_page_rejects_non_integer_http_status(self, requests_get):
+        requests_get.return_value = FakeResponse({}, status_code="200")
+
+        with self.assertRaises(NaraApiError) as raised:
+            fetch_bid_notice_list_page(
+                base_url="https://example.test/nara",
+                service_key="nara-secret",
+                query_window=QUERY_WINDOW,
+                page_no=1,
+                num_of_rows=100,
+            )
+
+        self.assertEqual(raised.exception.error_type, RemoteErrorType.CONTRACT_ERROR)
+        self.assertFalse(raised.exception.retryable)
+
+    @patch("mate_pipelines.nara.client.requests.get")
+    def test_fetch_bid_notice_list_page_classifies_nara_result_codes(self, requests_get):
+        cases = (
+            ("01", RemoteErrorType.REMOTE_SERVER_ERROR, True),
+            ("02", RemoteErrorType.REMOTE_SERVER_ERROR, True),
+            ("04", RemoteErrorType.REMOTE_SERVER_ERROR, True),
+            ("05", RemoteErrorType.TIMEOUT, True),
+            ("21", RemoteErrorType.AUTHENTICATION_ERROR, True),
+            ("22", RemoteErrorType.RATE_LIMITED, False),
+            ("06", RemoteErrorType.INVALID_REQUEST, False),
+            ("07", RemoteErrorType.INVALID_REQUEST, False),
+            ("08", RemoteErrorType.INVALID_REQUEST, False),
+            ("10", RemoteErrorType.INVALID_REQUEST, False),
+            ("11", RemoteErrorType.INVALID_REQUEST, False),
+            ("12", RemoteErrorType.INVALID_REQUEST, False),
+            ("20", RemoteErrorType.AUTHENTICATION_ERROR, False),
+            ("30", RemoteErrorType.AUTHENTICATION_ERROR, False),
+            ("31", RemoteErrorType.AUTHENTICATION_ERROR, False),
+            ("32", RemoteErrorType.AUTHENTICATION_ERROR, False),
+            ("33", RemoteErrorType.AUTHENTICATION_ERROR, False),
+            ("99", RemoteErrorType.UNKNOWN_REMOTE_ERROR, True),
+        )
+
+        for result_code, error_type, retryable in cases:
+            with self.subTest(result_code=result_code):
+                requests_get.return_value = FakeResponse(
+                    {"response": {"header": {"resultCode": result_code}}}
+                )
+
+                with self.assertRaises(NaraApiError) as raised:
+                    fetch_bid_notice_list_page(
+                        base_url="https://example.test/nara",
+                        service_key="nara-secret",
+                        query_window=QUERY_WINDOW,
+                        page_no=1,
+                        num_of_rows=100,
+                    )
+
+                self.assertEqual(raised.exception.error_type, error_type)
+                self.assertEqual(raised.exception.retryable, retryable)
+                self.assertEqual(raised.exception.result_code, result_code)
+
+    @patch("mate_pipelines.nara.client.requests.get")
+    def test_fetch_bid_notice_list_page_accepts_official_no_data_response(self, requests_get):
+        no_data_payload = {
+            "response": {
+                "header": {"resultCode": "03", "resultMsg": "NO DATA"},
+                "body": {},
+            }
+        }
+        requests_get.return_value = FakeResponse(no_data_payload)
+
+        payload = fetch_bid_notice_list_page(
+            base_url="https://example.test/nara",
+            service_key="nara-secret",
+            query_window=QUERY_WINDOW,
+            page_no=1,
+            num_of_rows=100,
+        )
+
+        self.assertIs(payload, no_data_payload)
+        self.assertTrue(is_nara_no_data_response(payload))
+        self.assertEqual(count_nara_response_items(payload), 0)
+
+    def test_count_nara_response_items_handles_empty_and_malformed_shapes(self):
+        self.assertEqual(count_nara_response_items(SUCCESS_PAYLOAD), 0)
+        self.assertEqual(
+            count_nara_response_items(
+                {"response": {"body": {"items": {"item": {"id": 1}}}}}
+            ),
+            1,
+        )
+        self.assertIsNone(count_nara_response_items({"response": {"body": {}}}))
+        self.assertFalse(is_nara_no_data_response({"unexpected": {}}))
+
+    @patch("mate_pipelines.nara.client.requests.get")
+    def test_fetch_bid_notice_list_page_rejects_empty_result_code(self, requests_get):
+        requests_get.return_value = FakeResponse(
+            {"response": {"header": {"resultCode": ""}}}
+        )
+
+        with self.assertRaises(NaraApiError) as raised:
+            fetch_bid_notice_list_page(
+                base_url="https://example.test/nara",
+                service_key="nara-secret",
+                query_window=QUERY_WINDOW,
+                page_no=1,
+                num_of_rows=100,
+            )
+
+        self.assertEqual(raised.exception.error_type, RemoteErrorType.CONTRACT_ERROR)
+        self.assertFalse(raised.exception.retryable)
 
     def test_build_industry_master_params_includes_explicit_query_values(self):
         params = build_industry_master_params(

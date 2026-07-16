@@ -6,6 +6,7 @@ x-airflow-common: &airflow-common
     AIRFLOW__CORE__DAGS_ARE_PAUSED_AT_CREATION: "true"
     AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg2://airflow:airflow@airflow-postgres/airflow
     AIRFLOW__API_AUTH__JWT_SECRET: ${AIRFLOW__API_AUTH__JWT_SECRET:-dev-only-change-me}
+    AIRFLOW__LOGGING__LOGGING_CONFIG_CLASS: log_config.LOGGING_CONFIG
     NARA_SERVICE_KEY: ${NARA_SERVICE_KEY:-}
     MATE_BACKEND_BASE_URL: ${MATE_BACKEND_BASE_URL:-http://host.docker.internal:8080}
     NARA_BID_NOTICE_LIST_URL: ${NARA_BID_NOTICE_LIST_URL:-https://apis.data.go.kr/1230000/ad/BidPublicInfoService/getBidPblancListInfoCnstwk}
@@ -57,6 +58,10 @@ services:
       _PIP_ADDITIONAL_REQUIREMENTS: ""
     volumes:
       - ${AIRFLOW_PROJ_DIR:-.}:/sources
+      - ${AIRFLOW_PROJ_DIR:-.}/dags:/opt/airflow/dags
+      - ${AIRFLOW_PROJ_DIR:-.}/logs:/opt/airflow/logs
+      - ${AIRFLOW_PROJ_DIR:-.}/config:/opt/airflow/config
+      - ${AIRFLOW_PROJ_DIR:-.}/plugins:/opt/airflow/plugins
     user: "0:0"
     depends_on:
       airflow-postgres:
