@@ -1,6 +1,6 @@
 ---
 name: pipeline-conventions-check
-description: Validate Mate Airflow pipeline changes against DAG, idempotency, backend boundary, config, logging, and testing rules.
+description: Validate Mate Airflow pipeline changes against DAG, idempotency, backend boundary, config, and logging rules.
 ---
 
 # Pipeline Conventions Check
@@ -9,7 +9,7 @@ description: Validate Mate Airflow pipeline changes against DAG, idempotency, ba
 
 - Creating or editing DAG files under `dags/`
 - Creating or editing reusable Python pipeline modules
-- Adding Airflow configuration, Docker Compose, tests, fixtures, or scripts
+- Adding Airflow configuration, Docker Compose, fixtures, or scripts
 - Reviewing pipeline code before a commit
 
 ## Instructions
@@ -45,13 +45,6 @@ Run `.agents/bin/refresh-rules` before checking code.
 - [ ] No real secrets are committed.
 - [ ] Runtime settings use environment variables, Airflow Variables, or Connections.
 - [ ] Logs do not expose tokens, service keys, raw personal identifiers, or full sensitive payloads.
-
-#### Tests
-
-- [ ] DAG import/load can be checked.
-- [ ] Reusable Python logic has unit tests when practical.
-- [ ] Network calls are mocked in tests.
-- [ ] Retry/idempotency-sensitive behavior has a test or a documented reason why it cannot yet be tested.
 
 ## Gotchas
 

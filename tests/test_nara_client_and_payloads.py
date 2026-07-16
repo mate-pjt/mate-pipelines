@@ -19,8 +19,11 @@ from mate_pipelines.nara.client import (
 )
 from mate_pipelines.nara.payloads import (
     BID_NOTICE_LIST_OPERATION,
+    BidNoticePayloadError,
     build_bid_notice_request_metadata,
+    build_remaining_bid_notice_page_plans,
     collect_bid_notice_source_payload,
+    get_bid_notice_total_count,
 )
 from mate_pipelines.remote_errors import RemoteErrorType
 
@@ -526,6 +529,107 @@ class NaraClientTests(unittest.TestCase):
 
 
 class NaraPayloadTests(unittest.TestCase):
+    @staticmethod
+    def bid_notice_collection_plan(**overrides):
+        plan = {
+            "queryWindow": QUERY_WINDOW,
+            "inqryDiv": "1",
+            "pageNo": 1,
+            "numOfRows": 100,
+            "collectionRunId": 101,
+            "collectionOperation": "BID_NOTICE_LIST",
+        }
+        plan.update(overrides)
+        return plan
+
+    def test_build_remaining_bid_notice_page_plans_covers_page_boundaries(self):
+        expected_pages_by_total_count = {
+            0: [],
+            1: [],
+            100: [],
+            101: [2],
+            200: [2],
+            201: [2, 3],
+        }
+
+        for total_count, expected_pages in expected_pages_by_total_count.items():
+            with self.subTest(total_count=total_count):
+                plans = build_remaining_bid_notice_page_plans(
+                    self.bid_notice_collection_plan(),
+                    {"pageNo": 1, "totalCount": total_count},
+                )
+
+                self.assertEqual(
+                    [plan["pageNo"] for plan in plans],
+                    expected_pages,
+                )
+                self.assertTrue(
+                    all("payloadJson" not in plan for plan in plans)
+                )
+
+    def test_build_remaining_bid_notice_page_plans_resumes_after_control_page(self):
+        plans = build_remaining_bid_notice_page_plans(
+            self.bid_notice_collection_plan(pageNo=2),
+            {"pageNo": 2, "totalCount": 301},
+        )
+
+        self.assertEqual([plan["pageNo"] for plan in plans], [3, 4])
+
+    def test_build_remaining_bid_notice_page_plans_rejects_invalid_control_values(self):
+        invalid_results = (
+            {},
+            {"pageNo": True, "totalCount": 100},
+            {"pageNo": 0, "totalCount": 100},
+            {"pageNo": "1", "totalCount": 100},
+            {"pageNo": 1},
+            {"pageNo": 1, "totalCount": True},
+            {"pageNo": 1, "totalCount": -1},
+            {"pageNo": 1, "totalCount": "100"},
+            {"pageNo": 2, "totalCount": 100},
+        )
+
+        for first_page_result in invalid_results:
+            with self.subTest(first_page_result=first_page_result):
+                with self.assertRaises(BidNoticePayloadError):
+                    build_remaining_bid_notice_page_plans(
+                        self.bid_notice_collection_plan(),
+                        first_page_result,
+                    )
+
+    def test_build_remaining_bid_notice_page_plans_rejects_invalid_plan_values(self):
+        invalid_plan_fields = (
+            ("queryWindow", []),
+            ("pageNo", True),
+            ("pageNo", 0),
+            ("numOfRows", True),
+            ("numOfRows", 0),
+            ("numOfRows", "100"),
+            ("collectionRunId", True),
+            ("collectionRunId", 0),
+            ("collectionOperation", ""),
+            ("collectionOperation", None),
+        )
+
+        for field_name, value in invalid_plan_fields:
+            with self.subTest(field_name=field_name, value=value):
+                with self.assertRaises(BidNoticePayloadError):
+                    build_remaining_bid_notice_page_plans(
+                        self.bid_notice_collection_plan(**{field_name: value}),
+                        {"pageNo": 1, "totalCount": 101},
+                    )
+
+    def test_bid_notice_total_count_rejects_non_integer_or_negative_values(self):
+        for invalid_total_count in (None, True, -1, "100", 1.5):
+            payload = {
+                "response": {
+                    "header": {"resultCode": "00"},
+                    "body": {"totalCount": invalid_total_count},
+                }
+            }
+            with self.subTest(total_count=invalid_total_count):
+                with self.assertRaises(BidNoticePayloadError):
+                    get_bid_notice_total_count(payload)
+
     def test_build_bid_notice_request_metadata_excludes_service_key(self):
         metadata = build_bid_notice_request_metadata(
             query_window=QUERY_WINDOW,

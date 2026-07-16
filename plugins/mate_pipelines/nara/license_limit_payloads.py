@@ -32,6 +32,10 @@ class LicenseLimitPayloadError(RuntimeError):
     pass
 
 
+class LicenseLimitTotalCountError(LicenseLimitPayloadError):
+    pass
+
+
 def build_license_limit_request_metadata(
     bid_ntce_no: str,
     bid_ntce_ord: str,
@@ -90,7 +94,32 @@ def get_license_limit_total_count(payload_json: dict[str, object]) -> int:
         return 0
 
     body = _get_license_limit_response_body(payload_json)
-    return int(body["totalCount"])
+    total_count = body.get("totalCount")
+    if (
+        not isinstance(total_count, int)
+        or isinstance(total_count, bool)
+        or total_count < 0
+    ):
+        raise LicenseLimitTotalCountError(
+            "Nara license-limit totalCount must be a non-negative integer"
+        )
+
+    return total_count
+
+
+def _required_int(
+    payload: dict[str, object],
+    field_name: str,
+    *,
+    minimum: int,
+) -> int:
+    value = payload.get(field_name)
+    if not isinstance(value, int) or isinstance(value, bool) or value < minimum:
+        raise LicenseLimitPayloadError(
+            f"{field_name} must be an integer greater than or equal to {minimum}"
+        )
+
+    return value
 
 
 def build_remaining_license_limit_page_plans(
@@ -143,24 +172,32 @@ def build_remaining_license_limit_page_plans(
 
 def build_remaining_license_limit_window_page_plans(
     collection_plan: dict[str, object],
-    first_source_payload: dict[str, object],
+    first_page_result: dict[str, object],
 ) -> list[dict[str, object]]:
-    # window 수집은 특정 공고번호 없이 같은 시간 범위의 나머지 page를 이어서 조회한다.
-    payload_json = first_source_payload["payloadJson"]
-    if not isinstance(payload_json, dict):
-        raise LicenseLimitPayloadError(
-            "License-limit source payload does not contain payloadJson object"
-        )
-
+    # 첫 page Task가 남긴 작은 제어값만 사용해 같은 window의 나머지 page를 계획한다.
+    # 나라장터 원문 payloadJson은 이 helper와 XCom을 통과하지 않는다.
     query_window = collection_plan["queryWindow"]
     if not isinstance(query_window, dict):
         raise LicenseLimitPayloadError(
             "License-limit collection plan does not contain queryWindow object"
         )
 
-    num_of_rows = int(collection_plan["numOfRows"])
-    first_page_no = int(collection_plan["pageNo"])
-    total_count = get_license_limit_total_count(payload_json)
+    num_of_rows = _required_int(collection_plan, "numOfRows", minimum=1)
+    collection_page_no = _required_int(collection_plan, "pageNo", minimum=1)
+    first_page_no = _required_int(first_page_result, "pageNo", minimum=1)
+    total_count = _required_int(first_page_result, "totalCount", minimum=0)
+    if first_page_no != collection_page_no:
+        raise LicenseLimitPayloadError(
+            "License-limit first page result does not match collection plan pageNo"
+        )
+
+    _required_int(collection_plan, "collectionRunId", minimum=1)
+    collection_operation = collection_plan.get("collectionOperation")
+    if not isinstance(collection_operation, str) or not collection_operation:
+        raise LicenseLimitPayloadError(
+            "License-limit collection plan does not contain collectionOperation"
+        )
+
     page_count = ceil(total_count / num_of_rows) if total_count > 0 else 0
 
     return [

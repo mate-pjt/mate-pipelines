@@ -14,15 +14,15 @@ Use this loop:
 1. Reproduce
    - Capture the exact failing command, DAG id, task id, run id, log line, or payload.
 2. Minimize
-   - Reduce to a DAG import check, unit test, mocked API response, or one task invocation.
+   - Reduce to the narrowest deterministic check or one task invocation.
 3. Hypothesize
    - List 3 ranked, falsifiable causes before changing code.
 4. Instrument
    - Add targeted temporary logs only when needed. Prefix them with `[DEBUG-...]`.
 5. Fix
    - Change the smallest correct surface.
-6. Regression test
-   - Add or update a test if there is a meaningful seam.
+6. Verify
+   - Re-run the narrow check and the relevant broader check.
 7. Cleanup
    - Remove temporary debug logs and throwaway scripts.
 

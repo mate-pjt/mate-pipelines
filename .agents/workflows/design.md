@@ -23,7 +23,6 @@ description: Airflow pipeline feature design and approval workflow
    - Airflow Variables/Connections/환경 변수
    - 재시도, 백필, 중복 처리, 장애 복구 전략
    - 로컬 실행 방법
-   - 테스트 계획
    - 운영 전환 시 고려사항
 4. 설계안의 작업 범위를 식별하는 짧고 안정적인 `active_track` 값을 정하라.
    - 기존 파이프라인의 후속 설계라면 기존 `active_track`을 유지한다.
@@ -34,7 +33,7 @@ description: Airflow pipeline feature design and approval workflow
    - 새 track이면 Linear issue/project 생성 또는 갱신이 필요한지 판단하라.
    - 새 track이 현재 진행 작업이면 Linear issue에 설계 문서, repo, 예상 slice를 연결하라.
    - 새 track 또는 다음 집중 작업이 확정되면 `current-focus` 라벨을 parent issue와 즉시 실행할 child issue에만 붙이고, 이전 focus에서는 제거할지 유저에게 제안하라.
-   - parent issue는 큰 capability를 표현하고, child issue는 한 repo의 implement/test/review/inspect가 실제로 집을 수 있는 작업 단위로 유지하라.
+   - parent issue는 큰 capability를 표현하고, child issue는 한 repo에서 실제로 완료할 수 있는 작업 단위로 유지하라.
    - backend와 pipelines가 함께 필요한 작업은 parent issue 아래에 repo별 child issue로 나누고 blocking 관계를 명시하라.
    - `llms.md`에는 현재 작업판을 만들지 말고, 장기 지식 문서 링크만 추가하라.
    - 장기 파이프라인/백엔드 계약 결정이면 `../mate-docs/docs/decisions` 또는 관련 domain/architecture 문서를 갱신하라.

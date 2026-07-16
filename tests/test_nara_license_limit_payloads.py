@@ -58,6 +58,23 @@ def build_source_payload(
 
 
 class LicenseLimitPayloadTests(unittest.TestCase):
+    @staticmethod
+    def license_limit_window_plan(**overrides):
+        plan = {
+            "queryWindow": {
+                "collectionMode": "INCREMENTAL",
+                "inqryBgnDt": "202607080300",
+                "inqryEndDt": "202607080329",
+            },
+            "inqryDiv": "1",
+            "pageNo": 1,
+            "numOfRows": 100,
+            "collectionRunId": 101,
+            "collectionOperation": "LICENSE_LIMIT",
+        }
+        plan.update(overrides)
+        return plan
+
     def test_build_license_limit_request_metadata_excludes_service_key(self):
         metadata = build_license_limit_request_metadata(
             bid_ntce_no="R25BK00937461",
@@ -104,6 +121,18 @@ class LicenseLimitPayloadTests(unittest.TestCase):
 
     def test_license_limit_response_helper_reads_total_count(self):
         self.assertEqual(get_license_limit_total_count(LICENSE_LIMIT_PAYLOAD), 250)
+
+    def test_license_limit_total_count_rejects_non_integer_or_negative_values(self):
+        for invalid_total_count in (None, True, -1, "100", 1.5):
+            payload = {
+                "response": {
+                    "header": {"resultCode": "00"},
+                    "body": {"totalCount": invalid_total_count},
+                }
+            }
+            with self.subTest(total_count=invalid_total_count):
+                with self.assertRaises(LicenseLimitPayloadError):
+                    get_license_limit_total_count(payload)
 
     def test_build_remaining_license_limit_page_plans_starts_after_first_page(self):
         plans = build_remaining_license_limit_page_plans([build_source_payload()])
@@ -192,14 +221,7 @@ class LicenseLimitPayloadTests(unittest.TestCase):
                 "collectionRunId": 101,
                 "collectionOperation": "LICENSE_LIMIT",
             },
-            first_source_payload={
-                "payloadJson": {
-                    "response": {
-                        "header": {"resultCode": "00"},
-                        "body": {"pageNo": 1, "numOfRows": 100, "totalCount": 201},
-                    }
-                }
-            },
+            first_page_result={"pageNo": 1, "totalCount": 201},
         )
 
         self.assertEqual(
@@ -223,6 +245,72 @@ class LicenseLimitPayloadTests(unittest.TestCase):
                 },
             ],
         )
+
+    def test_build_remaining_license_limit_window_page_plans_covers_boundaries(self):
+        expected_pages_by_total_count = {
+            0: [],
+            1: [],
+            100: [],
+            101: [2],
+            200: [2],
+            201: [2, 3],
+        }
+
+        for total_count, expected_pages in expected_pages_by_total_count.items():
+            with self.subTest(total_count=total_count):
+                plans = build_remaining_license_limit_window_page_plans(
+                    self.license_limit_window_plan(),
+                    {"pageNo": 1, "totalCount": total_count},
+                )
+
+                self.assertEqual(
+                    [plan["pageNo"] for plan in plans],
+                    expected_pages,
+                )
+                self.assertTrue(
+                    all("payloadJson" not in plan for plan in plans)
+                )
+
+    def test_build_remaining_license_limit_window_page_plans_rejects_invalid_values(self):
+        invalid_results = (
+            {},
+            {"pageNo": True, "totalCount": 100},
+            {"pageNo": 0, "totalCount": 100},
+            {"pageNo": 1},
+            {"pageNo": 1, "totalCount": True},
+            {"pageNo": 1, "totalCount": -1},
+            {"pageNo": 1, "totalCount": "100"},
+            {"pageNo": 2, "totalCount": 100},
+        )
+
+        for first_page_result in invalid_results:
+            with self.subTest(first_page_result=first_page_result):
+                with self.assertRaises(LicenseLimitPayloadError):
+                    build_remaining_license_limit_window_page_plans(
+                        self.license_limit_window_plan(),
+                        first_page_result,
+                    )
+
+        invalid_plan_fields = (
+            ("queryWindow", []),
+            ("pageNo", True),
+            ("pageNo", 0),
+            ("numOfRows", True),
+            ("numOfRows", 0),
+            ("numOfRows", "100"),
+            ("collectionRunId", True),
+            ("collectionRunId", 0),
+            ("collectionOperation", ""),
+            ("collectionOperation", None),
+        )
+
+        for field_name, value in invalid_plan_fields:
+            with self.subTest(field_name=field_name, value=value):
+                with self.assertRaises(LicenseLimitPayloadError):
+                    build_remaining_license_limit_window_page_plans(
+                        self.license_limit_window_plan(**{field_name: value}),
+                        {"pageNo": 1, "totalCount": 101},
+                    )
 
     def test_build_remaining_license_limit_page_plans_rejects_missing_payload(self):
         with self.assertRaisesRegex(LicenseLimitPayloadError, "payloadJson object"):

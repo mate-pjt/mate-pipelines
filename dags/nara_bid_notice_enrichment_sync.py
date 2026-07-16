@@ -14,14 +14,18 @@ from mate_pipelines.nara.license_limit_payloads import (
     DEFAULT_LICENSE_LIMIT_NUM_OF_ROWS,
     DEFAULT_LICENSE_LIMIT_URL,
     LICENSE_LIMIT_ENDPOINT_PATH,
+    LicenseLimitPayloadError,
     build_remaining_license_limit_window_page_plans,
     collect_license_limit_window_source_payload,
+    get_license_limit_total_count,
 )
 from mate_pipelines.nara.payloads import (
     BID_NOTICE_LIST_ENDPOINT_PATH,
     DEFAULT_BID_NOTICE_LIST_URL,
+    BidNoticePayloadError,
     build_remaining_bid_notice_page_plans,
     collect_bid_notice_source_payload,
+    get_bid_notice_total_count,
 )
 from mate_pipelines.nara.window import build_incremental_window
 from mate_pipelines.pipeline_logging import (
@@ -483,48 +487,59 @@ with DAG(
             success_context_builder=_collected_page_log_context,
         )
 
-    @task(task_id="collect_first_bid_notice_source_payload")
-    def collect_first_bid_notice_source_payload(
+    def sync_bid_notice_page(
         collection_plan: dict[str, object],
     ) -> dict[str, object]:
-        # 공고 목록 첫 page를 수집한다. 이 응답의 totalCount로 나머지 page 수를 계산한다.
-        return collect_bid_notice_page(collection_plan)
+        # 원문은 이 함수의 지역 변수로만 유지하고 같은 Task 실행 안에서 Backend로 보낸다.
+        source_payload = collect_bid_notice_page(collection_plan)
+        payload_json = source_payload.get("payloadJson")
+        if not isinstance(payload_json, dict):
+            raise AirflowFailException(
+                "Nara bid notice response does not contain payloadJson object"
+            )
+
+        _post_source_payload(
+            BID_NOTICE_LIST_ENDPOINT_PATH,
+            source_payload,
+            BID_NOTICE_COLLECTION_OPERATION,
+        )
+
+        try:
+            total_count = get_bid_notice_total_count(payload_json)
+        except BidNoticePayloadError as error:
+            # Backend에 증거 원문을 보존한 뒤 pagination 계약 오류로 즉시 실패한다.
+            raise AirflowFailException(
+                "Nara bid notice response contract is invalid"
+            ) from error
+
+        # 원문과 Backend 전체 응답 대신 pagination에 필요한 숫자만 반환한다.
+        return {
+            "pageNo": int(collection_plan["pageNo"]),
+            "totalCount": total_count,
+        }
+
+    @task(task_id="sync_first_bid_notice_page")
+    def sync_first_bid_notice_page(
+        collection_plan: dict[str, object],
+    ) -> dict[str, object]:
+        return sync_bid_notice_page(collection_plan)
 
     @task(task_id="build_remaining_bid_notice_page_plans")
     def build_remaining_bid_notice_page_plans_task(
         collection_plan: dict[str, object],
-        first_source_payload: dict[str, object],
+        first_page_result: dict[str, object],
     ) -> list[dict[str, object]]:
         return build_remaining_bid_notice_page_plans(
             collection_plan,
-            first_source_payload,
+            first_page_result,
         )
 
-    @task(task_id="collect_remaining_bid_notice_source_payload")
-    def collect_remaining_bid_notice_source_payload(
+    @task(task_id="sync_remaining_bid_notice_page", do_xcom_push=False)
+    def sync_remaining_bid_notice_page(
         collection_plan: dict[str, object],
-    ) -> dict[str, object]:
-        return collect_bid_notice_page(collection_plan)
-
-    @task(task_id="post_first_bid_notice_source_payload_to_backend")
-    def post_first_bid_notice_source_payload(
-        source_payload: dict[str, object],
-    ) -> dict[str, object]:
-        return _post_source_payload(
-            BID_NOTICE_LIST_ENDPOINT_PATH,
-            source_payload,
-            BID_NOTICE_COLLECTION_OPERATION,
-        )
-
-    @task(task_id="post_remaining_bid_notice_source_payload_to_backend")
-    def post_remaining_bid_notice_source_payload(
-        source_payload: dict[str, object],
-    ) -> dict[str, object]:
-        return _post_source_payload(
-            BID_NOTICE_LIST_ENDPOINT_PATH,
-            source_payload,
-            BID_NOTICE_COLLECTION_OPERATION,
-        )
+    ) -> None:
+        # mapped Task의 성공 여부만 downstream이 사용하므로 XCom 결과를 만들지 않는다.
+        sync_bid_notice_page(collection_plan)
 
     @task(task_id="complete_bid_notice_list_operation")
     def complete_bid_notice_list_operation(
@@ -632,47 +647,57 @@ with DAG(
             success_context_builder=_collected_page_log_context,
         )
 
-    @task(task_id="collect_first_license_limit_source_payload")
-    def collect_first_license_limit_source_payload(
+    def sync_license_limit_window_page(
         collection_plan: dict[str, object],
     ) -> dict[str, object]:
-        return collect_license_limit_window_page(collection_plan)
+        # 면허제한 원문도 Task 메모리에만 두고 같은 실행 안에서 Backend로 보낸다.
+        source_payload = collect_license_limit_window_page(collection_plan)
+        payload_json = source_payload.get("payloadJson")
+        if not isinstance(payload_json, dict):
+            raise AirflowFailException(
+                "Nara license-limit response does not contain payloadJson object"
+            )
+
+        _post_source_payload(
+            LICENSE_LIMIT_ENDPOINT_PATH,
+            source_payload,
+            LICENSE_LIMIT_COLLECTION_OPERATION,
+        )
+
+        try:
+            total_count = get_license_limit_total_count(payload_json)
+        except LicenseLimitPayloadError as error:
+            # Backend에 증거 원문을 보존한 뒤 pagination 계약 오류로 즉시 실패한다.
+            raise AirflowFailException(
+                "Nara license-limit response contract is invalid"
+            ) from error
+
+        return {
+            "pageNo": int(collection_plan["pageNo"]),
+            "totalCount": total_count,
+        }
+
+    @task(task_id="sync_first_license_limit_page")
+    def sync_first_license_limit_page(
+        collection_plan: dict[str, object],
+    ) -> dict[str, object]:
+        return sync_license_limit_window_page(collection_plan)
 
     @task(task_id="build_remaining_license_limit_page_plans")
     def build_remaining_license_limit_page_plans_task(
         collection_plan: dict[str, object],
-        first_source_payload: dict[str, object],
+        first_page_result: dict[str, object],
     ) -> list[dict[str, object]]:
         return build_remaining_license_limit_window_page_plans(
             collection_plan,
-            first_source_payload,
+            first_page_result,
         )
 
-    @task(task_id="collect_remaining_license_limit_source_payload")
-    def collect_remaining_license_limit_source_payload(
+    @task(task_id="sync_remaining_license_limit_page", do_xcom_push=False)
+    def sync_remaining_license_limit_page(
         collection_plan: dict[str, object],
-    ) -> dict[str, object]:
-        return collect_license_limit_window_page(collection_plan)
-
-    @task(task_id="post_first_license_limit_source_payload_to_backend")
-    def post_first_license_limit_source_payload(
-        source_payload: dict[str, object],
-    ) -> dict[str, object]:
-        return _post_source_payload(
-            LICENSE_LIMIT_ENDPOINT_PATH,
-            source_payload,
-            LICENSE_LIMIT_COLLECTION_OPERATION,
-        )
-
-    @task(task_id="post_remaining_license_limit_source_payload_to_backend")
-    def post_remaining_license_limit_source_payload(
-        source_payload: dict[str, object],
-    ) -> dict[str, object]:
-        return _post_source_payload(
-            LICENSE_LIMIT_ENDPOINT_PATH,
-            source_payload,
-            LICENSE_LIMIT_COLLECTION_OPERATION,
-        )
+    ) -> None:
+        sync_license_limit_window_page(collection_plan)
 
     @task(task_id="complete_license_limit_operation")
     def complete_license_limit_operation(
@@ -710,21 +735,15 @@ with DAG(
     collection_context = create_backend_collection_run(collection_window)
 
     first_bid_notice_page_plan = build_first_bid_notice_page_plan(collection_context)
-    first_bid_notice_source_payload = collect_first_bid_notice_source_payload(
+    first_bid_notice_page_result = sync_first_bid_notice_page(
         first_bid_notice_page_plan,
-    )
-    first_bid_notice_post_result = post_first_bid_notice_source_payload(
-        first_bid_notice_source_payload,
     )
     remaining_bid_notice_page_plans = build_remaining_bid_notice_page_plans_task(
         first_bid_notice_page_plan,
-        first_bid_notice_source_payload,
+        first_bid_notice_page_result,
     )
-    remaining_bid_notice_source_payloads = collect_remaining_bid_notice_source_payload.expand(
+    remaining_bid_notice_page_syncs = sync_remaining_bid_notice_page.expand(
         collection_plan=remaining_bid_notice_page_plans,
-    )
-    remaining_bid_notice_post_results = post_remaining_bid_notice_source_payload.expand(
-        source_payload=remaining_bid_notice_source_payloads,
     )
     bid_notice_readiness = wait_for_operation_readiness.override(
         task_id="wait_for_bid_notice_list_readiness",
@@ -732,8 +751,8 @@ with DAG(
         collection_context,
         BID_NOTICE_COLLECTION_OPERATION,
     )
-    first_bid_notice_post_result >> bid_notice_readiness
-    remaining_bid_notice_post_results >> bid_notice_readiness
+    first_bid_notice_page_result >> bid_notice_readiness
+    remaining_bid_notice_page_syncs >> bid_notice_readiness
 
     bid_notice_complete_result = complete_bid_notice_list_operation(collection_context)
     bid_notice_readiness >> bid_notice_complete_result
@@ -748,29 +767,21 @@ with DAG(
     license_limit_collection_path >> first_license_limit_page_plan
     license_limit_collection_path >> skipped_license_limit_collection
 
-    first_license_limit_source_payload = collect_first_license_limit_source_payload(
+    first_license_limit_page_result = sync_first_license_limit_page(
         first_license_limit_page_plan,
-    )
-    first_license_limit_post_result = post_first_license_limit_source_payload(
-        first_license_limit_source_payload,
     )
     remaining_license_limit_page_plans = build_remaining_license_limit_page_plans_task(
         first_license_limit_page_plan,
-        first_license_limit_source_payload,
+        first_license_limit_page_result,
     )
-    remaining_license_limit_source_payloads = (
-        collect_remaining_license_limit_source_payload.expand(
-            collection_plan=remaining_license_limit_page_plans,
-        )
-    )
-    remaining_license_limit_post_results = post_remaining_license_limit_source_payload.expand(
-        source_payload=remaining_license_limit_source_payloads,
+    remaining_license_limit_page_syncs = sync_remaining_license_limit_page.expand(
+        collection_plan=remaining_license_limit_page_plans,
     )
 
     license_limit_collection_join = join_license_limit_collection()
     skipped_license_limit_collection >> license_limit_collection_join
-    first_license_limit_post_result >> license_limit_collection_join
-    remaining_license_limit_post_results >> license_limit_collection_join
+    first_license_limit_page_result >> license_limit_collection_join
+    remaining_license_limit_page_syncs >> license_limit_collection_join
 
     license_limit_readiness = wait_for_operation_readiness.override(
         task_id="wait_for_license_limit_readiness",

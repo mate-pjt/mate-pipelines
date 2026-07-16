@@ -24,6 +24,10 @@ class BidNoticePayloadError(RuntimeError):
     pass
 
 
+class BidNoticeTotalCountError(BidNoticePayloadError):
+    pass
+
+
 def build_bid_notice_request_metadata(
     query_window: dict[str, str],
     page_no: int,
@@ -60,29 +64,62 @@ def get_bid_notice_total_count(payload_json: dict[str, object]) -> int:
         return 0
 
     body = _get_bid_notice_response_body(payload_json)
-    return int(body["totalCount"])
+    total_count = body.get("totalCount")
+    if (
+        not isinstance(total_count, int)
+        or isinstance(total_count, bool)
+        or total_count < 0
+    ):
+        raise BidNoticeTotalCountError(
+            "Nara bid notice totalCount must be a non-negative integer"
+        )
+
+    return total_count
+
+
+def _required_int(
+    payload: dict[str, object],
+    field_name: str,
+    *,
+    minimum: int,
+) -> int:
+    value = payload.get(field_name)
+    if not isinstance(value, int) or isinstance(value, bool) or value < minimum:
+        raise BidNoticePayloadError(
+            f"{field_name} must be an integer greater than or equal to {minimum}"
+        )
+
+    return value
 
 
 def build_remaining_bid_notice_page_plans(
     collection_plan: dict[str, object],
-    first_source_payload: dict[str, object],
+    first_page_result: dict[str, object],
 ) -> list[dict[str, object]]:
-    # 첫 page 응답의 totalCount를 기준으로 page 2부터 마지막 page까지 수집 계획을 만든다.
-    payload_json = first_source_payload["payloadJson"]
-    if not isinstance(payload_json, dict):
-        raise BidNoticePayloadError(
-            "Bid notice source payload does not contain payloadJson object"
-        )
-
+    # 첫 page Task가 남긴 작은 제어값만 사용해 page 2부터 마지막 page까지 계획한다.
+    # 나라장터 원문 payloadJson은 이 helper와 XCom을 통과하지 않는다.
     query_window = collection_plan["queryWindow"]
     if not isinstance(query_window, dict):
         raise BidNoticePayloadError(
             "Bid notice collection plan does not contain queryWindow object"
         )
 
-    num_of_rows = int(collection_plan["numOfRows"])
-    first_page_no = int(collection_plan["pageNo"])
-    total_count = get_bid_notice_total_count(payload_json)
+    num_of_rows = _required_int(collection_plan, "numOfRows", minimum=1)
+    collection_page_no = _required_int(collection_plan, "pageNo", minimum=1)
+    first_page_no = _required_int(first_page_result, "pageNo", minimum=1)
+    total_count = _required_int(first_page_result, "totalCount", minimum=0)
+    if first_page_no != collection_page_no:
+        raise BidNoticePayloadError(
+            "Bid notice first page result does not match collection plan pageNo"
+        )
+
+    _required_int(collection_plan, "collectionRunId", minimum=1)
+    collection_operation = collection_plan.get("collectionOperation")
+    if not isinstance(collection_operation, str) or not collection_operation:
+        raise BidNoticePayloadError(
+            "Bid notice collection plan does not contain collectionOperation"
+        )
+
     page_count = ceil(total_count / num_of_rows) if total_count > 0 else 0
 
     return [
