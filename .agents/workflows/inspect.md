@@ -14,6 +14,8 @@ description: Final Airflow pipeline quality gate and commit proposal workflow
    - PR을 만들 때는 완료되는 child issue만 `Fixes MAT-xx`로 연결하고, parent issue는 `Refs MAT-yy`로만 연결하라.
    - parent issue 완료 여부는 자동 판단하지 말고, 모든 child 완료와 Done Criteria를 확인한 뒤 유저 승인으로 처리하라.
    - 미해결 P0/P1 리뷰 finding이나 실행되지 않은 필수 테스트가 있으면 QC gate 전에 멈추고 유저에게 보고하라.
+   - 테스트 기대값·삭제·skip 또는 커버리지 제외 설정이 바뀌었다면 승인된 계약과 변경 근거가 확인됐는지 점검하라.
+   - review에서 핵심 불변식의 반례·경계·오류 시나리오와 실제 위험 분기 검증 여부를 확인했는지 점검하라.
    - Agent Eval Checks의 Start Gate와 Finish Gate를 최종 확인하고 누락 항목이 있으면 QC gate 전에 보고하라.
 3. 가능한 QC gate를 실행하라.
    - Python 포맷/린트 도구가 설정되어 있으면 실행
