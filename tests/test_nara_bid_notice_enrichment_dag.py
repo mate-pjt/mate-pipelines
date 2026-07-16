@@ -77,21 +77,17 @@ class NaraBidNoticeEnrichmentDagTests(unittest.TestCase):
                 "build_collection_window",
                 "create_collection_run",
                 "build_first_bid_notice_page_plan",
-                "collect_first_bid_notice_source_payload",
-                "post_first_bid_notice_source_payload_to_backend",
+                "sync_first_bid_notice_page",
                 "build_remaining_bid_notice_page_plans",
-                "collect_remaining_bid_notice_source_payload",
-                "post_remaining_bid_notice_source_payload_to_backend",
+                "sync_remaining_bid_notice_page",
                 "wait_for_bid_notice_list_readiness",
                 "complete_bid_notice_list_operation",
                 "choose_license_limit_collection_path",
                 "skip_license_limit_collection",
                 "build_first_license_limit_page_plan",
-                "collect_first_license_limit_source_payload",
-                "post_first_license_limit_source_payload_to_backend",
+                "sync_first_license_limit_page",
                 "build_remaining_license_limit_page_plans",
-                "collect_remaining_license_limit_source_payload",
-                "post_remaining_license_limit_source_payload_to_backend",
+                "sync_remaining_license_limit_page",
                 "join_license_limit_collection",
                 "wait_for_license_limit_readiness",
                 "complete_license_limit_operation",
@@ -106,19 +102,19 @@ class NaraBidNoticeEnrichmentDagTests(unittest.TestCase):
             tasks["build_collection_window"].downstream_task_ids,
         )
         self.assertIn(
-            "collect_first_bid_notice_source_payload",
+            "sync_first_bid_notice_page",
             tasks["build_first_bid_notice_page_plan"].downstream_task_ids,
         )
         self.assertIn(
             "wait_for_bid_notice_list_readiness",
-            tasks["post_first_bid_notice_source_payload_to_backend"].downstream_task_ids,
+            tasks["sync_first_bid_notice_page"].downstream_task_ids,
         )
         self.assertEqual(
             tasks["wait_for_bid_notice_list_readiness"].upstream_task_ids,
             {
                 "create_collection_run",
-                "post_first_bid_notice_source_payload_to_backend",
-                "post_remaining_bid_notice_source_payload_to_backend",
+                "sync_first_bid_notice_page",
+                "sync_remaining_bid_notice_page",
             },
         )
         self.assertEqual(
@@ -137,8 +133,8 @@ class NaraBidNoticeEnrichmentDagTests(unittest.TestCase):
             tasks["join_license_limit_collection"].upstream_task_ids,
             {
                 "skip_license_limit_collection",
-                "post_first_license_limit_source_payload_to_backend",
-                "post_remaining_license_limit_source_payload_to_backend",
+                "sync_first_license_limit_page",
+                "sync_remaining_license_limit_page",
             },
         )
         self.assertEqual(
@@ -170,12 +166,34 @@ class NaraBidNoticeEnrichmentDagTests(unittest.TestCase):
 
         self.assertEqual(join_task.trigger_rule.value, "none_failed_min_one_success")
         self.assertIn(
-            "post_first_license_limit_source_payload_to_backend",
+            "sync_first_license_limit_page",
             join_task.upstream_task_ids,
         )
         self.assertIn(
-            "post_remaining_license_limit_source_payload_to_backend",
+            "sync_remaining_license_limit_page",
             join_task.upstream_task_ids,
+        )
+
+    def test_source_payloads_are_not_connected_between_airflow_tasks(self):
+        removed_task_ids = {
+            "collect_first_bid_notice_source_payload",
+            "collect_remaining_bid_notice_source_payload",
+            "post_first_bid_notice_source_payload_to_backend",
+            "post_remaining_bid_notice_source_payload_to_backend",
+            "collect_first_license_limit_source_payload",
+            "collect_remaining_license_limit_source_payload",
+            "post_first_license_limit_source_payload_to_backend",
+            "post_remaining_license_limit_source_payload_to_backend",
+        }
+
+        self.assertTrue(removed_task_ids.isdisjoint(self.dag.task_dict))
+        self.assertFalse(
+            self.dag.task_dict["sync_remaining_bid_notice_page"]
+            .partial_kwargs["do_xcom_push"]
+        )
+        self.assertFalse(
+            self.dag.task_dict["sync_remaining_license_limit_page"]
+            .partial_kwargs["do_xcom_push"]
         )
 
 
@@ -290,6 +308,284 @@ class NaraBidNoticeEnrichmentTaskCallableTests(unittest.TestCase):
         self.assertEqual(result["numOfRows"], 500)
         self.assertEqual(result["collectionRunId"], 101)
         self.assertEqual(result["collectionOperation"], "BID_NOTICE_LIST")
+
+    @staticmethod
+    def source_payload(total_count=201, request_key="stable-request-key"):
+        return {
+            "source": "NARA",
+            "operation": "source-operation",
+            "requestKey": request_key,
+            "requestParams": {"pageNo": 1, "numOfRows": 100},
+            "payloadJson": {
+                "response": {
+                    "header": {"resultCode": "00"},
+                    "body": {"totalCount": total_count, "items": []},
+                }
+            },
+        }
+
+    def test_first_page_syncs_return_only_small_pagination_control_data(self):
+        cases = (
+            (
+                "sync_first_bid_notice_page",
+                "collect_bid_notice_page",
+                "/internal/v1/nara/source-payloads",
+                "BID_NOTICE_LIST",
+            ),
+            (
+                "sync_first_license_limit_page",
+                "collect_license_limit_window_page",
+                "/internal/v1/nara/bid-notice-license-limits/source-payloads/ingest",
+                "LICENSE_LIMIT",
+            ),
+        )
+        collection_plan = {"pageNo": 1}
+
+        for task_id, collect_name, endpoint_path, operation in cases:
+            with self.subTest(task_id=task_id):
+                task_callable = self.task_callable(task_id)
+                source_payload = self.source_payload()
+                collect_page = Mock(return_value=source_payload)
+                post_payload = Mock(return_value={"accepted": True, "duplicate": False})
+
+                with patch.dict(
+                    task_callable.__globals__,
+                    {
+                        collect_name: collect_page,
+                        "_post_source_payload": post_payload,
+                    },
+                ):
+                    result = task_callable(collection_plan)
+
+                self.assertEqual(result, {"pageNo": 1, "totalCount": 201})
+                self.assertTrue(
+                    {"payloadJson", "requestParams", "requestKey"}.isdisjoint(result)
+                )
+                collect_page.assert_called_once_with(collection_plan)
+                post_payload.assert_called_once_with(
+                    endpoint_path,
+                    source_payload,
+                    operation,
+                )
+
+    def test_official_no_data_payload_is_posted_before_zero_count_is_returned(self):
+        cases = (
+            ("sync_first_bid_notice_page", "collect_bid_notice_page"),
+            ("sync_first_license_limit_page", "collect_license_limit_window_page"),
+        )
+
+        for task_id, collect_name in cases:
+            with self.subTest(task_id=task_id):
+                task_callable = self.task_callable(task_id)
+                source_payload = self.source_payload()
+                source_payload["payloadJson"] = {
+                    "response": {
+                        "header": {"resultCode": "03", "resultMsg": "NO DATA"}
+                    }
+                }
+                post_payload = Mock(return_value={"accepted": True})
+
+                with patch.dict(
+                    task_callable.__globals__,
+                    {
+                        collect_name: Mock(return_value=source_payload),
+                        "_post_source_payload": post_payload,
+                    },
+                ):
+                    result = task_callable({"pageNo": 1})
+
+                self.assertEqual(result, {"pageNo": 1, "totalCount": 0})
+                post_payload.assert_called_once()
+
+    def test_collection_failure_never_calls_backend(self):
+        task_callable = self.task_callable("sync_first_bid_notice_page")
+        collect_error = RuntimeError("nara unavailable")
+        post_payload = Mock()
+
+        with patch.dict(
+            task_callable.__globals__,
+            {
+                "collect_bid_notice_page": Mock(side_effect=collect_error),
+                "_post_source_payload": post_payload,
+            },
+        ):
+            with self.assertRaisesRegex(RuntimeError, "nara unavailable"):
+                task_callable({"pageNo": 1})
+
+        post_payload.assert_not_called()
+
+    def test_non_object_payload_json_never_calls_backend(self):
+        cases = (
+            ("sync_first_bid_notice_page", "collect_bid_notice_page"),
+            ("sync_first_license_limit_page", "collect_license_limit_window_page"),
+        )
+
+        for task_id, collect_name in cases:
+            for payload in ({}, {"payloadJson": []}):
+                with self.subTest(task_id=task_id, payload=payload):
+                    task_callable = self.task_callable(task_id)
+                    post_payload = Mock()
+                    with patch.dict(
+                        task_callable.__globals__,
+                        {
+                            collect_name: Mock(return_value=payload),
+                            "_post_source_payload": post_payload,
+                        },
+                    ):
+                        with self.assertRaises(AirflowFailException):
+                            task_callable({"pageNo": 1})
+
+                    post_payload.assert_not_called()
+
+    def test_invalid_payload_envelope_is_preserved_before_task_fails(self):
+        cases = (
+            (
+                "sync_first_bid_notice_page",
+                "collect_bid_notice_page",
+                "/internal/v1/nara/source-payloads",
+                "BID_NOTICE_LIST",
+            ),
+            (
+                "sync_first_license_limit_page",
+                "collect_license_limit_window_page",
+                "/internal/v1/nara/bid-notice-license-limits/source-payloads/ingest",
+                "LICENSE_LIMIT",
+            ),
+        )
+
+        for task_id, collect_name, endpoint_path, operation in cases:
+            with self.subTest(task_id=task_id):
+                task_callable = self.task_callable(task_id)
+                source_payload = {"payloadJson": {"unexpected": {}}}
+                post_payload = Mock(return_value={"accepted": True})
+                with patch.dict(
+                    task_callable.__globals__,
+                    {
+                        collect_name: Mock(return_value=source_payload),
+                        "_post_source_payload": post_payload,
+                    },
+                ):
+                    with self.assertRaises(AirflowFailException):
+                        task_callable({"pageNo": 1})
+
+                post_payload.assert_called_once_with(
+                    endpoint_path,
+                    source_payload,
+                    operation,
+                )
+
+    def test_backend_failure_prevents_control_result_for_both_operations(self):
+        cases = (
+            ("sync_first_bid_notice_page", "collect_bid_notice_page"),
+            ("sync_first_license_limit_page", "collect_license_limit_window_page"),
+        )
+
+        for task_id, collect_name in cases:
+            with self.subTest(task_id=task_id):
+                task_callable = self.task_callable(task_id)
+                with patch.dict(
+                    task_callable.__globals__,
+                    {
+                        collect_name: Mock(return_value=self.source_payload()),
+                        "_post_source_payload": Mock(
+                            side_effect=RuntimeError("backend unavailable")
+                        ),
+                    },
+                ):
+                    with self.assertRaisesRegex(RuntimeError, "backend unavailable"):
+                        task_callable({"pageNo": 1})
+
+    def test_invalid_total_count_fails_after_backend_preserves_source_payload(self):
+        cases = (
+            ("sync_first_bid_notice_page", "collect_bid_notice_page"),
+            ("sync_first_license_limit_page", "collect_license_limit_window_page"),
+        )
+
+        for task_id, collect_name in cases:
+            for invalid_total_count in (None, True, -1, "100", 1.5):
+                with self.subTest(
+                    task_id=task_id,
+                    total_count=invalid_total_count,
+                ):
+                    task_callable = self.task_callable(task_id)
+                    source_payload = self.source_payload(invalid_total_count)
+                    post_payload = Mock(return_value={"accepted": True})
+                    with patch.dict(
+                        task_callable.__globals__,
+                        {
+                            collect_name: Mock(return_value=source_payload),
+                            "_post_source_payload": post_payload,
+                        },
+                    ):
+                        with self.assertRaises(AirflowFailException):
+                            task_callable({"pageNo": 1})
+
+                    post_payload.assert_called_once()
+
+    def test_backend_acceptance_is_confirmed_before_total_count_validation(self):
+        cases = (
+            ("sync_first_bid_notice_page", "collect_bid_notice_page"),
+            ("sync_first_license_limit_page", "collect_license_limit_window_page"),
+        )
+
+        for task_id, collect_name in cases:
+            with self.subTest(task_id=task_id):
+                task_callable = self.task_callable(task_id)
+                backend_error = RuntimeError("backend unavailable")
+                with patch.dict(
+                    task_callable.__globals__,
+                    {
+                        collect_name: Mock(return_value=self.source_payload(None)),
+                        "_post_source_payload": Mock(side_effect=backend_error),
+                    },
+                ):
+                    with self.assertRaisesRegex(RuntimeError, "backend unavailable"):
+                        task_callable({"pageNo": 1})
+
+    def test_backend_failure_retries_collection_with_the_same_request_key(self):
+        task_callable = self.task_callable("sync_first_bid_notice_page")
+        source_payload = self.source_payload(request_key="same-window-page-key")
+        collect_page = Mock(return_value=source_payload)
+        post_payload = Mock(
+            side_effect=[RuntimeError("response lost"), {"accepted": True, "duplicate": True}]
+        )
+
+        with patch.dict(
+            task_callable.__globals__,
+            {
+                "collect_bid_notice_page": collect_page,
+                "_post_source_payload": post_payload,
+            },
+        ):
+            with self.assertRaisesRegex(RuntimeError, "response lost"):
+                task_callable({"pageNo": 1})
+            result = task_callable({"pageNo": 1})
+
+        self.assertEqual(result, {"pageNo": 1, "totalCount": 201})
+        self.assertEqual(collect_page.call_count, 2)
+        self.assertEqual(post_payload.call_count, 2)
+        self.assertEqual(
+            [call.args[1]["requestKey"] for call in post_payload.call_args_list],
+            ["same-window-page-key", "same-window-page-key"],
+        )
+
+    def test_remaining_page_syncs_return_none_and_disable_xcom_push(self):
+        cases = (
+            ("sync_remaining_bid_notice_page", "sync_bid_notice_page"),
+            ("sync_remaining_license_limit_page", "sync_license_limit_window_page"),
+        )
+        collection_plan = {"pageNo": 2}
+
+        for task_id, sync_name in cases:
+            with self.subTest(task_id=task_id):
+                task = self.dag.task_dict[task_id]
+                sync_page = Mock(return_value={"pageNo": 2, "totalCount": 201})
+                with patch.dict(task.python_callable.__globals__, {sync_name: sync_page}):
+                    result = task.python_callable(collection_plan)
+
+                self.assertIsNone(result)
+                self.assertFalse(task.partial_kwargs["do_xcom_push"])
+                sync_page.assert_called_once_with(collection_plan)
 
     @patch.dict(
         os.environ,

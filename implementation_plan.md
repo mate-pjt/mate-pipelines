@@ -1,346 +1,576 @@
-# MAT-45 Collection Run Operation Readiness Sensor
+# MAT-46 나라장터 원문 JSON XCom 제거 및 수집·전달 Task 통합
 
 status: approved
-active_track: MAT-45-readiness-sensor
-linear_issue: MAT-45
+active_track: MAT-46-remove-source-payload-xcom
+linear_issue: MAT-46
 repo: mate-pipelines
+branch: codex/MAT-46-remove-source-payload-xcom
 readiness: ready
 
 ## 0. 목적
 
-Airflow가 나라장터 원문 JSON을 Mate Backend에 전달한 직후 operation 완료를 요청하지 않고, Backend 공통 Job 처리가 끝날 때까지 명시적인 readiness API로 기다린 뒤 안전한 시점에만 complete API를 호출한다.
+`nara_bid_notice_enrichment_sync`에서 나라장터 공고 목록과 면허제한 원문 JSON 전체가 Airflow XCom과 metadata DB를 거치지 않게 한다.
 
-현재 `nara_bid_notice_enrichment_sync`는 모든 page의 HTTP 접수가 끝났다는 사실만 확인하고 complete를 호출한다. 그러나 ingest HTTP 성공은 원문과 공통 Job을 안전하게 접수했다는 뜻이며, 공고·면허제한 정규화가 끝났다는 뜻은 아니다.
-
-```text
-Airflow 원문 전달 완료
--> Backend 공통 Job은 RECEIVED / PROCESSING일 수 있음
--> readiness Sensor가 operation 전체를 조회
--> 처리 중이면 worker slot을 반납하고 60초 뒤 재확인
--> 모두 terminal이고 전체 실패가 없으면 complete
--> 페이지 전체 실패가 있으면 complete 없이 DAG 실패
-```
-
-## 1. 확정된 운영 계약
-
-- Sensor는 page마다 만들지 않고 operation마다 하나만 둔다.
-- 해당 operation의 모든 page가 Backend에 접수된 뒤 Sensor를 시작한다.
-- Airflow `reschedule` Sensor를 사용해 대기 중 worker slot을 반환한다.
-- 확인 간격은 고정 60초다.
-- 최대 대기시간은 첫 확인부터 30분이다.
-- 지수 백오프와 `soft_fail`은 사용하지 않는다.
-- `RECEIVED`, `PROCESSING`, `RETRY_WAIT`가 있으면 다시 확인한다.
-- `FAILED` Job이 하나라도 있으면 남은 Job 상태와 관계없이 complete를 호출하지 않고 DAG를 실패시킨다.
-- `PARTIALLY_PROCESSED`만 존재하고 전체 `FAILED`가 없으면 complete를 허용한다.
-- complete API의 오류 응답을 polling 신호로 사용하지 않는다.
-- readiness는 조회 시점 snapshot이며 complete API의 잠금과 재검사가 최종 권위다.
-
-## 2. 범위
-
-### 이번 작업에서 하는 것
-
-- MAT-36 operation readiness API를 호출하는 Backend client를 추가한다.
-- readiness 응답의 필수 필드와 타입을 검증한다.
-- 공고 목록과 면허제한이 함께 사용하는 TaskFlow Sensor를 추가한다.
-- 공고 목록 원문 전달과 complete 사이에 Sensor를 연결한다.
-- 면허제한 원문 전달과 complete 사이에 Sensor를 연결한다.
-- 공고 0건이면 면허제한 API와 source payload 접수를 생략한다.
-- 공고 0건 분기 뒤에도 LICENSE_LIMIT readiness와 complete를 거쳐 operation을 정상 완료한다.
-- MAT-43의 구조화 로그와 HTTP 오류 분류를 재사용한다.
-
-### 이번 작업에서 하지 않는 것
-
-- Backend Job 처리·claim·recovery·complete 로직을 변경하지 않는다.
-- 참가가능지역 API 수집을 구현하지 않는다. MAT-11에서 같은 Sensor를 재사용한다.
-- 기초금액 수집을 구현하지 않는다.
-- custom Trigger나 별도 triggerer 기반 deferrable operator를 만들지 않는다.
-- complete API가 operation을 자동 완료하게 만들지 않는다.
-- readiness 응답을 장기 저장하거나 별도 application DB에 기록하지 않는다.
-
-## 3. 전체 DAG 흐름
+현재는 나라장터 page 수집 Task가 원문 전체를 반환하고, 별도 Backend 전달 Task가 그 반환값을 XCom에서 읽는다.
 
 ```text
-collection run 생성
--> 공고 목록 첫 page 수집/전달
--> 공고 목록 나머지 page 병렬 수집/전달
--> BID_NOTICE_LIST readiness Sensor
-   -> FAILED 존재: DAG 실패
-   -> pending 존재: 60초 뒤 재확인
-   -> terminal + 전체 FAILED 없음: 통과
--> BID_NOTICE_LIST complete
--> totalNoticeCount 확인
-   -> 0건: 면허제한 외부 API/원문 전달 생략
-   -> 1건 이상: 면허제한 모든 page 수집/전달
--> LICENSE_LIMIT readiness Sensor
-   -> FAILED 존재: DAG 실패
-   -> pending 존재: 60초 뒤 재확인
-   -> terminal + 전체 FAILED 없음: 통과
--> LICENSE_LIMIT complete
+나라장터 page 수집 Task
+-> source payload 전체 반환
+-> Airflow metadata DB의 XCom에 원문 JSON 저장
+-> Backend 전달 Task가 XCom에서 원문을 읽음
+-> Mate Backend가 같은 원문을 다시 영구 저장
 ```
 
-공고 0건일 때 면허제한 수집을 생략하는 이유는 Backend의 확정 불변식 때문이다.
+MAT-46은 page 수집과 Backend 전달을 같은 Task 실행 안으로 합쳐 원문을 Task 실행 메모리에만 잠시 보관한다.
 
 ```text
-기준 공고 0건 + LICENSE_LIMIT Job 0건
--> 할 대상이 없는 정상 실행
-
-기준 공고 0건 + LICENSE_LIMIT Job 1건 이상
--> 수집 범위와 보강 작업이 모순된 저장 상태
--> Backend C006
+하나의 page 동기화 Task
+-> 나라장터 API 호출
+-> source payload 생성
+-> 같은 실행 안에서 Backend 전달
+-> 원문은 반환하지 않음
 ```
 
-## 4. Backend API 계약
+이 작업은 Task 수를 줄이는 것 자체가 목적이 아니다. 원문 보존 책임을 Mate Backend 한 곳으로 통일하고, Airflow는 실행 순서와 작은 제어 데이터만 관리하도록 책임을 바로잡는 작업이다.
 
-### 4.1 Endpoint
+## 1. 배경과 문제
 
-```http
-GET /internal/v1/nara/collection-runs/{collectionRunId}/operations/{operation}/readiness
+공고 목록은 page당 최대 999건, 면허제한은 page당 최대 100건이며 운영 DAG는 30분마다 실행된다. 현재 구조를 유지하면 같은 원문이 다음 두 저장소에 중복 보관된다.
+
+```text
+Airflow metadata DB
+-> Task 간 전달을 위한 XCom 원문 복사본
+
+Mate Backend DB
+-> 감사, 재처리, 도메인 정규화를 위한 원본
 ```
 
-이번 DAG에서 사용하는 operation은 다음 두 개다.
+Airflow XCom은 `collectionRunId`, `pageNo`, `totalCount` 같은 작은 Task 간 제어 데이터를 전달하는 용도다. 업무 원문 전체를 반복 저장하면 metadata DB 크기, 직렬화 비용, UI 조회, 백업과 정리 부담이 커진다.
 
-- `BID_NOTICE_LIST`
-- `LICENSE_LIMIT`
+MAT-47은 오래된 Airflow metadata를 정기 정리하는 운영 정책을 별도로 담당한다. MAT-46은 새 실행부터 대용량 원문을 XCom에 만들지 않는 구조 개선이며, 기존에 이미 쌓인 XCom을 삭제하지 않는다.
 
-### 4.2 응답
+## 2. 목표
+
+- `BID_NOTICE_LIST` page의 나라장터 조회와 Backend 전달을 한 Task 실행으로 통합한다.
+- `LICENSE_LIMIT` window page의 나라장터 조회와 Backend 전달을 한 Task 실행으로 통합한다.
+- 첫 page는 나머지 page 계획에 필요한 `pageNo`, `totalCount`만 XCom으로 반환한다.
+- 나머지 dynamic mapped page Task는 업무 데이터를 반환하지 않는다.
+- 기존 page별 병렬 실행과 page별 자동 재시도를 유지한다.
+- 기존 requestKey 멱등성, 구조화 로그, 오류 분류를 유지한다.
+- 기존 0건 분기, readiness Sensor, complete 호출 순서를 유지한다.
+- 이후 참가가능지역과 기초금액 수집이 재사용할 수 있는 원문 비저장 Task 경계를 확립한다.
+
+## 3. 비목표
+
+- Airflow Object Storage XCom Backend나 S3 임시 원문 저장소를 도입하지 않는다.
+- 기존 Airflow metadata를 정리하지 않는다. 이 작업은 MAT-47 범위다.
+- Mate Backend의 원문 저장 모델, requestKey 정책, readiness API를 변경하지 않는다.
+- 나라장터 API 요청 조건, page 크기, 30분 schedule을 변경하지 않는다.
+- 수동 backfill의 window 계산이나 collection run 계약을 변경하지 않는다.
+- 참가가능지역, 기초금액, 첨부파일 수집을 추가하지 않는다.
+- Dynamic Task Mapping을 제거하거나 page를 순차 처리로 바꾸지 않는다.
+- 별도 page 진행상황 테이블이나 Airflow checkpoint 테이블을 만들지 않는다.
+
+## 4. 확정된 설계 계약
+
+### 4.1 원문 소유권
+
+```text
+Airflow
+-> 외부 API 호출과 Backend 전달을 오케스트레이션
+-> 작은 제어 데이터와 Task 상태 관리
+
+Mate Backend
+-> 최초 접수 원문 영구 보존
+-> requestKey 중복 처리
+-> 비동기 파싱, 정규화, 처리 상태 관리
+```
+
+원문 JSON은 page 동기화 Task의 지역 변수로만 존재한다. Task 성공 반환값, XCom, 구조화 로그에는 원문을 포함하지 않는다.
+
+### 4.2 Task 재시도와 Backend 멱등성
+
+나라장터 조회와 Backend 전달은 같은 Airflow Task의 한 번의 실행 안에서 순서대로 수행한다.
+
+```text
+나라장터 조회 성공
+-> Backend 전달 성공
+-> Task 성공
+```
+
+Backend의 timeout, 연결 실패, HTTP 408/429/5xx 같은 일시 오류가 발생하면 Task 전체가 재시도된다. 이전 원문을 Airflow에 저장하지 않으므로 재시도는 나라장터 조회부터 다시 수행한다.
+
+```text
+첫 실행
+나라장터 조회 성공
+-> Backend 저장 전 503
+-> Task 실패
+
+재시도
+동일 window/page 나라장터 재조회
+-> 동일 requestKey로 Backend 전달
+-> 두 번째 원문을 최초 저장
+```
+
+Backend가 원문을 저장했지만 응답만 유실된 경우에도 같은 Task가 재시도된다.
+
+```text
+첫 실행
+Backend 최초 원문 저장 완료
+-> 응답 유실
+
+재시도
+나라장터 재조회
+-> 동일 requestKey 전달
+-> Backend는 최초 원문 유지
+-> duplicate=true 응답
+-> Airflow는 정상 성공으로 처리
+```
+
+같은 논리적 page는 기존 requestKey 생성 규칙에 따라 항상 같은 requestKey를 사용한다. 중복 응답은 성공이며 재조회한 원문으로 최초 원문을 덮어쓰지 않는다.
+
+인증, 권한, 잘못된 요청값, Backend 응답 계약 오류 같은 영구 오류는 기존 `RemoteCallError` 분류에 따라 재시도 없이 실패한다.
+
+### 4.3 첫 page 결과와 totalCount
+
+첫 page는 나머지 page 수를 계산해야 하므로 Backend 접수 성공 후 다음 작은 값만 반환한다.
 
 ```json
 {
-  "isSuccess": true,
-  "data": {
-    "collectionRunId": 101,
-    "operation": "LICENSE_LIMIT",
-    "sourcePayloadCount": 3,
-    "pendingPayloadCount": 1,
-    "processedPayloadCount": 2,
-    "partiallyProcessedPayloadCount": 0,
-    "failedPayloadCount": 0,
-    "itemCount": 100,
-    "failedItemCount": 0,
-    "readyToComplete": false
-  }
+  "pageNo": 1,
+  "totalCount": 2300
 }
 ```
 
-Backend client는 기존 `_request_backend_json()`과 `_unwrap_backend_response()`를 재사용하고 다음 계약을 추가 검증한다.
-
-- `collectionRunId`가 요청한 값과 같은 양의 정수
-- `operation`이 요청한 값과 같은 문자열
-- 모든 count가 `bool`이 아닌 0 이상의 정수
-- `readyToComplete`가 boolean
-- `readyToComplete=true`인데 `pendingPayloadCount>0`인 모순 응답은 계약 오류
-- 필수 필드 누락이나 타입 불일치는 재시도해도 해결되지 않는 `CONTRACT_ERROR`
-
-URL, 인증 토큰, 전체 응답 JSON은 예외 메시지와 로그에 포함하지 않는다.
-
-## 5. Sensor 설계
-
-### 5.1 TaskFlow Sensor
-
-현재 DAG의 TaskFlow 스타일을 유지해 하나의 공통 Sensor 함수를 operation별 task id로 호출한다.
-
-```python
-@task.sensor(
-    mode="reschedule",
-    poke_interval=60,
-    timeout=30 * 60,
-    soft_fail=False,
-)
-def wait_for_operation_readiness(
-    collection_context: dict[str, object],
-    operation: str,
-) -> PokeReturnValue:
-    ...
-```
-
-호출 시 task id만 명확하게 분리한다.
+처리 순서는 다음과 같다.
 
 ```text
-wait_for_bid_notice_list_readiness
-wait_for_license_limit_readiness
+나라장터 첫 page 조회
+-> payloadJson 객체 여부 확인
+-> 원문을 Backend에 전달
+-> Backend 접수 성공 또는 duplicate 성공
+-> 원문 응답에서 totalCount 추출 및 검증
+-> pageNo + totalCount만 반환
 ```
 
-Sensor에는 모든 page 응답 본문을 인자로 넘기지 않는다. page 전달 task와 Sensor 사이에는 Airflow dependency만 연결하고, Sensor 입력은 작은 `collection_context`와 operation만 사용한다.
+Backend 전달이 실패하면 첫 page Task는 값을 반환하지 않으므로 나머지 page 계획도 생성되지 않는다.
 
-### 5.2 상태 판단 순서
+`payloadJson` 자체가 객체가 아니면 Backend 요청 구조를 만들 수 없는 로컬 계약 오류로 보고 전달하지 않는다. 객체인 원문은 Backend 접수를 먼저 완료하며, 이후 `totalCount` 검증이 실패하면 원문이 보존된 상태에서 `AirflowFailException`으로 Task를 실패시킨다.
 
-한 번의 poke에서 다음 순서로 판단한다.
+재시도 시 같은 종료된 30분 window를 다시 조회한 `totalCount`를 사용한다. 정정공고는 새 등록 시점의 후속 window에서 수집되며, 짧은 재시도 사이 동일 window의 공고 수는 사실상 안정적이라는 운영 전제를 사용한다. 별도 snapshot 저장이나 Backend totalCount 응답 확장은 하지 않는다.
 
-1. readiness API 호출 자체가 실패하면 MAT-43 공통 오류 분류를 따른다.
-2. Backend client가 `readyToComplete == true`이면서 `pendingPayloadCount > 0`인 모순 응답을 `CONTRACT_ERROR`로 거부한다.
-3. `failedPayloadCount > 0`이면 `AirflowFailException`으로 즉시 실패한다.
-4. `pendingPayloadCount > 0`이면 `PokeReturnValue(is_done=False)`를 반환한다.
-5. `readyToComplete == true`이면 `PokeReturnValue(is_done=True)`를 반환한다.
-6. pending과 FAILED가 없는데 `readyToComplete == false`이면 새 Job이 생길 경로가 이미 끝난 상태이므로 계약 불일치로 즉시 실패한다.
+### 4.4 나머지 page 결과
 
-마지막 경우의 예는 다음과 같다.
+나머지 page는 다음 Task가 사용할 데이터가 없다. page별 Task 성공 여부 자체가 readiness Sensor의 선행조건이므로 원문이나 접수 결과를 반환하지 않는다.
+
+구현 시 나머지 page Task는 XCom push를 명시적으로 끄거나, 동일한 효과가 검증되는 Task 설정을 사용한다.
 
 ```text
-모든 원문 전달 task 성공
--> sourcePayloadCount=0
--> pending=0
--> readyToComplete=false
+page 2 동기화 Task
+-> 나라장터 조회
+-> Backend 전달
+-> 반환값 없음
+
+page 3 동기화 Task
+-> 나라장터 조회
+-> Backend 전달
+-> 반환값 없음
 ```
 
-이 상태는 기다려도 바뀔 원인이 없으므로 30분을 낭비하지 않는다.
+`requestKey`, Backend 접수 상태와 실패 분류는 기존 구조화 로그에서 확인한다. 다음 Task가 사용하지 않는 Backend 전체 응답은 XCom에 남기지 않는다.
 
-### 5.3 HTTP 오류와 대기의 구분
+### 4.5 Dynamic Task Mapping과 page별 복구
 
-- timeout, 연결 실패, HTTP 408/429/5xx: `execute_remote_call()`이 재시도 가능한 오류로 유지한다.
-- 인증·입력·응답 계약 오류: 재시도 없는 실패로 변환한다.
-- 정상 200 응답에서 pending 존재: 예외가 아니라 Sensor reschedule이다.
-- Sensor timeout: operation을 건너뛰지 않고 DAG를 실패시킨다.
-
-Sensor의 `is_done=False`는 Airflow task retry 횟수를 소비하지 않는다. 외부 HTTP 호출 실패만 task retry 정책의 대상이다.
-
-## 6. 공고 0건 분기
-
-BID_NOTICE_LIST complete 응답의 `totalNoticeCount`를 사용한다.
+Dynamic Task Mapping은 그대로 유지한다.
 
 ```text
-totalNoticeCount == 0
--> skip_license_limit_collection 경로
--> 나라장터 면허제한 API 호출 없음
--> Backend 면허제한 source payload 접수 없음
--> LICENSE_LIMIT readiness 조회
--> 기준 공고 0건 + Job 0건이므로 readyToComplete=true
+remaining page plan [2, 3, 4]
+-> sync page[0] = page 2
+-> sync page[1] = page 3
+-> sync page[2] = page 4
+```
+
+각 mapped Task instance는 독립적인 상태와 retry 횟수를 가진다.
+
+```text
+page 2 SUCCESS
+page 3 일시 오류 -> page 3만 자동 retry
+page 4 SUCCESS
+```
+
+실패 page가 자동 재시도에서 성공하면 readiness Sensor로 진행한다. 재시도를 모두 사용한 뒤에도 실패하면 readiness와 complete는 실행하지 않고 DAG가 실패한다. 운영자는 실패한 mapped Task만 clear하여 다시 실행할 수 있다.
+
+별도 page 진행상황 저장소는 만들지 않는다. Airflow의 page별 Task 상태와 Backend requestKey 멱등성을 복구 근거로 사용한다.
+
+## 5. 전체 데이터 흐름
+
+### 5.1 공고 목록
+
+```text
+collection window 계산
+-> Backend collection run 생성
+-> 공고 첫 page plan 생성
+-> 공고 첫 page 동기화 Task
+   -> 나라장터 공고 API 호출
+   -> payloadJson 객체 여부 확인
+   -> Backend 원문 전달
+   -> totalCount 추출 및 검증
+   -> {pageNo, totalCount} 반환
+-> totalCount로 나머지 page plan 생성
+-> 공고 나머지 page 동기화 mapped Task 병렬 실행
+   -> 각 Task 안에서 나라장터 호출 + Backend 전달
+   -> 반환값 없음
+-> BID_NOTICE_LIST readiness Sensor
+-> BID_NOTICE_LIST complete
+```
+
+### 5.2 면허제한
+
+```text
+BID_NOTICE_LIST complete의 totalNoticeCount 확인
+
+0건
+-> 면허제한 나라장터 호출 생략
+-> 면허제한 Backend 원문 전달 생략
+-> 기존 skip 경로를 거쳐 join
+
+1건 이상
+-> 면허제한 첫 page plan 생성
+-> 면허제한 첫 page 동기화 Task
+   -> 나라장터 면허제한 window API 호출
+   -> payloadJson 객체 여부 확인
+   -> Backend 원문 전달
+   -> totalCount 추출 및 검증
+   -> {pageNo, totalCount} 반환
+-> totalCount로 나머지 page plan 생성
+-> 면허제한 나머지 page 동기화 mapped Task 병렬 실행
+   -> 반환값 없음
+-> join
+
+join
+-> LICENSE_LIMIT readiness Sensor
 -> LICENSE_LIMIT complete
-
-totalNoticeCount > 0
--> 기존 면허제한 page 수집 경로
 ```
 
-TaskFlow branch와 no-op join을 사용하고, join 이후 LICENSE_LIMIT Sensor는 `none_failed_min_one_success` 계열 trigger rule로 선택된 정상 경로만 이어받는다. 분기와 join은 다음을 보장해야 한다.
+## 6. DAG Task 설계
 
-- 0건 경로에서 면허제한 수집 task가 실행되지 않음
-- 1건 이상 경로에서 skip task가 실행되지 않음
-- 어느 정상 경로에서도 LICENSE_LIMIT Sensor와 complete는 실행됨
-- 수집 경로가 실패하면 join이 성공으로 우회하지 않음
+### 6.1 유지하는 Task
 
-`totalNoticeCount`가 누락되거나 음수이거나 정수가 아니면 Backend 응답 계약 오류로 DAG를 실패시킨다.
+다음 Task와 책임은 변경하지 않는다.
 
-## 7. Task와 데이터 계약
+- `build_collection_window`
+  - 입력: Airflow logical date와 수동 실행 params
+  - 출력: query window, collection run key, operation별 page 크기
+- `create_collection_run`
+  - 입력: collection window
+  - 출력: collection context와 `collectionRunId`
+- `build_first_bid_notice_page_plan`
+- `wait_for_bid_notice_list_readiness`
+- `complete_bid_notice_list_operation`
+- `choose_license_limit_collection_path`
+- `skip_license_limit_collection`
+- `join_license_limit_collection`
+- `build_first_license_limit_page_plan`
+- `wait_for_license_limit_readiness`
+- `complete_license_limit_operation`
 
-| Task | 입력 | 출력 | 저장 위치 |
-|---|---|---|---|
-| readiness API client | endpoint, run ID, operation | 검증된 readiness dictionary | 저장하지 않음 |
-| BID_NOTICE_LIST Sensor | collection context, operation | 완료 여부만 반환 | readiness 응답 저장 안 함 |
-| 공고 0건 분기 | BID_NOTICE_LIST complete result | 선택한 task id | Airflow task state |
-| LICENSE_LIMIT Sensor | collection context, operation | 완료 여부만 반환 | readiness 응답 저장 안 함 |
-| operation complete | collection context, Sensor dependency | 기존 complete 응답 | 기존 XCom |
+수집과 전달이 합쳐지는 Task는 다음 이름으로 고정한다.
 
-readiness 전체 응답, 원문 JSON, 서비스 키, 인증 토큰은 Sensor XCom과 로그에 저장하지 않는다. readiness 숫자는 구조화 로그에만 남긴다.
+| 기존 수집 Task | 기존 전달 Task | 변경 후 통합 Task |
+| --- | --- | --- |
+| `collect_first_bid_notice_source_payload` | `post_first_bid_notice_source_payload_to_backend` | `sync_first_bid_notice_page` |
+| `collect_remaining_bid_notice_source_payload` | `post_remaining_bid_notice_source_payload_to_backend` | `sync_remaining_bid_notice_page` |
+| `collect_first_license_limit_source_payload` | `post_first_license_limit_source_payload_to_backend` | `sync_first_license_limit_page` |
+| `collect_remaining_license_limit_source_payload` | `post_remaining_license_limit_source_payload_to_backend` | `sync_remaining_license_limit_page` |
 
-## 8. 코드 변경 예상 범위
+표의 기존 수집·전달 Task 네 쌍은 새 통합 Task로 대체하고 제거한다. 그 밖의 Task ID는 기존 이름을 유지한다.
 
-### `plugins/mate_pipelines/backend/client.py`
+### 6.2 공고 첫 page 동기화 Task
 
-- operation readiness GET client 추가
-- readiness 응답 필수 필드와 타입 검증
-- 기존 Backend HTTP 오류 분류와 인증 header 재사용
+대상 책임:
 
-### `dags/nara_bid_notice_enrichment_sync.py`
+1. 입력 plan의 query window, pageNo, numOfRows, collectionRunId, operation을 검증한다.
+2. 기존 `collect_bid_notice_source_payload()`로 나라장터 page를 조회하고 Backend 요청 body를 만든다.
+3. `payloadJson`이 객체인지 확인하고, 객체가 아니면 Backend에 전달하지 않고 실패한다.
+4. 기존 `_post_source_payload()`로 같은 source payload를 Backend에 전달하고 접수 성공 또는 duplicate 성공을 확인한다.
+5. `payloadJson`에서 기존 `get_bid_notice_total_count()`로 totalCount를 검증한다.
+6. 검증이 성공하면 `{pageNo, totalCount}`를 반환한다. 검증이 실패하면 원문이 Backend에 보존된 상태에서 `AirflowFailException`으로 실패한다.
 
-- readiness endpoint URL helper
-- 공통 `@task.sensor` 추가
-- 공고·면허제한 원문 전달 이후 Sensor dependency 연결
-- complete task가 Sensor 이후 실행되도록 입력과 dependency 정리
-- 공고 0건 면허제한 수집 skip branch와 join 추가
-- MAT-43 `PROCESSING_READINESS_CHECKED` 구조화 로그 적용
-- 기존 "readiness Sensor가 아직 없다" 임시 주석 제거
+원문과 Backend 전체 응답은 Task 반환값에 포함하지 않는다.
 
-별도 공통 모듈은 먼저 만들지 않는다. 현재와 다음 참가가능지역 수집은 같은 enrichment DAG 안에서 operation 인자만 바꿔 Sensor를 재사용할 수 있다. 다른 DAG에서도 같은 코드가 필요해질 때 순수 판단 로직을 모듈로 추출한다.
+### 6.3 공고 나머지 page 동기화 mapped Task
 
-## 9. 설정
+각 plan에 대해 공고 첫 page와 같은 수집·전달 순서를 실행한다. totalCount는 다음 orchestration에 사용하지 않으므로 반환하지 않는다.
 
-확정된 운영값은 코드의 명시적인 기본 계약으로 둔다.
+`sync_remaining_bid_notice_page`는 `do_xcom_push=False`를 명시하고 값을 반환하지 않는다. mapped Task의 직접 downstream은 기존 BID_NOTICE_LIST readiness Sensor다. 데이터 인자로 연결하지 않고 graph dependency만 연결한다.
+
+### 6.4 면허제한 첫 page 동기화 Task
+
+대상 책임:
+
+1. 입력 plan을 검증한다.
+2. 기존 `collect_license_limit_window_source_payload()`로 나라장터 면허제한 window page를 조회한다.
+3. `payloadJson`이 객체인지 확인하고, 객체가 아니면 Backend에 전달하지 않고 실패한다.
+4. 기존 `_post_source_payload()`로 원문을 Backend에 전달하고 접수 성공을 확인한다.
+5. `payloadJson`에서 기존 `get_license_limit_total_count()`로 totalCount를 검증한다.
+6. 검증이 성공하면 `{pageNo, totalCount}`를 반환한다. 검증이 실패하면 원문이 Backend에 보존된 상태에서 `AirflowFailException`으로 실패한다.
+
+### 6.5 면허제한 나머지 page 동기화 mapped Task
+
+각 plan에 대해 면허제한 수집과 Backend 전달을 같은 Task에서 수행한다. `sync_remaining_license_limit_page`는 `do_xcom_push=False`를 명시하고 값을 반환하지 않는다.
+
+mapped Task의 downstream은 기존 license-limit join이다. 어느 mapped instance라도 최종 실패하면 join이 성공 경로로 우회하지 않아야 한다.
+
+## 7. Pagination helper 변경
+
+현재 나머지 page plan helper는 첫 source payload 전체를 입력받고 그 안의 `payloadJson`에서 totalCount를 읽는다.
 
 ```text
-READINESS_POKE_INTERVAL_SECONDS = 60
-READINESS_TIMEOUT_SECONDS = 1800
+현재
+build_remaining_*_page_plans(collection_plan, first_source_payload)
 ```
 
-이번 작업에서는 Airflow Variable이나 새 환경 변수를 추가하지 않는다. 운영 환경별로 값이 달라질 근거가 아직 없고, DAG import 시 외부 설정 조회도 만들지 않는다.
+MAT-46 이후에는 첫 page의 작은 control result만 입력받도록 바꾼다.
 
-기존 설정은 그대로 재사용한다.
+```text
+변경 후
+build_remaining_*_page_plans(collection_plan, first_page_result)
 
+first_page_result
+-> pageNo
+-> totalCount
+```
+
+helper는 다음을 검증한다.
+
+- `pageNo`는 bool이 아닌 양의 정수
+- `totalCount`는 bool이 아닌 0 이상의 정수
+- `numOfRows`는 양의 정수
+- query window와 collection run 정보가 plan에 존재
+
+page 계산은 기존 공식을 유지한다.
+
+```text
+totalCount = 0
+-> remaining plans = []
+
+totalCount <= numOfRows
+-> remaining plans = []
+
+totalCount > numOfRows
+-> ceil(totalCount / numOfRows)
+-> first page 다음부터 마지막 page까지 plan 생성
+```
+
+helper가 source payload나 payloadJson을 다시 요구해서는 안 된다.
+
+## 8. DAG dependency와 zero-length mapping
+
+### 8.1 공고 목록
+
+```text
+first bid notice sync SUCCESS
+remaining bid notice mapped sync 전체 SUCCESS 또는 zero-length SKIPPED
+-> readiness Sensor
+```
+
+나머지 page가 없는 정상 1-page 실행에서 mapped Task는 zero-length로 `SKIPPED`가 된다. MAT-45에서 확정한 readiness Sensor의 `none_failed_min_one_success`를 유지해 첫 page가 성공했다면 Sensor가 실행되게 한다.
+
+어느 remaining mapped Task라도 `FAILED`이면 Sensor는 실행되지 않는다.
+
+### 8.2 면허제한
+
+join의 직접 선행조건은 다음 세 경로를 유지한다.
+
+- 공고 0건의 `skip_license_limit_collection`
+- 면허제한 첫 page 동기화 Task
+- 면허제한 나머지 page mapped 동기화 Task 전체
+
+`none_failed_min_one_success` 계약을 유지한다.
+
+```text
+공고 0건
+-> skip 경로 SUCCESS
+-> 수집 경로 SKIPPED
+-> join 실행
+
+공고 1건 이상, 면허제한 1-page
+-> first sync SUCCESS
+-> remaining mapping SKIPPED
+-> join 실행
+
+공고 1건 이상, remaining page 중 하나 FAILED
+-> join 실행 안 됨
+-> readiness/complete 실행 안 됨
+```
+
+## 9. 오류와 재시도 정책
+
+기존 MAT-43 분류를 그대로 사용한다.
+
+### 재시도 가능한 오류
+
+- timeout과 connection 오류
+- HTTP 408, 429, 5xx
+- 재시도 가능으로 분류된 나라장터 업무 오류
+
+이 오류는 Task 전체 retry를 일으킨다. Backend 단계에서 발생했더라도 나라장터 조회부터 다시 시작한다.
+
+### 재시도하지 않는 오류
+
+- 잘못된 요청 파라미터
+- 서비스 키와 인증 오류
+- 권한 오류
+- JSON과 Backend 응답 계약 오류
+- 필수 필드 또는 타입 오류
+
+이 오류는 기존 `execute_remote_call()` 계약에 따라 즉시 실패한다.
+
+### Backend duplicate 응답
+
+- 실패가 아니다.
+- 최초 저장 원문을 유지한다.
+- 동일 page의 Task retry와 전체 DAG 재실행을 정상 성공으로 수렴시킨다.
+
+## 10. 구조화 로그와 관찰 가능성
+
+한 page 동기화 Task 안에서 기존 원격 호출 경계 로그를 각각 유지한다.
+
+```text
+나라장터 조회 성공
+-> SOURCE_PAGE_COLLECTED
+
+Backend 접수 성공 또는 duplicate 성공
+-> SOURCE_PAYLOAD_ACCEPTED
+```
+
+Backend 전달 실패 시 한 Task 로그 안에서 나라장터 조회 성공 이후 Backend 실패가 이어져 원인을 구분할 수 있어야 한다. Task retry 시 나라장터 성공 로그가 다시 남는 것은 실제 재호출을 반영한 정상 동작이다.
+
+로그에는 다음 작은 식별 정보만 사용한다.
+
+- operation
+- remoteSystem
+- collectionRunId
+- pageNo
+- requestKey
+- itemCount
+- Backend status
+- retry 판단과 시도 횟수
+
+다음을 로그나 예외 메시지에 남기지 않는다.
+
+- serviceKey
+- Authorization token
+- 전체 URL query string
+- 원문 JSON
+- Backend 전체 응답 JSON
+
+수집 성공과 Backend 접수 성공을 합친 새 중복 이벤트를 추가하지 않는다. 기존 두 경계 이벤트로 충분하다.
+
+## 11. Backend API 계약
+
+기존 endpoint와 요청 body를 그대로 사용한다.
+
+### BID_NOTICE_LIST
+
+```http
+POST /internal/v1/nara/source-payloads
+```
+
+### LICENSE_LIMIT
+
+```http
+POST /internal/v1/nara/bid-notice-license-limits/source-payloads/ingest
+```
+
+기존 `post_source_payload_to_backend()`의 다음 계약을 유지한다.
+
+- requestKey 문자열 검증
+- 요청과 응답 requestKey 일치 검증
+- `RECEIVED`, `PROCESSING`, `RETRY_WAIT`, `PROCESSED`, `PARTIALLY_PROCESSED` 수용
+- `FAILED`와 미지원 상태 거부
+- `duplicate=true`도 정상 성공
+
+Backend API 응답에 totalCount를 추가하지 않는다.
+
+## 12. 설정, schedule과 backfill
+
+새 Airflow Variable, Connection, 환경 변수는 추가하지 않는다.
+
+다음 기존 설정을 유지한다.
+
+- `NARA_SERVICE_KEY`
+- `NARA_BID_NOTICE_LIST_URL`
+- `NARA_LICENSE_LIMIT_URL`
 - `MATE_BACKEND_BASE_URL`
-- `MATE_BACKEND_HTTP_TIMEOUT_SECONDS`
 - `MATE_BACKEND_INGESTION_TOKEN`
+- 나라장터와 Backend timeout 설정
+- operation별 numOfRows 설정
 
-## 10. 재시도·중복·복구
+운영 schedule은 `*/30 * * * *`, `catchup=False`를 유지한다.
 
-- readiness GET은 읽기 요청이므로 같은 operation을 반복 조회해도 부작용이 없다.
-- Sensor reschedule은 같은 collection run과 operation을 다시 조회한다.
-- source payload request key와 complete 멱등 계약은 변경하지 않는다.
-- Sensor task를 clear해도 현재 Backend Job 상태에서 다시 조회한다.
-- Airflow worker가 종료돼도 reschedule 상태는 Airflow metadata DB에 남아 다시 실행된다.
-- Backend worker가 종료되면 공통 Job recovery가 stale Job을 다시 처리하고 Sensor는 그 결과를 기다린다.
-- DAG 재실행으로 기존 collectionRunKey가 재사용되면 Backend가 기존 run과 Job 결과를 반환한다.
+수동 `window_start`, `window_end`, `collection_mode` backfill params도 유지한다. 같은 window의 재실행은 동일 collectionRunKey와 page requestKey를 사용해 Backend 중복 처리로 수렴한다.
 
-## 11. 로깅과 관측성
+## 13. 예상 변경 파일
 
-매 poke마다 `PROCESSING_READINESS_CHECKED` 이벤트를 남긴다.
+### Production
 
-```text
-eventCode=PROCESSING_READINESS_CHECKED
-remoteSystem=MATE_BACKEND
-collectionRunId=101
-operation=LICENSE_LIMIT
-status=WAITING | READY | FAILED
-sourcePayloadCount=3
-pendingPayloadCount=1
-failedPayloadCount=0
-itemCount=100
-failedItemCount=0
-```
+- `dags/nara_bid_notice_enrichment_sync.py`
+  - 공고와 면허제한의 수집 Task + Backend 전달 Task를 operation별 동기화 Task로 통합
+  - 첫 page의 작은 control result 반환
+  - remaining mapped Task의 XCom push 제거
+  - 기존 별도 post Task와 원문 XCom 연결 제거
+  - readiness와 join dependency 재연결
 
-현재 `PipelineLogContext`에 없는 count 필드는 필요한 최소 범위만 보강한다. 전체 readiness JSON을 문자열로 로그에 넣지 않는다.
+- `plugins/mate_pipelines/nara/payloads.py`
+  - 공고 나머지 page plan helper가 원문 대신 `{pageNo, totalCount}`를 받도록 변경
 
-## 12. 검증 책임
+- `plugins/mate_pipelines/nara/license_limit_payloads.py`
+  - 면허제한 window 나머지 page plan helper가 원문 대신 작은 첫 page 결과를 받도록 변경
 
-Implement workflow는 승인된 기능 흐름을 완성하고 컴파일, DAG import와 기존 검증으로 실행 가능한 상태를 확인한다.
+새 공통 모듈은 실제 중복이 명확히 줄어드는 경우에만 추가한다. 공고와 면허제한의 API·payload builder가 다르므로 과도한 callback 기반 추상화는 만들지 않고, 기존 operation별 helper와 공통 Backend post helper를 우선 재사용한다.
 
-Test workflow는 승인된 기능 계약, 실제 구현 diff와 현재 코드를 근거로 검증 전략과 범위를 독립적으로 결정한다.
+## 14. 구현 단위
 
-## 13. 구현 Slice
-
-이 작업은 서로 실행 불가능한 중간 상태로 잘게 나누지 않고 하나의 수직 Slice로 구현한다.
+하나의 수직 Slice로 구현한다.
 
 ```text
-Backend readiness client
--> 공통 Sensor
--> BID_NOTICE_LIST 연결
--> 0건 branch
--> LICENSE_LIMIT 연결
--> 컴파일, DAG import, 기존 검증 확인
+pagination helper 입력 축소
+-> operation별 page 동기화 helper/Task 구성
+-> 공고 DAG graph 연결
+-> 면허제한 DAG graph 연결
+-> 구식 collect -> XCom -> post 경로 제거
+-> import와 기존 회귀 검증
 ```
 
-client만 추가하거나 Sensor를 complete와 연결하지 않은 상태를 독립 완료 Slice로 취급하지 않는다.
+helper만 먼저 만들고 실제 DAG는 나중에 바꾸면 사용되지 않는 코드가 생긴다. 반대로 DAG 한 operation만 전환하면 같은 DAG 안에 두 실행 패턴이 공존해 다음 작업자가 혼동한다. 변경 범위가 한 DAG와 기존 helper 두 곳에 국한되므로 한 번에 실행 가능한 수직 Slice로 완성하는 것이 적절하다.
 
-## 14. 검증 명령
+구현 내부 순서는 다음을 권장한다.
 
-```bash
-python3 -m compileall dags plugins config tests
-pytest -q
-docker compose config
-git diff --check
-.agents/bin/workflow check
-```
+1. 두 pagination helper가 작은 첫 page 결과를 받도록 변경한다.
+2. 공고 page의 나라장터 조회와 Backend 전달을 묶는 operation helper를 만든다.
+3. 공고 첫 page와 remaining mapped Task를 새 helper에 연결한다.
+4. 면허제한에 같은 경계를 적용한다.
+5. 기존 별도 post Task와 원문 XCom 변수·의존성을 제거한다.
+6. readiness Sensor와 license-limit join의 trigger rule과 선행 Task를 확인한다.
+7. 사용하지 않는 import, 함수, 주석을 정리한다.
 
-Airflow 3.2.1 컨테이너에서 추가로 확인한다.
+## 15. 운영 전환 고려사항
 
-- 전체 DAG import error 0건
-- `@task.sensor`가 `reschedule` 모드로 로드됨
-- task graph의 branch/join/Sensor/complete 순서
+- MAT-46 배포는 기존 XCom 데이터를 삭제하지 않는다.
+- 이미 실행 중인 DAG Run과 배포 시점이 겹치지 않도록 scheduler/worker 배포 순서를 관리한다.
+- 변경 후 첫 운영 실행에서 XCom에 원문 JSON이 생성되지 않는지 확인한다.
+- page 수와 Backend source payload 수가 기존과 동일한지 확인한다.
+- Airflow worker의 page별 동시 실행 수는 변경하지 않으므로 외부 API와 Backend 부하는 기존 수준을 유지한다.
+- MAT-47에서 metadata 보존 기간과 자동 cleanup을 별도로 구성한다.
+- MAT-11 참가가능지역과 MAT-42 기초금액 pipeline은 MAT-46의 원문 비저장 Task 경계를 기본 패턴으로 사용한다.
 
-## 15. 완료 조건
+## 16. 승인 후 Wiki Update Check
 
-- 원문 전달 직후 complete를 호출하지 않는다.
-- 공고 목록과 면허제한이 같은 operation Sensor 계약을 사용한다.
-- Sensor 대기 중 Airflow worker slot을 계속 점유하지 않는다.
-- 전체 FAILED가 있으면 complete 없이 DAG가 실패한다.
-- 부분 성공은 정상 데이터와 실패 기록을 보존한 채 complete된다.
-- 공고 0건이면 면허제한 원문 Job을 만들지 않고 두 operation을 정상 완료한다.
-- Backend의 MAT-36 readiness 계약과 Airflow 상태 판단이 일치한다.
-- MAT-11 참가가능지역 수집이 operation 이름만 추가해 같은 Sensor를 재사용할 수 있다.
+이 결정은 이후 모든 원문 수집 Task에 반복 적용할 ownership 원칙이다. 최종 승인 후 다음 장기 문서의 기존 설명을 확인한다.
+
+- Airflow는 원문 운반용 저장소가 아니며 Backend가 원문을 보존한다는 architecture 문서
+- XCom에는 작은 제어 데이터만 두는 pipeline lesson 또는 운영 문서
+- MAT-47 metadata retention 이슈와의 경계
+
+이미 같은 원칙이 충분히 문서화되어 있으면 중복 문서를 만들지 않는다. 단순 MAT-46 진행 로그는 장기 문서에 남기지 않는다.
