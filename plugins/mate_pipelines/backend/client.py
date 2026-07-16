@@ -1,5 +1,11 @@
 import requests
 
+from mate_pipelines.remote_errors import (
+    RemoteCallError,
+    RemoteErrorType,
+    classify_http_status,
+)
+
 
 ACCEPTED_STATUSES = {
     "RECEIVED",
@@ -8,16 +14,106 @@ ACCEPTED_STATUSES = {
 }
 
 
-class BackendIngestionError(RuntimeError):
+class BackendRemoteError(RemoteCallError):
+    """Mate Backend 호출에서 발생한 안전한 공통 오류다."""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        error_type: RemoteErrorType = RemoteErrorType.CONTRACT_ERROR,
+        retryable: bool = False,
+        http_status: int | None = None,
+    ) -> None:
+        super().__init__(
+            message,
+            remote_system="MATE_BACKEND",
+            error_type=error_type,
+            retryable=retryable,
+            http_status=http_status,
+        )
+
+
+class BackendIngestionError(BackendRemoteError):
     pass
 
 
-class BackendTargetFetchError(RuntimeError):
+class BackendTargetFetchError(BackendRemoteError):
     pass
 
 
-class BackendCollectionRunError(RuntimeError):
+class BackendCollectionRunError(BackendRemoteError):
     pass
+
+
+def _request_backend_json(
+    request_method,
+    endpoint_url: str,
+    error_class: type[BackendRemoteError],
+    *,
+    timeout_seconds: int,
+    **request_kwargs,
+) -> dict[str, object]:
+    try:
+        response = request_method(
+            endpoint_url,
+            timeout=timeout_seconds,
+            **request_kwargs,
+        )
+    except requests.Timeout:
+        raise error_class(
+            "Mate Backend request timed out",
+            error_type=RemoteErrorType.TIMEOUT,
+            retryable=True,
+        ) from None
+    except requests.ConnectionError:
+        raise error_class(
+            "Mate Backend connection failed",
+            error_type=RemoteErrorType.CONNECTION_ERROR,
+            retryable=True,
+        ) from None
+    except requests.RequestException:
+        raise error_class(
+            "Mate Backend request failed",
+            error_type=RemoteErrorType.UNKNOWN_REMOTE_ERROR,
+            retryable=True,
+        ) from None
+
+    status_code = getattr(response, "status_code", 200)
+    if not isinstance(status_code, int):
+        raise error_class(
+            "Mate Backend HTTP status must be an integer",
+            error_type=RemoteErrorType.CONTRACT_ERROR,
+            retryable=False,
+        )
+    if not 200 <= status_code <= 299:
+        error_type, retryable = classify_http_status(status_code)
+        raise error_class(
+            f"Mate Backend HTTP request failed status={status_code}",
+            error_type=error_type,
+            retryable=retryable,
+            http_status=status_code,
+        )
+
+    try:
+        response_payload = response.json()
+    except ValueError:
+        raise error_class(
+            "Mate Backend response is not valid JSON",
+            error_type=RemoteErrorType.CONTRACT_ERROR,
+            retryable=False,
+            http_status=status_code,
+        ) from None
+
+    if not isinstance(response_payload, dict):
+        raise error_class(
+            "Mate Backend response is not a JSON object",
+            error_type=RemoteErrorType.CONTRACT_ERROR,
+            retryable=False,
+            http_status=status_code,
+        )
+
+    return response_payload
 
 
 def build_source_payload_request(
@@ -53,20 +149,45 @@ def _raise_for_backend_rejection(
     request_key: str,
 ) -> None:
     status = response_payload.get("status")
+    if not isinstance(status, str):
+        raise BackendIngestionError(
+            "Backend source payload status must be a string",
+            error_type=RemoteErrorType.CONTRACT_ERROR,
+            retryable=False,
+        )
+    if status == "FAILED":
+        raise BackendIngestionError(
+            f"Backend rejected source payload requestKey={request_key} status=FAILED",
+            error_type=RemoteErrorType.REMOTE_BUSINESS_ERROR,
+            retryable=False,
+        )
     if status not in ACCEPTED_STATUSES:
         raise BackendIngestionError(
-            f"Backend rejected source payload requestKey={request_key} status={status}"
+            f"Backend rejected source payload requestKey={request_key} status={status}",
+            error_type=RemoteErrorType.CONTRACT_ERROR,
+            retryable=False,
         )
 
     response_request_key = response_payload.get("requestKey")
+    if response_request_key is not None and not isinstance(response_request_key, str):
+        raise BackendIngestionError(
+            "Backend response requestKey must be a string",
+            error_type=RemoteErrorType.CONTRACT_ERROR,
+            retryable=False,
+        )
     if response_request_key is not None and response_request_key != request_key:
         raise BackendIngestionError(
             "Backend response requestKey mismatch "
-            f"expected={request_key} actual={response_request_key}"
+            f"expected={request_key} actual={response_request_key}",
+            error_type=RemoteErrorType.CONTRACT_ERROR,
+            retryable=False,
         )
 
 
-def _unwrap_backend_response(response_payload: dict[str, object]) -> dict[str, object]:
+def _unwrap_backend_response(
+    response_payload: dict[str, object],
+    error_class: type[BackendRemoteError] = BackendIngestionError,
+) -> dict[str, object]:
     # mate-backend controllers normally return CommonResponse: {"isSuccess": true, "data": {...}}.
     # Keep bare payload support so older local stubs and existing tests still behave predictably.
     if (
@@ -79,14 +200,20 @@ def _unwrap_backend_response(response_payload: dict[str, object]) -> dict[str, o
     is_success = response_payload.get("isSuccess", response_payload.get("success"))
     if is_success is not True:
         code = response_payload.get("code")
-        message = response_payload.get("message")
-        raise BackendIngestionError(
-            f"Backend returned failure response code={code} message={message}"
+        safe_code = code if isinstance(code, (str, int)) else "UNKNOWN"
+        raise error_class(
+            f"Backend returned failure response code={safe_code}",
+            error_type=RemoteErrorType.REMOTE_BUSINESS_ERROR,
+            retryable=False,
         )
 
     data = response_payload.get("data")
     if not isinstance(data, dict):
-        raise BackendIngestionError("Backend success response data is not a JSON object")
+        raise error_class(
+            "Backend success response data is not a JSON object",
+            error_type=RemoteErrorType.CONTRACT_ERROR,
+            retryable=False,
+        )
 
     return data
 
@@ -101,23 +228,27 @@ def post_source_payload_to_backend(
     if auth_token:
         headers["Authorization"] = f"Bearer {auth_token}"
 
-    response = requests.post(
+    response_payload = _request_backend_json(
+        requests.post,
         endpoint_url,
+        BackendIngestionError,
+        timeout_seconds=timeout_seconds,
         json=request_payload,
         headers=headers,
-        timeout=timeout_seconds,
     )
-    response.raise_for_status()
 
-    response_payload = response.json()
-    if not isinstance(response_payload, dict):
-        raise BackendIngestionError("Backend response is not a JSON object")
-
-    unwrapped_payload = _unwrap_backend_response(response_payload)
+    unwrapped_payload = _unwrap_backend_response(
+        response_payload,
+        BackendIngestionError,
+    )
 
     request_key = request_payload["requestKey"]
     if not isinstance(request_key, str):
-        raise BackendIngestionError("Source payload requestKey must be a string")
+        raise BackendIngestionError(
+            "Source payload requestKey must be a string",
+            error_type=RemoteErrorType.CONTRACT_ERROR,
+            retryable=False,
+        )
 
     _raise_for_backend_rejection(unwrapped_payload, request_key)
 
@@ -147,10 +278,10 @@ def _extract_collection_run_id(response_payload: dict[str, object]) -> int:
     if isinstance(collection_run_id, str) and collection_run_id.strip():
         try:
             return int(collection_run_id)
-        except ValueError as exc:
+        except ValueError:
             raise BackendCollectionRunError(
                 "Backend collection run id must be an integer"
-            ) from exc
+            ) from None
 
     raise BackendCollectionRunError("Backend collection run response does not contain id")
 
@@ -174,21 +305,19 @@ def create_collection_run(
         "operations": operations,
     }
 
-    response = requests.post(
+    response_payload = _request_backend_json(
+        requests.post,
         endpoint_url,
+        BackendCollectionRunError,
+        timeout_seconds=timeout_seconds,
         json=request_payload,
         headers=_build_json_headers(auth_token),
-        timeout=timeout_seconds,
     )
-    response.raise_for_status()
 
-    response_payload = response.json()
-    if not isinstance(response_payload, dict):
-        raise BackendCollectionRunError(
-            "Backend collection run response is not a JSON object"
-        )
-
-    unwrapped_payload = _unwrap_backend_response(response_payload)
+    unwrapped_payload = _unwrap_backend_response(
+        response_payload,
+        BackendCollectionRunError,
+    )
     collection_run_id = _extract_collection_run_id(unwrapped_payload)
 
     return {
@@ -205,20 +334,18 @@ def complete_collection_operation(
     auth_token: str | None = None,
 ) -> dict[str, object]:
     # complete 호출도 retry될 수 있으므로 backend가 같은 operation 완료 요청을 멱등하게 처리한다.
-    response = requests.post(
+    response_payload = _request_backend_json(
+        requests.post,
         endpoint_url,
+        BackendCollectionRunError,
+        timeout_seconds=timeout_seconds,
         headers=_build_json_headers(auth_token),
-        timeout=timeout_seconds,
     )
-    response.raise_for_status()
 
-    response_payload = response.json()
-    if not isinstance(response_payload, dict):
-        raise BackendCollectionRunError(
-            "Backend collection operation complete response is not a JSON object"
-        )
-
-    unwrapped_payload = _unwrap_backend_response(response_payload)
+    unwrapped_payload = _unwrap_backend_response(
+        response_payload,
+        BackendCollectionRunError,
+    )
 
     return {
         **unwrapped_payload,
@@ -269,8 +396,11 @@ def fetch_license_limit_collection_targets(
     if auth_token:
         headers["Authorization"] = f"Bearer {auth_token}"
 
-    response = requests.get(
+    response_payload = _request_backend_json(
+        requests.get,
         endpoint_url,
+        BackendTargetFetchError,
+        timeout_seconds=timeout_seconds,
         params=_build_license_limit_collection_target_params(
             limit=limit,
             business_type=business_type,
@@ -281,15 +411,12 @@ def fetch_license_limit_collection_targets(
             to_bid_notice_date=to_bid_notice_date,
         ),
         headers=headers,
-        timeout=timeout_seconds,
     )
-    response.raise_for_status()
 
-    response_payload = response.json()
-    if not isinstance(response_payload, dict):
-        raise BackendTargetFetchError("Backend target response is not a JSON object")
-
-    unwrapped_payload = _unwrap_backend_response(response_payload)
+    unwrapped_payload = _unwrap_backend_response(
+        response_payload,
+        BackendTargetFetchError,
+    )
     items = unwrapped_payload.get("items")
     if not isinstance(items, list):
         raise BackendTargetFetchError("Backend target response data.items is not a list")

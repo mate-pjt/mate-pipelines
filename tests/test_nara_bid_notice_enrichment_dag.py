@@ -32,6 +32,13 @@ class NaraBidNoticeEnrichmentDagTests(unittest.TestCase):
         self.assertEqual(self.dag.tags, {"mate", "nara", "bid-notice", "enrichment"})
         self.assertIn("*/30 * * * *", repr(self.dag.timetable))
 
+    def test_enrichment_dag_uses_configured_mate_pipeline_logger(self):
+        task_callable = self.dag.task_dict["create_collection_run"].python_callable
+
+        self.assertTrue(
+            task_callable.__globals__["LOGGER"].name.startswith("mate.pipeline.")
+        )
+
     def test_enrichment_dag_has_expected_tasks(self):
         self.assertEqual(
             set(self.dag.task_dict),

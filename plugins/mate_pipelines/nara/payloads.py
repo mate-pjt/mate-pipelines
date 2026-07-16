@@ -6,6 +6,7 @@ from mate_pipelines.backend.client import build_source_payload_request
 from mate_pipelines.nara.client import (
     InqryDiv,
     fetch_bid_notice_list_page,
+    is_nara_no_data_response,
 )
 from mate_pipelines.nara.keys import SOURCE, build_request_key
 
@@ -55,6 +56,9 @@ def _get_bid_notice_response_body(payload_json: dict[str, object]) -> dict[str, 
 
 
 def get_bid_notice_total_count(payload_json: dict[str, object]) -> int:
+    if is_nara_no_data_response(payload_json):
+        return 0
+
     body = _get_bid_notice_response_body(payload_json)
     return int(body["totalCount"])
 

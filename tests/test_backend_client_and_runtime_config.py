@@ -21,6 +21,7 @@ from mate_pipelines.runtime_config import (
     get_required_env,
     join_url,
 )
+from mate_pipelines.remote_errors import RemoteErrorType
 
 
 REQUEST_PAYLOAD = {
@@ -35,11 +36,15 @@ REQUEST_PAYLOAD = {
 
 
 class FakeResponse:
-    def __init__(self, payload):
+    def __init__(self, payload, *, status_code=200, json_error=None):
         self.payload = payload
+        self.status_code = status_code
+        self.json_error = json_error
         self.raise_for_status = Mock()
 
     def json(self):
+        if self.json_error is not None:
+            raise self.json_error
         return self.payload
 
 
@@ -243,14 +248,113 @@ class BackendClientTests(unittest.TestCase):
             )
 
     @patch("mate_pipelines.backend.client.requests.post")
-    def test_post_source_payload_to_backend_propagates_timeout(self, requests_post):
-        requests_post.side_effect = requests.Timeout("timed out")
+    def test_post_source_payload_to_backend_classifies_timeout(self, requests_post):
+        requests_post.side_effect = requests.Timeout(
+            "https://backend.test?token=backend-secret"
+        )
 
-        with self.assertRaises(requests.Timeout):
+        with self.assertRaises(BackendIngestionError) as raised:
             post_source_payload_to_backend(
                 endpoint_url="http://backend/internal/v1/nara/source-payloads",
                 request_payload=REQUEST_PAYLOAD,
             )
+
+        error = raised.exception
+        self.assertEqual(error.remote_system, "MATE_BACKEND")
+        self.assertEqual(error.error_type, RemoteErrorType.TIMEOUT)
+        self.assertTrue(error.retryable)
+        self.assertIsNone(error.http_status)
+        self.assertNotIn("backend-secret", str(error))
+
+    @patch("mate_pipelines.backend.client.requests.post")
+    def test_post_source_payload_to_backend_classifies_http_failures(self, requests_post):
+        cases = (
+            (408, RemoteErrorType.TIMEOUT, True),
+            (429, RemoteErrorType.RATE_LIMITED, True),
+            (503, RemoteErrorType.REMOTE_SERVER_ERROR, True),
+            (400, RemoteErrorType.INVALID_REQUEST, False),
+            (401, RemoteErrorType.AUTHENTICATION_ERROR, False),
+            (403, RemoteErrorType.AUTHENTICATION_ERROR, False),
+        )
+
+        for status_code, error_type, retryable in cases:
+            with self.subTest(status_code=status_code):
+                requests_post.return_value = FakeResponse({}, status_code=status_code)
+
+                with self.assertRaises(BackendIngestionError) as raised:
+                    post_source_payload_to_backend(
+                        endpoint_url="http://backend/internal/v1/nara/source-payloads",
+                        request_payload=REQUEST_PAYLOAD,
+                    )
+
+                self.assertEqual(raised.exception.error_type, error_type)
+                self.assertEqual(raised.exception.retryable, retryable)
+                self.assertEqual(raised.exception.http_status, status_code)
+
+    @patch("mate_pipelines.backend.client.requests.post")
+    def test_post_source_payload_to_backend_classifies_connection_error(self, requests_post):
+        requests_post.side_effect = requests.ConnectionError("backend-secret")
+
+        with self.assertRaises(BackendIngestionError) as raised:
+            post_source_payload_to_backend(
+                endpoint_url="http://backend/internal/v1/nara/source-payloads",
+                request_payload=REQUEST_PAYLOAD,
+            )
+
+        self.assertEqual(raised.exception.error_type, RemoteErrorType.CONNECTION_ERROR)
+        self.assertTrue(raised.exception.retryable)
+        self.assertNotIn("backend-secret", str(raised.exception))
+
+    @patch("mate_pipelines.backend.client.requests.post")
+    def test_post_source_payload_to_backend_classifies_unknown_request_error(
+        self,
+        requests_post,
+    ):
+        requests_post.side_effect = requests.RequestException("backend-secret")
+
+        with self.assertRaises(BackendIngestionError) as raised:
+            post_source_payload_to_backend(
+                endpoint_url="http://backend/internal/v1/nara/source-payloads",
+                request_payload=REQUEST_PAYLOAD,
+            )
+
+        self.assertEqual(raised.exception.error_type, RemoteErrorType.UNKNOWN_REMOTE_ERROR)
+        self.assertTrue(raised.exception.retryable)
+        self.assertNotIn("backend-secret", str(raised.exception))
+
+    @patch("mate_pipelines.backend.client.requests.post")
+    def test_post_source_payload_to_backend_rejects_invalid_json(self, requests_post):
+        requests_post.return_value = FakeResponse(
+            None,
+            json_error=ValueError("raw backend response with backend-secret"),
+        )
+
+        with self.assertRaises(BackendIngestionError) as raised:
+            post_source_payload_to_backend(
+                endpoint_url="http://backend/internal/v1/nara/source-payloads",
+                request_payload=REQUEST_PAYLOAD,
+            )
+
+        self.assertEqual(raised.exception.error_type, RemoteErrorType.CONTRACT_ERROR)
+        self.assertFalse(raised.exception.retryable)
+        self.assertEqual(raised.exception.http_status, 200)
+        self.assertNotIn("backend-secret", str(raised.exception))
+
+    @patch("mate_pipelines.backend.client.requests.post")
+    def test_post_source_payload_to_backend_rejects_non_integer_http_status(
+        self,
+        requests_post,
+    ):
+        requests_post.return_value = FakeResponse({}, status_code="200")
+
+        with self.assertRaises(BackendIngestionError) as raised:
+            post_source_payload_to_backend(
+                endpoint_url="http://backend/internal/v1/nara/source-payloads",
+                request_payload=REQUEST_PAYLOAD,
+            )
+
+        self.assertEqual(raised.exception.error_type, RemoteErrorType.CONTRACT_ERROR)
+        self.assertFalse(raised.exception.retryable)
 
     @patch("mate_pipelines.backend.client.requests.get")
     def test_fetch_license_limit_collection_targets_unwraps_common_response(self, requests_get):
@@ -318,14 +422,20 @@ class BackendClientTests(unittest.TestCase):
             )
 
     @patch("mate_pipelines.backend.client.requests.get")
-    def test_fetch_license_limit_collection_targets_propagates_timeout(self, requests_get):
+    def test_fetch_license_limit_collection_targets_classifies_timeout(self, requests_get):
         requests_get.side_effect = requests.Timeout("timed out")
 
-        with self.assertRaises(requests.Timeout):
+        with self.assertRaises(BackendTargetFetchError) as raised:
             fetch_license_limit_collection_targets(
                 endpoint_url="http://backend/internal/targets",
                 limit=50,
             )
+
+        error = raised.exception
+        self.assertEqual(error.remote_system, "MATE_BACKEND")
+        self.assertEqual(error.error_type, RemoteErrorType.TIMEOUT)
+        self.assertTrue(error.retryable)
+        self.assertIsNone(error.http_status)
 
     @patch("mate_pipelines.backend.client.requests.post")
     def test_create_collection_run_unwraps_common_response_and_normalizes_id(self, requests_post):

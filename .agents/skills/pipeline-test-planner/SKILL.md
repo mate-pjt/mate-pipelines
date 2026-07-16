@@ -9,6 +9,10 @@ description: Plan and write tests for Airflow DAGs, task functions, source API c
 
 Create a test matrix before writing tests.
 
+Follow `../mate-docs/docs/architecture/test-workflow-matrix-guide.md`. Use approved domain rules, ADRs, backend/API contracts, and acceptance criteria as the test oracle. Treat production code and existing tests as verification targets, not as the source of expected results.
+
+For every P0/P1 risk or core invariant, include at least one counterexample, boundary, or failure scenario that would fail if the implementation assumption were wrong. If none applies, record why.
+
 Recommended layers:
 
 - DAG loader test: DAG imports without scheduler-breaking side effects.

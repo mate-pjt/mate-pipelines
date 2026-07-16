@@ -1,5 +1,3 @@
-import logging
-
 import pendulum
 
 from airflow.sdk import DAG, get_current_context, task
@@ -8,7 +6,7 @@ from mate_pipelines.backend.client import (
     create_collection_run,
     post_source_payload_to_backend,
 )
-from mate_pipelines.nara.client import InqryDiv
+from mate_pipelines.nara.client import InqryDiv, count_nara_response_items
 from mate_pipelines.nara.license_limit_payloads import (
     DEFAULT_LICENSE_LIMIT_NUM_OF_ROWS,
     DEFAULT_LICENSE_LIMIT_URL,
@@ -23,6 +21,11 @@ from mate_pipelines.nara.payloads import (
     collect_bid_notice_source_payload,
 )
 from mate_pipelines.nara.window import build_incremental_window
+from mate_pipelines.pipeline_logging import (
+    PipelineEventCode,
+    PipelineLogContext,
+    get_pipeline_logger,
+)
 from mate_pipelines.runtime_config import (
     get_env,
     get_env_int,
@@ -30,6 +33,7 @@ from mate_pipelines.runtime_config import (
     get_required_env,
     join_url,
 )
+from mate_pipelines.task_execution import execute_remote_call
 
 
 KST = "Asia/Seoul"
@@ -45,7 +49,7 @@ COLLECTION_RUN_OPERATIONS = [
     BID_NOTICE_COLLECTION_OPERATION,
     LICENSE_LIMIT_COLLECTION_OPERATION,
 ]
-LOGGER = logging.getLogger(__name__)
+LOGGER = get_pipeline_logger(__name__)
 
 DEFAULT_ARGS = {
     "owner": "mate-pipelines",
@@ -139,43 +143,92 @@ def _collection_run_operation_complete_url(
 def _post_source_payload(
     endpoint_path: str,
     source_payload: dict[str, object],
+    operation: str,
 ) -> dict[str, object]:
     endpoint_url = join_url(
         get_required_env("MATE_BACKEND_BASE_URL"),
         endpoint_path,
     )
 
-    return post_source_payload_to_backend(
-        endpoint_url=endpoint_url,
-        request_payload=source_payload,
-        timeout_seconds=get_env_int(
-            "MATE_BACKEND_HTTP_TIMEOUT_SECONDS",
-            DEFAULT_TIMEOUT_SECONDS,
+    # Airflow 재시도에서도 requestKey가 같으므로 backend는 기존 Job과 원문을 반환한다.
+    return execute_remote_call(
+        action=lambda: post_source_payload_to_backend(
+            endpoint_url=endpoint_url,
+            request_payload=source_payload,
+            timeout_seconds=get_env_int(
+                "MATE_BACKEND_HTTP_TIMEOUT_SECONDS",
+                DEFAULT_TIMEOUT_SECONDS,
+            ),
+            auth_token=get_optional_env("MATE_BACKEND_INGESTION_TOKEN"),
         ),
-        auth_token=get_optional_env("MATE_BACKEND_INGESTION_TOKEN"),
+        logger=LOGGER,
+        success_event_code=PipelineEventCode.SOURCE_PAYLOAD_ACCEPTED,
+        success_message="source_payload_accepted",
+        context=_source_payload_log_context(
+            source_payload,
+            operation=operation,
+            remote_system="MATE_BACKEND",
+        ),
+        success_context_builder=_backend_response_log_context,
     )
 
 
-def _log_source_payload_posted(
-    message: str,
+def _source_payload_log_context(
     source_payload: dict[str, object],
-    response_payload: dict[str, object],
-) -> None:
+    *,
+    operation: str,
+    remote_system: str,
+) -> PipelineLogContext:
+    """원문이나 비밀값 없이 page 식별 정보만 로그 컨텍스트로 옮긴다."""
+
     request_params = source_payload.get("requestParams")
     if not isinstance(request_params, dict):
         request_params = {}
 
-    LOGGER.info(
-        message,
-        extra={
-            "request_key": source_payload.get("requestKey"),
-            "collection_run_id": source_payload.get("collectionRunId"),
-            "collection_operation": source_payload.get("collectionOperation"),
-            "page_no": request_params.get("pageNo"),
-            "backend_status": response_payload.get("status"),
-            "backend_duplicate": response_payload.get("duplicate"),
-        },
+    request_key = source_payload.get("requestKey")
+    collection_run_id = source_payload.get("collectionRunId")
+    page_no = request_params.get("pageNo")
+
+    return PipelineLogContext(
+        operation=operation,
+        remote_system=remote_system,
+        collection_run_id=(
+            collection_run_id
+            if isinstance(collection_run_id, int)
+            and not isinstance(collection_run_id, bool)
+            else None
+        ),
+        request_key=request_key if isinstance(request_key, str) else None,
+        page_no=(
+            page_no
+            if isinstance(page_no, int) and not isinstance(page_no, bool)
+            else None
+        ),
     )
+
+
+def _collected_page_log_context(
+    source_payload: dict[str, object],
+) -> PipelineLogContext:
+    payload_json = source_payload.get("payloadJson")
+    item_count = (
+        count_nara_response_items(payload_json)
+        if isinstance(payload_json, dict)
+        else None
+    )
+    request_key = source_payload.get("requestKey")
+
+    return PipelineLogContext(
+        request_key=request_key if isinstance(request_key, str) else None,
+        item_count=item_count,
+    )
+
+
+def _backend_response_log_context(
+    response_payload: dict[str, object],
+) -> PipelineLogContext:
+    status = response_payload.get("status")
+    return PipelineLogContext(status=status if isinstance(status, str) else None)
 
 
 # 이 DAG는 운영 주수집 경로다.
@@ -249,21 +302,31 @@ with DAG(
         if not isinstance(query_window, dict):
             raise ValueError("collection_window does not contain queryWindow")
 
-        run_payload = create_collection_run(
-            endpoint_url=join_url(
-                get_required_env("MATE_BACKEND_BASE_URL"),
-                COLLECTION_RUN_ENDPOINT_PATH,
+        # 동일 collectionRunKey 재시도는 backend가 기존 run을 반환하는 멱등 계약을 사용한다.
+        run_payload = execute_remote_call(
+            action=lambda: create_collection_run(
+                endpoint_url=join_url(
+                    get_required_env("MATE_BACKEND_BASE_URL"),
+                    COLLECTION_RUN_ENDPOINT_PATH,
+                ),
+                collection_run_key=str(collection_window["collectionRunKey"]),
+                collection_mode=str(query_window["collectionMode"]),
+                window_start=str(query_window["windowStart"]),
+                window_end=str(query_window["windowEnd"]),
+                operations=COLLECTION_RUN_OPERATIONS,
+                timeout_seconds=get_env_int(
+                    "MATE_BACKEND_HTTP_TIMEOUT_SECONDS",
+                    DEFAULT_TIMEOUT_SECONDS,
+                ),
+                auth_token=get_optional_env("MATE_BACKEND_INGESTION_TOKEN"),
             ),
-            collection_run_key=str(collection_window["collectionRunKey"]),
-            collection_mode=str(query_window["collectionMode"]),
-            window_start=str(query_window["windowStart"]),
-            window_end=str(query_window["windowEnd"]),
-            operations=COLLECTION_RUN_OPERATIONS,
-            timeout_seconds=get_env_int(
-                "MATE_BACKEND_HTTP_TIMEOUT_SECONDS",
-                DEFAULT_TIMEOUT_SECONDS,
+            logger=LOGGER,
+            success_event_code=PipelineEventCode.COLLECTION_RUN_CREATED,
+            success_message="collection_run_created",
+            context=PipelineLogContext(remote_system="MATE_BACKEND"),
+            success_context_builder=lambda response: PipelineLogContext(
+                collection_run_id=int(response["collectionRunId"]),
             ),
-            auth_token=get_optional_env("MATE_BACKEND_INGESTION_TOKEN"),
         )
 
         return {
@@ -289,22 +352,34 @@ with DAG(
         if not isinstance(query_window, dict):
             raise ValueError("bid notice collection plan does not contain queryWindow")
 
-        return collect_bid_notice_source_payload(
-            nara_base_url=get_env(
-                "NARA_BID_NOTICE_LIST_URL",
-                DEFAULT_BID_NOTICE_LIST_URL,
+        return execute_remote_call(
+            action=lambda: collect_bid_notice_source_payload(
+                nara_base_url=get_env(
+                    "NARA_BID_NOTICE_LIST_URL",
+                    DEFAULT_BID_NOTICE_LIST_URL,
+                ),
+                service_key=get_required_env("NARA_SERVICE_KEY"),
+                query_window=query_window,
+                page_no=int(collection_plan["pageNo"]),
+                num_of_rows=int(collection_plan["numOfRows"]),
+                inqry_div=str(collection_plan["inqryDiv"]),
+                timeout_seconds=get_env_int(
+                    "NARA_HTTP_TIMEOUT_SECONDS",
+                    DEFAULT_TIMEOUT_SECONDS,
+                ),
+                collection_run_id=int(collection_plan["collectionRunId"]),
+                collection_operation=str(collection_plan["collectionOperation"]),
             ),
-            service_key=get_required_env("NARA_SERVICE_KEY"),
-            query_window=query_window,
-            page_no=int(collection_plan["pageNo"]),
-            num_of_rows=int(collection_plan["numOfRows"]),
-            inqry_div=str(collection_plan["inqryDiv"]),
-            timeout_seconds=get_env_int(
-                "NARA_HTTP_TIMEOUT_SECONDS",
-                DEFAULT_TIMEOUT_SECONDS,
+            logger=LOGGER,
+            success_event_code=PipelineEventCode.SOURCE_PAGE_COLLECTED,
+            success_message="source_page_collected",
+            context=PipelineLogContext(
+                operation=BID_NOTICE_COLLECTION_OPERATION,
+                remote_system="NARA",
+                collection_run_id=int(collection_plan["collectionRunId"]),
+                page_no=int(collection_plan["pageNo"]),
             ),
-            collection_run_id=int(collection_plan["collectionRunId"]),
-            collection_operation=str(collection_plan["collectionOperation"]),
+            success_context_builder=_collected_page_log_context,
         )
 
     @task(task_id="collect_first_bid_notice_source_payload")
@@ -334,33 +409,21 @@ with DAG(
     def post_first_bid_notice_source_payload(
         source_payload: dict[str, object],
     ) -> dict[str, object]:
-        response_payload = _post_source_payload(
+        return _post_source_payload(
             BID_NOTICE_LIST_ENDPOINT_PATH,
             source_payload,
+            BID_NOTICE_COLLECTION_OPERATION,
         )
-        _log_source_payload_posted(
-            "bid_notice_source_payload_posted",
-            source_payload,
-            response_payload,
-        )
-
-        return response_payload
 
     @task(task_id="post_remaining_bid_notice_source_payload_to_backend")
     def post_remaining_bid_notice_source_payload(
         source_payload: dict[str, object],
     ) -> dict[str, object]:
-        response_payload = _post_source_payload(
+        return _post_source_payload(
             BID_NOTICE_LIST_ENDPOINT_PATH,
             source_payload,
+            BID_NOTICE_COLLECTION_OPERATION,
         )
-        _log_source_payload_posted(
-            "bid_notice_source_payload_posted",
-            source_payload,
-            response_payload,
-        )
-
-        return response_payload
 
     @task(
         task_id="complete_bid_notice_list_operation",
@@ -372,28 +435,36 @@ with DAG(
         remaining_post_results: list[dict[str, object]],
     ) -> dict[str, object]:
         # post 결과를 인자로 받는 이유는 모든 공고 목록 page 저장 성공 뒤 complete가 실행되게 하기 위해서다.
+        # Backend 비동기 처리까지 기다리는 MAT-11 readiness Sensor는 아직 이 DAG에 없다.
+        # 따라서 이 단계는 기존 흐름을 유지하는 임시 경계이며 Sensor 배포 전까지 함께 운영 검토해야 한다.
         collection_run_id = int(collection_context["collectionRunId"])
-        LOGGER.info(
-            "bid_notice_list_operation_ready_to_complete",
-            extra={
-                "collection_run_id": collection_run_id,
-                "first_post_status": first_post_result.get("status"),
-                "remaining_page_count": len(remaining_post_results),
-            },
-        )
+        # 인자 참조로 Airflow 의존성을 명확히 유지한다. complete API에는 전달하지 않는다.
+        _ = first_post_result, remaining_post_results
 
-        return complete_collection_operation(
-            endpoint_url=_collection_run_operation_complete_url(
-                collection_run_id,
-                BID_NOTICE_COLLECTION_OPERATION,
+        # 이미 완료된 operation 재호출은 backend가 기존 완료 결과를 반환해야 한다.
+        return execute_remote_call(
+            action=lambda: complete_collection_operation(
+                endpoint_url=_collection_run_operation_complete_url(
+                    collection_run_id,
+                    BID_NOTICE_COLLECTION_OPERATION,
+                ),
+                collection_run_id=collection_run_id,
+                operation=BID_NOTICE_COLLECTION_OPERATION,
+                timeout_seconds=get_env_int(
+                    "MATE_BACKEND_HTTP_TIMEOUT_SECONDS",
+                    DEFAULT_TIMEOUT_SECONDS,
+                ),
+                auth_token=get_optional_env("MATE_BACKEND_INGESTION_TOKEN"),
             ),
-            collection_run_id=collection_run_id,
-            operation=BID_NOTICE_COLLECTION_OPERATION,
-            timeout_seconds=get_env_int(
-                "MATE_BACKEND_HTTP_TIMEOUT_SECONDS",
-                DEFAULT_TIMEOUT_SECONDS,
+            logger=LOGGER,
+            success_event_code=PipelineEventCode.COLLECTION_OPERATION_COMPLETED,
+            success_message="collection_operation_completed",
+            context=PipelineLogContext(
+                operation=BID_NOTICE_COLLECTION_OPERATION,
+                remote_system="MATE_BACKEND",
+                collection_run_id=collection_run_id,
             ),
-            auth_token=get_optional_env("MATE_BACKEND_INGESTION_TOKEN"),
+            success_context_builder=_backend_response_log_context,
         )
 
     @task(task_id="build_first_license_limit_page_plan")
@@ -402,15 +473,7 @@ with DAG(
         bid_notice_complete_result: dict[str, object],
     ) -> dict[str, object]:
         # bid_notice_complete_result를 인자로 받아 공고 목록 complete 이후에만 면허제한 수집을 시작한다.
-        LOGGER.info(
-            "license_limit_collection_ready",
-            extra={
-                "collection_run_id": collection_context["collectionRunId"],
-                "bid_notice_complete_operation": bid_notice_complete_result.get(
-                    "operation"
-                ),
-            },
-        )
+        _ = bid_notice_complete_result
 
         return {
             "queryWindow": collection_context["queryWindow"],
@@ -428,19 +491,34 @@ with DAG(
         if not isinstance(query_window, dict):
             raise ValueError("license-limit collection plan does not contain queryWindow")
 
-        return collect_license_limit_window_source_payload(
-            nara_base_url=get_env("NARA_LICENSE_LIMIT_URL", DEFAULT_LICENSE_LIMIT_URL),
-            service_key=get_required_env("NARA_SERVICE_KEY"),
-            query_window=query_window,
-            page_no=int(collection_plan["pageNo"]),
-            num_of_rows=int(collection_plan["numOfRows"]),
-            timeout_seconds=get_env_int(
-                "NARA_LICENSE_LIMIT_HTTP_TIMEOUT_SECONDS",
-                DEFAULT_TIMEOUT_SECONDS,
+        return execute_remote_call(
+            action=lambda: collect_license_limit_window_source_payload(
+                nara_base_url=get_env(
+                    "NARA_LICENSE_LIMIT_URL",
+                    DEFAULT_LICENSE_LIMIT_URL,
+                ),
+                service_key=get_required_env("NARA_SERVICE_KEY"),
+                query_window=query_window,
+                page_no=int(collection_plan["pageNo"]),
+                num_of_rows=int(collection_plan["numOfRows"]),
+                timeout_seconds=get_env_int(
+                    "NARA_LICENSE_LIMIT_HTTP_TIMEOUT_SECONDS",
+                    DEFAULT_TIMEOUT_SECONDS,
+                ),
+                collection_run_id=int(collection_plan["collectionRunId"]),
+                collection_operation=str(collection_plan["collectionOperation"]),
+                inqry_div=str(collection_plan["inqryDiv"]),
             ),
-            collection_run_id=int(collection_plan["collectionRunId"]),
-            collection_operation=str(collection_plan["collectionOperation"]),
-            inqry_div=str(collection_plan["inqryDiv"]),
+            logger=LOGGER,
+            success_event_code=PipelineEventCode.SOURCE_PAGE_COLLECTED,
+            success_message="source_page_collected",
+            context=PipelineLogContext(
+                operation=LICENSE_LIMIT_COLLECTION_OPERATION,
+                remote_system="NARA",
+                collection_run_id=int(collection_plan["collectionRunId"]),
+                page_no=int(collection_plan["pageNo"]),
+            ),
+            success_context_builder=_collected_page_log_context,
         )
 
     @task(task_id="collect_first_license_limit_source_payload")
@@ -469,33 +547,21 @@ with DAG(
     def post_first_license_limit_source_payload(
         source_payload: dict[str, object],
     ) -> dict[str, object]:
-        response_payload = _post_source_payload(
+        return _post_source_payload(
             LICENSE_LIMIT_ENDPOINT_PATH,
             source_payload,
+            LICENSE_LIMIT_COLLECTION_OPERATION,
         )
-        _log_source_payload_posted(
-            "license_limit_source_payload_posted",
-            source_payload,
-            response_payload,
-        )
-
-        return response_payload
 
     @task(task_id="post_remaining_license_limit_source_payload_to_backend")
     def post_remaining_license_limit_source_payload(
         source_payload: dict[str, object],
     ) -> dict[str, object]:
-        response_payload = _post_source_payload(
+        return _post_source_payload(
             LICENSE_LIMIT_ENDPOINT_PATH,
             source_payload,
+            LICENSE_LIMIT_COLLECTION_OPERATION,
         )
-        _log_source_payload_posted(
-            "license_limit_source_payload_posted",
-            source_payload,
-            response_payload,
-        )
-
-        return response_payload
 
     @task(
         task_id="complete_license_limit_operation",
@@ -507,27 +573,32 @@ with DAG(
         remaining_post_results: list[dict[str, object]],
     ) -> dict[str, object]:
         collection_run_id = int(collection_context["collectionRunId"])
-        LOGGER.info(
-            "license_limit_operation_ready_to_complete",
-            extra={
-                "collection_run_id": collection_run_id,
-                "first_post_status": first_post_result.get("status"),
-                "remaining_page_count": len(remaining_post_results),
-            },
-        )
+        _ = first_post_result, remaining_post_results
 
-        return complete_collection_operation(
-            endpoint_url=_collection_run_operation_complete_url(
-                collection_run_id,
-                LICENSE_LIMIT_COLLECTION_OPERATION,
+        # 이미 완료된 operation 재호출은 backend가 기존 완료 결과를 반환해야 한다.
+        return execute_remote_call(
+            action=lambda: complete_collection_operation(
+                endpoint_url=_collection_run_operation_complete_url(
+                    collection_run_id,
+                    LICENSE_LIMIT_COLLECTION_OPERATION,
+                ),
+                collection_run_id=collection_run_id,
+                operation=LICENSE_LIMIT_COLLECTION_OPERATION,
+                timeout_seconds=get_env_int(
+                    "MATE_BACKEND_HTTP_TIMEOUT_SECONDS",
+                    DEFAULT_TIMEOUT_SECONDS,
+                ),
+                auth_token=get_optional_env("MATE_BACKEND_INGESTION_TOKEN"),
             ),
-            collection_run_id=collection_run_id,
-            operation=LICENSE_LIMIT_COLLECTION_OPERATION,
-            timeout_seconds=get_env_int(
-                "MATE_BACKEND_HTTP_TIMEOUT_SECONDS",
-                DEFAULT_TIMEOUT_SECONDS,
+            logger=LOGGER,
+            success_event_code=PipelineEventCode.COLLECTION_OPERATION_COMPLETED,
+            success_message="collection_operation_completed",
+            context=PipelineLogContext(
+                operation=LICENSE_LIMIT_COLLECTION_OPERATION,
+                remote_system="MATE_BACKEND",
+                collection_run_id=collection_run_id,
             ),
-            auth_token=get_optional_env("MATE_BACKEND_INGESTION_TOKEN"),
+            success_context_builder=_backend_response_log_context,
         )
 
     collection_window = build_collection_window()
