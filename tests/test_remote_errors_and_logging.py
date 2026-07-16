@@ -1,4 +1,5 @@
 import logging
+import os
 import unittest
 from pathlib import Path
 from runpy import run_path
@@ -41,9 +42,10 @@ class RemoteErrorClassificationTests(unittest.TestCase):
 
 class PipelineLoggingTests(unittest.TestCase):
     def test_airflow_log_config_routes_mate_logger_to_task_handler(self):
-        logging_config = run_path(str(PROJECT_ROOT / "config" / "log_config.py"))[
-            "LOGGING_CONFIG"
-        ]
+        config_path = PROJECT_ROOT / "config" / "log_config.py"
+        if not config_path.exists():
+            config_path = Path(os.environ["AIRFLOW_HOME"]) / "config" / "log_config.py"
+        logging_config = run_path(str(config_path))["LOGGING_CONFIG"]
 
         self.assertEqual(
             logging_config["handlers"]["task"]["class"],
@@ -88,6 +90,31 @@ class PipelineLoggingTests(unittest.TestCase):
             PipelineLogContext(authorization="Bearer secret")
         with self.assertRaises(TypeError):
             PipelineLogContext(payload_json={"secret": "raw"})
+
+    def test_pipeline_log_context_maps_readiness_counts_without_raw_payload(self):
+        context = PipelineLogContext(
+            source_payload_count=3,
+            pending_payload_count=1,
+            processed_payload_count=1,
+            partially_processed_payload_count=1,
+            failed_payload_count=0,
+            item_count=20,
+            failed_item_count=2,
+        )
+
+        self.assertEqual(
+            context.to_log_extra(),
+            {
+                "sourcePayloadCount": 3,
+                "pendingPayloadCount": 1,
+                "processedPayloadCount": 1,
+                "partiallyProcessedPayloadCount": 1,
+                "failedPayloadCount": 0,
+                "itemCount": 20,
+                "failedItemCount": 2,
+            },
+        )
+        self.assertNotIn("payloadJson", context.to_log_extra())
 
     def test_log_pipeline_event_uses_structured_extra_without_secret_fields(self):
         logger = Mock(spec=logging.Logger)

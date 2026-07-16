@@ -1,9 +1,12 @@
 import pendulum
 
-from airflow.sdk import DAG, get_current_context, task
+from airflow.sdk import DAG, PokeReturnValue, get_current_context, task
+from airflow.sdk.exceptions import AirflowFailException
 from mate_pipelines.backend.client import (
     complete_collection_operation,
     create_collection_run,
+    fetch_collection_operation_readiness,
+    get_total_notice_count,
     post_source_payload_to_backend,
 )
 from mate_pipelines.nara.client import InqryDiv, count_nara_response_items
@@ -42,6 +45,8 @@ DEFAULT_OVERLAP_MINUTES = 0
 DEFAULT_PAGE_NO = 1
 DEFAULT_BID_NOTICE_NUM_OF_ROWS = 999
 DEFAULT_TIMEOUT_SECONDS = 10
+READINESS_POKE_INTERVAL_SECONDS = 60
+READINESS_TIMEOUT_SECONDS = 30 * 60
 COLLECTION_RUN_ENDPOINT_PATH = "/internal/v1/nara/collection-runs"
 BID_NOTICE_COLLECTION_OPERATION = "BID_NOTICE_LIST"
 LICENSE_LIMIT_COLLECTION_OPERATION = "LICENSE_LIMIT"
@@ -140,6 +145,19 @@ def _collection_run_operation_complete_url(
     )
 
 
+def _collection_run_operation_readiness_url(
+    collection_run_id: int,
+    operation: str,
+) -> str:
+    return join_url(
+        get_required_env("MATE_BACKEND_BASE_URL"),
+        (
+            f"/internal/v1/nara/collection-runs/{collection_run_id}"
+            f"/operations/{operation}/readiness"
+        ),
+    )
+
+
 def _post_source_payload(
     endpoint_path: str,
     source_payload: dict[str, object],
@@ -229,6 +247,36 @@ def _backend_response_log_context(
 ) -> PipelineLogContext:
     status = response_payload.get("status")
     return PipelineLogContext(status=status if isinstance(status, str) else None)
+
+
+def _readiness_log_context(
+    readiness_payload: dict[str, object],
+) -> PipelineLogContext:
+    pending_payload_count = int(readiness_payload["pendingPayloadCount"])
+    failed_payload_count = int(readiness_payload["failedPayloadCount"])
+    ready_to_complete = readiness_payload["readyToComplete"] is True
+
+    if failed_payload_count > 0 or (
+        pending_payload_count == 0 and not ready_to_complete
+    ):
+        status = "FAILED"
+    elif pending_payload_count > 0:
+        status = "WAITING"
+    else:
+        status = "READY"
+
+    return PipelineLogContext(
+        status=status,
+        source_payload_count=int(readiness_payload["sourcePayloadCount"]),
+        pending_payload_count=pending_payload_count,
+        processed_payload_count=int(readiness_payload["processedPayloadCount"]),
+        partially_processed_payload_count=int(
+            readiness_payload["partiallyProcessedPayloadCount"]
+        ),
+        failed_payload_count=failed_payload_count,
+        item_count=int(readiness_payload["itemCount"]),
+        failed_item_count=int(readiness_payload["failedItemCount"]),
+    )
 
 
 # 이 DAG는 운영 주수집 경로다.
@@ -334,6 +382,59 @@ with DAG(
             "collectionRunId": int(run_payload["collectionRunId"]),
         }
 
+    @task.sensor(
+        mode="reschedule",
+        poke_interval=READINESS_POKE_INTERVAL_SECONDS,
+        timeout=READINESS_TIMEOUT_SECONDS,
+        soft_fail=False,
+        trigger_rule="none_failed_min_one_success",
+    )
+    def wait_for_operation_readiness(
+        collection_context: dict[str, object],
+        operation: str,
+    ) -> PokeReturnValue:
+        """Backend 공통 Job이 모두 terminal 상태가 될 때까지 worker를 반납하며 기다린다."""
+
+        collection_run_id = int(collection_context["collectionRunId"])
+        readiness_payload = execute_remote_call(
+            action=lambda: fetch_collection_operation_readiness(
+                endpoint_url=_collection_run_operation_readiness_url(
+                    collection_run_id,
+                    operation,
+                ),
+                collection_run_id=collection_run_id,
+                operation=operation,
+                timeout_seconds=get_env_int(
+                    "MATE_BACKEND_HTTP_TIMEOUT_SECONDS",
+                    DEFAULT_TIMEOUT_SECONDS,
+                ),
+                auth_token=get_optional_env("MATE_BACKEND_INGESTION_TOKEN"),
+            ),
+            logger=LOGGER,
+            success_event_code=PipelineEventCode.PROCESSING_READINESS_CHECKED,
+            success_message="processing_readiness_checked",
+            context=PipelineLogContext(
+                operation=operation,
+                remote_system="MATE_BACKEND",
+                collection_run_id=collection_run_id,
+            ),
+            success_context_builder=_readiness_log_context,
+        )
+
+        if int(readiness_payload["failedPayloadCount"]) > 0:
+            # 전체 FAILED Job은 기다려도 성공으로 바뀌지 않으므로 complete 없이 종료한다.
+            raise AirflowFailException(
+                "Backend operation contains failed source payload jobs"
+            )
+        if int(readiness_payload["pendingPayloadCount"]) > 0:
+            return PokeReturnValue(is_done=False)
+        if readiness_payload["readyToComplete"] is True:
+            # readiness 전체 응답은 XCom에 넣지 않고 완료 여부만 Airflow에 알린다.
+            return PokeReturnValue(is_done=True)
+
+        # 모든 page 전달이 끝났는데 pending도 없고 ready도 아니면 기다릴 원인이 없다.
+        raise AirflowFailException("Backend operation readiness state is inconsistent")
+
     @task(task_id="build_first_bid_notice_page_plan")
     def build_first_bid_notice_page_plan(
         collection_context: dict[str, object],
@@ -425,21 +526,12 @@ with DAG(
             BID_NOTICE_COLLECTION_OPERATION,
         )
 
-    @task(
-        task_id="complete_bid_notice_list_operation",
-        trigger_rule="none_failed_min_one_success",
-    )
+    @task(task_id="complete_bid_notice_list_operation")
     def complete_bid_notice_list_operation(
         collection_context: dict[str, object],
-        first_post_result: dict[str, object],
-        remaining_post_results: list[dict[str, object]],
     ) -> dict[str, object]:
-        # post 결과를 인자로 받는 이유는 모든 공고 목록 page 저장 성공 뒤 complete가 실행되게 하기 위해서다.
-        # Backend 비동기 처리까지 기다리는 MAT-11 readiness Sensor는 아직 이 DAG에 없다.
-        # 따라서 이 단계는 기존 흐름을 유지하는 임시 경계이며 Sensor 배포 전까지 함께 운영 검토해야 한다.
+        # readiness Sensor가 통과한 뒤에만 이 task가 실행되도록 graph dependency를 연결한다.
         collection_run_id = int(collection_context["collectionRunId"])
-        # 인자 참조로 Airflow 의존성을 명확히 유지한다. complete API에는 전달하지 않는다.
-        _ = first_post_result, remaining_post_results
 
         # 이미 완료된 operation 재호출은 backend가 기존 완료 결과를 반환해야 한다.
         return execute_remote_call(
@@ -467,14 +559,33 @@ with DAG(
             success_context_builder=_backend_response_log_context,
         )
 
+    @task.branch(task_id="choose_license_limit_collection_path")
+    def choose_license_limit_collection_path(
+        bid_notice_complete_result: dict[str, object],
+    ) -> str:
+        total_notice_count = get_total_notice_count(bid_notice_complete_result)
+        if total_notice_count == 0:
+            return "skip_license_limit_collection"
+
+        return "build_first_license_limit_page_plan"
+
+    @task(task_id="skip_license_limit_collection")
+    def skip_license_limit_collection() -> None:
+        # 기준 공고가 없으면 면허제한 외부 API와 Backend 원문 접수를 만들지 않는다.
+        return None
+
+    @task(
+        task_id="join_license_limit_collection",
+        trigger_rule="none_failed_min_one_success",
+    )
+    def join_license_limit_collection() -> None:
+        # 선택된 정상 경로만 합치며 수집 경로 실패를 성공으로 우회하지 않는다.
+        return None
+
     @task(task_id="build_first_license_limit_page_plan")
     def build_first_license_limit_page_plan(
         collection_context: dict[str, object],
-        bid_notice_complete_result: dict[str, object],
     ) -> dict[str, object]:
-        # bid_notice_complete_result를 인자로 받아 공고 목록 complete 이후에만 면허제한 수집을 시작한다.
-        _ = bid_notice_complete_result
-
         return {
             "queryWindow": collection_context["queryWindow"],
             "inqryDiv": InqryDiv.REGISTERED_AT.value,
@@ -563,17 +674,11 @@ with DAG(
             LICENSE_LIMIT_COLLECTION_OPERATION,
         )
 
-    @task(
-        task_id="complete_license_limit_operation",
-        trigger_rule="none_failed_min_one_success",
-    )
+    @task(task_id="complete_license_limit_operation")
     def complete_license_limit_operation(
         collection_context: dict[str, object],
-        first_post_result: dict[str, object],
-        remaining_post_results: list[dict[str, object]],
     ) -> dict[str, object]:
         collection_run_id = int(collection_context["collectionRunId"])
-        _ = first_post_result, remaining_post_results
 
         # 이미 완료된 operation 재호출은 backend가 기존 완료 결과를 반환해야 한다.
         return execute_remote_call(
@@ -621,16 +726,28 @@ with DAG(
     remaining_bid_notice_post_results = post_remaining_bid_notice_source_payload.expand(
         source_payload=remaining_bid_notice_source_payloads,
     )
-    bid_notice_complete_result = complete_bid_notice_list_operation(
+    bid_notice_readiness = wait_for_operation_readiness.override(
+        task_id="wait_for_bid_notice_list_readiness",
+    )(
         collection_context,
-        first_bid_notice_post_result,
-        remaining_bid_notice_post_results,
+        BID_NOTICE_COLLECTION_OPERATION,
     )
+    first_bid_notice_post_result >> bid_notice_readiness
+    remaining_bid_notice_post_results >> bid_notice_readiness
 
-    first_license_limit_page_plan = build_first_license_limit_page_plan(
-        collection_context,
+    bid_notice_complete_result = complete_bid_notice_list_operation(collection_context)
+    bid_notice_readiness >> bid_notice_complete_result
+
+    license_limit_collection_path = choose_license_limit_collection_path(
         bid_notice_complete_result,
     )
+    first_license_limit_page_plan = build_first_license_limit_page_plan(
+        collection_context,
+    )
+    skipped_license_limit_collection = skip_license_limit_collection()
+    license_limit_collection_path >> first_license_limit_page_plan
+    license_limit_collection_path >> skipped_license_limit_collection
+
     first_license_limit_source_payload = collect_first_license_limit_source_payload(
         first_license_limit_page_plan,
     )
@@ -649,8 +766,19 @@ with DAG(
     remaining_license_limit_post_results = post_remaining_license_limit_source_payload.expand(
         source_payload=remaining_license_limit_source_payloads,
     )
-    complete_license_limit_operation(
+
+    license_limit_collection_join = join_license_limit_collection()
+    skipped_license_limit_collection >> license_limit_collection_join
+    first_license_limit_post_result >> license_limit_collection_join
+    remaining_license_limit_post_results >> license_limit_collection_join
+
+    license_limit_readiness = wait_for_operation_readiness.override(
+        task_id="wait_for_license_limit_readiness",
+    )(
         collection_context,
-        first_license_limit_post_result,
-        remaining_license_limit_post_results,
+        LICENSE_LIMIT_COLLECTION_OPERATION,
     )
+    license_limit_collection_join >> license_limit_readiness
+
+    license_limit_complete_result = complete_license_limit_operation(collection_context)
+    license_limit_readiness >> license_limit_complete_result
