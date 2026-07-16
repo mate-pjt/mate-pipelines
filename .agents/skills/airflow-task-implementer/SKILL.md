@@ -1,6 +1,6 @@
 ---
 name: airflow-task-implementer
-description: Implement Airflow DAG tasks and supporting Python modules using retry-safe, testable, operationally clear patterns.
+description: Implement Airflow DAG tasks and supporting Python modules using retry-safe, maintainable, operationally clear patterns.
 ---
 
 # Airflow Task Implementer
@@ -16,5 +16,5 @@ description: Implement Airflow DAG tasks and supporting Python modules using ret
 - Raise exceptions on failed external calls so Airflow can retry.
 - Avoid swallowing errors. If a failure must be tolerated, return a structured status and log why.
 - Do not log secrets or full sensitive payloads.
-- Prefer small functions that can be unit tested without starting Airflow.
-- Record factual completion details only. Do not suggest test scenarios, review targets, or review guidance. Test and review workflows must infer their own scope from the actual code, task state, and git diff.
+- Prefer small reusable functions with explicit inputs and outputs.
+- Record factual completion details only.

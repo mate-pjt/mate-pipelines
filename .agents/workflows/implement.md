@@ -40,14 +40,13 @@ description: Approved Airflow pipeline implementation workflow
 7. 수직 구현 루프를 조각 하나당 반복한다.
    - 한 번에 한 논리적 slice만 구현하라.
    - 파일 수를 맞추려고 구조를 비틀지 마라.
-   - DAG 파일에는 orchestration만 두고, 커지는 비즈니스 로직은 테스트 가능한 Python 모듈로 분리하라.
+   - DAG 파일에는 orchestration만 두고, 커지는 비즈니스 로직은 재사용 가능한 Python 모듈로 분리하라.
    - Task는 멱등하게 작성하라. 재시도 시 중복 저장, 중복 API 호출 부작용, 부분 완료 상태가 깨지지 않게 하라.
    - 파일 작성 후 `pipeline-conventions-check` 스킬로 점검하라.
    - 가능한 경우 DAG import check, lint/format check, 또는 현재 slice에 맞는 범위 제한 검증을 실행하라.
-   - 테스트 파일 작성과 테스트 매트릭스 확장은 `/test` workflow의 책임이다.
    - 에러가 나면 `diagnose` 스킬의 재현 -> 가설 -> 계측 -> 수정 절차를 따른다.
    - slice 완료 시 유저에게 변경 파일, DAG/동작 변경, backend 계약 영향, 검증 결과, 남은 리스크를 짧게 보고하라.
    - Wiki Update Check를 수행하라. 장기 결정/교훈/도메인 변경만 `../mate-docs/docs`에 남긴다.
    - 단순 명령 실행 결과나 Git diff로 충분한 내용은 기록하지 마라.
    - 유저에게 "다음 조각 진행할까?" 확인을 받아라.
-8. 모든 조각이 완료되면 "모든 파이프라인 구현 조각이 완료되었습니다. `/test`로 테스트를 보강하거나 `/review`로 자가 검토를 진행하세요."라고 안내하라.
+8. 모든 조각이 완료되면 구현 결과와 실행한 검증, 남은 위험을 요약하고 다음 workflow는 사용자가 선택하도록 안내하라.

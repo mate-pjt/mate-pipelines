@@ -18,7 +18,7 @@ For each slice, show:
 - Title
 - Type: HITL or AFK
 - Blocked by
-- What becomes runnable or testable
+- What becomes runnable
 - Files likely touched
 - Acceptance criteria and validation commands
 
@@ -28,8 +28,6 @@ Prefer slices like:
 
 - Local Airflow skeleton boots
 - One DAG imports and appears in the UI
-- One source API client returns fixture-backed data
+- One source API client returns a validated response
 - One task sends a raw payload batch to backend
-- One retry/idempotency test proves rerun safety
-
-Implementation slices should not absorb the test workflow. A separate test agent must independently derive test scenarios from the actual implementation and git diff.
+- One retry/idempotency boundary is complete and runnable

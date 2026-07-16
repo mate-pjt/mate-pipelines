@@ -31,7 +31,5 @@ When designing a pipeline, build shared understanding in this order:
    - Retry policy, timeout, idempotency key, deduplication, partial failure handling.
 7. Observability
    - Logs, counters, status table, failed payload inspection, alert candidates.
-8. Test plan
-   - DAG import, task function tests, API client mocks, backend contract tests.
 
 Ask one question at a time. Always provide a recommended answer.
