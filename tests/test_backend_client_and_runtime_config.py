@@ -11,7 +11,9 @@ from mate_pipelines.backend.client import (
     build_source_payload_request,
     complete_collection_operation,
     create_collection_run,
+    fetch_collection_operation_readiness,
     fetch_license_limit_collection_targets,
+    get_total_notice_count,
     post_source_payload_to_backend,
 )
 from mate_pipelines.runtime_config import (
@@ -32,6 +34,19 @@ REQUEST_PAYLOAD = {
     "requestParams": {"pageNo": 1},
     "payloadJson": {"response": {"header": {"resultCode": "00"}}},
     "fetchedAt": "2026-06-16T12:00:00+09:00",
+}
+
+READINESS_PAYLOAD = {
+    "collectionRunId": 101,
+    "operation": "BID_NOTICE_LIST",
+    "sourcePayloadCount": 3,
+    "pendingPayloadCount": 1,
+    "processedPayloadCount": 1,
+    "partiallyProcessedPayloadCount": 1,
+    "failedPayloadCount": 0,
+    "itemCount": 20,
+    "failedItemCount": 2,
+    "readyToComplete": False,
 }
 
 
@@ -496,7 +511,10 @@ class BackendClientTests(unittest.TestCase):
     @patch("mate_pipelines.backend.client.requests.post")
     def test_complete_collection_operation_returns_operation_context(self, requests_post):
         requests_post.return_value = FakeResponse(
-            {"success": True, "data": {"status": "COMPLETED"}}
+            {
+                "success": True,
+                "data": {"status": "COMPLETED", "totalNoticeCount": 12},
+            }
         )
 
         response_payload = complete_collection_operation(
@@ -511,6 +529,7 @@ class BackendClientTests(unittest.TestCase):
             response_payload,
             {
                 "status": "COMPLETED",
+                "totalNoticeCount": 12,
                 "collectionRunId": 101,
                 "operation": "BID_NOTICE_LIST",
             },
@@ -524,6 +543,261 @@ class BackendClientTests(unittest.TestCase):
             },
             timeout=7,
         )
+
+    def test_get_total_notice_count_accepts_zero_and_positive_values(self):
+        self.assertEqual(get_total_notice_count({"totalNoticeCount": 0}), 0)
+        self.assertEqual(get_total_notice_count({"totalNoticeCount": 1}), 1)
+
+    def test_get_total_notice_count_rejects_invalid_values(self):
+        cases = (
+            ({}, "integer"),
+            ({"totalNoticeCount": None}, "integer"),
+            ({"totalNoticeCount": True}, "integer"),
+            ({"totalNoticeCount": "1"}, "integer"),
+            ({"totalNoticeCount": -1}, "non-negative"),
+        )
+
+        for payload, message in cases:
+            with self.subTest(payload=payload):
+                with self.assertRaisesRegex(BackendCollectionRunError, message) as raised:
+                    get_total_notice_count(payload)
+
+                self.assertEqual(
+                    raised.exception.error_type,
+                    RemoteErrorType.CONTRACT_ERROR,
+                )
+                self.assertFalse(raised.exception.retryable)
+
+    @patch("mate_pipelines.backend.client.requests.get")
+    def test_fetch_collection_operation_readiness_validates_and_returns_snapshot(
+        self,
+        requests_get,
+    ):
+        requests_get.return_value = FakeResponse(
+            {"isSuccess": True, "data": READINESS_PAYLOAD}
+        )
+
+        result = fetch_collection_operation_readiness(
+            endpoint_url=(
+                "http://backend/internal/v1/nara/collection-runs/101/"
+                "operations/BID_NOTICE_LIST/readiness"
+            ),
+            collection_run_id=101,
+            operation="BID_NOTICE_LIST",
+            timeout_seconds=9,
+            auth_token="token",
+        )
+
+        self.assertEqual(result, READINESS_PAYLOAD)
+        self.assertIsNot(result, READINESS_PAYLOAD)
+        requests_get.assert_called_once_with(
+            "http://backend/internal/v1/nara/collection-runs/101/"
+            "operations/BID_NOTICE_LIST/readiness",
+            headers={
+                "Accept": "application/json",
+                "Content-Type": "application/json",
+                "Authorization": "Bearer token",
+            },
+            timeout=9,
+        )
+
+    @patch("mate_pipelines.backend.client.requests.get")
+    def test_fetch_collection_operation_readiness_rejects_every_invalid_count_field(
+        self,
+        requests_get,
+    ):
+        count_fields = (
+            "sourcePayloadCount",
+            "pendingPayloadCount",
+            "processedPayloadCount",
+            "partiallyProcessedPayloadCount",
+            "failedPayloadCount",
+            "itemCount",
+            "failedItemCount",
+        )
+        invalid_values = (None, True, "1", -1)
+
+        for field_name in count_fields:
+            for invalid_value in invalid_values:
+                with self.subTest(field_name=field_name, invalid_value=invalid_value):
+                    payload = dict(READINESS_PAYLOAD)
+                    payload[field_name] = invalid_value
+                    requests_get.return_value = FakeResponse(
+                        {"isSuccess": True, "data": payload}
+                    )
+
+                    with self.assertRaises(BackendCollectionRunError) as raised:
+                        fetch_collection_operation_readiness(
+                            endpoint_url="http://backend/readiness",
+                            collection_run_id=101,
+                            operation="BID_NOTICE_LIST",
+                        )
+
+                    self.assertEqual(
+                        raised.exception.error_type,
+                        RemoteErrorType.CONTRACT_ERROR,
+                    )
+                    self.assertFalse(raised.exception.retryable)
+
+        for field_name in count_fields:
+            with self.subTest(field_name=field_name, invalid_value="missing"):
+                payload = dict(READINESS_PAYLOAD)
+                payload.pop(field_name)
+                requests_get.return_value = FakeResponse(
+                    {"isSuccess": True, "data": payload}
+                )
+
+                with self.assertRaises(BackendCollectionRunError):
+                    fetch_collection_operation_readiness(
+                        endpoint_url="http://backend/readiness",
+                        collection_run_id=101,
+                        operation="BID_NOTICE_LIST",
+                    )
+
+    @patch("mate_pipelines.backend.client.requests.get")
+    def test_fetch_collection_operation_readiness_rejects_identity_and_ready_mismatches(
+        self,
+        requests_get,
+    ):
+        cases = (
+            ("collectionRunId", None),
+            ("collectionRunId", True),
+            ("collectionRunId", 0),
+            ("collectionRunId", 102),
+            ("operation", None),
+            ("operation", 1),
+            ("operation", "LICENSE_LIMIT"),
+            ("readyToComplete", None),
+            ("readyToComplete", 0),
+            ("readyToComplete", 1),
+            ("readyToComplete", "false"),
+        )
+
+        for field_name, invalid_value in cases:
+            with self.subTest(field_name=field_name, invalid_value=invalid_value):
+                payload = dict(READINESS_PAYLOAD)
+                payload[field_name] = invalid_value
+                requests_get.return_value = FakeResponse(
+                    {"isSuccess": True, "data": payload}
+                )
+
+                with self.assertRaises(BackendCollectionRunError) as raised:
+                    fetch_collection_operation_readiness(
+                        endpoint_url="http://backend/readiness",
+                        collection_run_id=101,
+                        operation="BID_NOTICE_LIST",
+                    )
+
+                self.assertEqual(
+                    raised.exception.error_type,
+                    RemoteErrorType.CONTRACT_ERROR,
+                )
+                self.assertFalse(raised.exception.retryable)
+
+    @patch("mate_pipelines.backend.client.requests.get")
+    def test_fetch_collection_operation_readiness_rejects_ready_with_pending_payloads(
+        self,
+        requests_get,
+    ):
+        requests_get.return_value = FakeResponse(
+            {
+                "isSuccess": True,
+                "data": {
+                    **READINESS_PAYLOAD,
+                    "pendingPayloadCount": 1,
+                    "readyToComplete": True,
+                },
+            }
+        )
+
+        with self.assertRaisesRegex(
+            BackendCollectionRunError,
+            "cannot be ready while source payloads are pending",
+        ) as raised:
+            fetch_collection_operation_readiness(
+                endpoint_url="http://backend/readiness",
+                collection_run_id=101,
+                operation="BID_NOTICE_LIST",
+            )
+
+        self.assertEqual(raised.exception.error_type, RemoteErrorType.CONTRACT_ERROR)
+        self.assertFalse(raised.exception.retryable)
+
+    @patch("mate_pipelines.backend.client.requests.get")
+    def test_fetch_collection_operation_readiness_rejects_malformed_common_response(
+        self,
+        requests_get,
+    ):
+        cases = (
+            {"isSuccess": False, "code": "C006", "message": "not ready"},
+            {"isSuccess": True},
+            {"isSuccess": True, "data": []},
+        )
+
+        for response_payload in cases:
+            with self.subTest(response_payload=response_payload):
+                requests_get.return_value = FakeResponse(response_payload)
+
+                with self.assertRaises(BackendCollectionRunError) as raised:
+                    fetch_collection_operation_readiness(
+                        endpoint_url="http://backend/readiness",
+                        collection_run_id=101,
+                        operation="BID_NOTICE_LIST",
+                    )
+
+                self.assertFalse(raised.exception.retryable)
+
+    @patch("mate_pipelines.backend.client.requests.get")
+    def test_fetch_collection_operation_readiness_classifies_transport_and_http_errors(
+        self,
+        requests_get,
+    ):
+        cases = (
+            (requests.Timeout("token=backend-secret"), RemoteErrorType.TIMEOUT, True),
+            (
+                requests.ConnectionError("token=backend-secret"),
+                RemoteErrorType.CONNECTION_ERROR,
+                True,
+            ),
+        )
+
+        for side_effect, error_type, retryable in cases:
+            with self.subTest(error_type=error_type):
+                requests_get.side_effect = side_effect
+
+                with self.assertRaises(BackendCollectionRunError) as raised:
+                    fetch_collection_operation_readiness(
+                        endpoint_url="http://backend/readiness",
+                        collection_run_id=101,
+                        operation="BID_NOTICE_LIST",
+                    )
+
+                self.assertEqual(raised.exception.error_type, error_type)
+                self.assertEqual(raised.exception.retryable, retryable)
+                self.assertNotIn("backend-secret", str(raised.exception))
+
+        requests_get.side_effect = None
+        for status_code, error_type, retryable in (
+            (408, RemoteErrorType.TIMEOUT, True),
+            (429, RemoteErrorType.RATE_LIMITED, True),
+            (503, RemoteErrorType.REMOTE_SERVER_ERROR, True),
+            (400, RemoteErrorType.INVALID_REQUEST, False),
+            (401, RemoteErrorType.AUTHENTICATION_ERROR, False),
+            (403, RemoteErrorType.AUTHENTICATION_ERROR, False),
+        ):
+            with self.subTest(status_code=status_code):
+                requests_get.return_value = FakeResponse({}, status_code=status_code)
+
+                with self.assertRaises(BackendCollectionRunError) as raised:
+                    fetch_collection_operation_readiness(
+                        endpoint_url="http://backend/readiness",
+                        collection_run_id=101,
+                        operation="BID_NOTICE_LIST",
+                    )
+
+                self.assertEqual(raised.exception.error_type, error_type)
+                self.assertEqual(raised.exception.retryable, retryable)
+                self.assertEqual(raised.exception.http_status, status_code)
 
 
 class RuntimeConfigTests(unittest.TestCase):

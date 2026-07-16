@@ -12,6 +12,15 @@ ACCEPTED_STATUSES = {
     "PROCESSED",
     "PARTIALLY_PROCESSED",
 }
+READINESS_COUNT_FIELDS = (
+    "sourcePayloadCount",
+    "pendingPayloadCount",
+    "processedPayloadCount",
+    "partiallyProcessedPayloadCount",
+    "failedPayloadCount",
+    "itemCount",
+    "failedItemCount",
+)
 
 
 class BackendRemoteError(RemoteCallError):
@@ -347,11 +356,134 @@ def complete_collection_operation(
         BackendCollectionRunError,
     )
 
-    return {
+    result = {
         **unwrapped_payload,
         "collectionRunId": collection_run_id,
         "operation": operation,
     }
+    if operation == "BID_NOTICE_LIST":
+        # 이후 Airflow branch가 사용할 값은 client 경계에서 한 번 검증해 둔다.
+        result["totalNoticeCount"] = get_total_notice_count(result)
+
+    return result
+
+
+def _required_non_negative_int(
+    response_payload: dict[str, object],
+    field_name: str,
+) -> int:
+    """Backend 숫자 계약에서 bool을 제외한 0 이상의 정수만 허용한다."""
+
+    value = response_payload.get(field_name)
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise BackendCollectionRunError(
+            f"Backend response {field_name} must be an integer",
+            error_type=RemoteErrorType.CONTRACT_ERROR,
+            retryable=False,
+        )
+    if value < 0:
+        raise BackendCollectionRunError(
+            f"Backend response {field_name} must be non-negative",
+            error_type=RemoteErrorType.CONTRACT_ERROR,
+            retryable=False,
+        )
+
+    return value
+
+
+def get_total_notice_count(response_payload: dict[str, object]) -> int:
+    """공고 목록 complete 응답의 분기 기준을 공통 Backend 계약으로 검증한다."""
+
+    return _required_non_negative_int(response_payload, "totalNoticeCount")
+
+
+def _validate_collection_operation_readiness(
+    response_payload: dict[str, object],
+    collection_run_id: int,
+    operation: str,
+) -> dict[str, object]:
+    response_collection_run_id = _required_non_negative_int(
+        response_payload,
+        "collectionRunId",
+    )
+    if response_collection_run_id < 1:
+        raise BackendCollectionRunError(
+            "Backend readiness collectionRunId must be positive",
+            error_type=RemoteErrorType.CONTRACT_ERROR,
+            retryable=False,
+        )
+    if response_collection_run_id != collection_run_id:
+        raise BackendCollectionRunError(
+            "Backend readiness collectionRunId mismatch",
+            error_type=RemoteErrorType.CONTRACT_ERROR,
+            retryable=False,
+        )
+
+    response_operation = response_payload.get("operation")
+    if not isinstance(response_operation, str):
+        raise BackendCollectionRunError(
+            "Backend readiness operation must be a string",
+            error_type=RemoteErrorType.CONTRACT_ERROR,
+            retryable=False,
+        )
+    if response_operation != operation:
+        raise BackendCollectionRunError(
+            "Backend readiness operation mismatch",
+            error_type=RemoteErrorType.CONTRACT_ERROR,
+            retryable=False,
+        )
+
+    validated_payload = dict(response_payload)
+    for field_name in READINESS_COUNT_FIELDS:
+        validated_payload[field_name] = _required_non_negative_int(
+            response_payload,
+            field_name,
+        )
+
+    ready_to_complete = response_payload.get("readyToComplete")
+    if not isinstance(ready_to_complete, bool):
+        raise BackendCollectionRunError(
+            "Backend readiness readyToComplete must be a boolean",
+            error_type=RemoteErrorType.CONTRACT_ERROR,
+            retryable=False,
+        )
+    if ready_to_complete and validated_payload["pendingPayloadCount"] > 0:
+        raise BackendCollectionRunError(
+            "Backend readiness cannot be ready while source payloads are pending",
+            error_type=RemoteErrorType.CONTRACT_ERROR,
+            retryable=False,
+        )
+    validated_payload["readyToComplete"] = ready_to_complete
+
+    return validated_payload
+
+
+def fetch_collection_operation_readiness(
+    endpoint_url: str,
+    collection_run_id: int,
+    operation: str,
+    timeout_seconds: int = 10,
+    auth_token: str | None = None,
+) -> dict[str, object]:
+    """특정 collection run operation의 비동기 처리 완료 준비 상태를 조회한다."""
+
+    response_payload = _request_backend_json(
+        requests.get,
+        endpoint_url,
+        BackendCollectionRunError,
+        timeout_seconds=timeout_seconds,
+        headers=_build_json_headers(auth_token),
+    )
+    unwrapped_payload = _unwrap_backend_response(
+        response_payload,
+        BackendCollectionRunError,
+    )
+
+    return _validate_collection_operation_readiness(
+        unwrapped_payload,
+        collection_run_id,
+        operation,
+    )
 
 
 def _build_license_limit_collection_target_params(

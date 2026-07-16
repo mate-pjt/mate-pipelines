@@ -44,6 +44,11 @@ PIPELINE_LOG_FIELD_NAMES: Final = MappingProxyType(
         "succeeded_item_count": "succeededItemCount",
         "failed_item_count": "failedItemCount",
         "pending_count": "pendingCount",
+        "source_payload_count": "sourcePayloadCount",
+        "pending_payload_count": "pendingPayloadCount",
+        "processed_payload_count": "processedPayloadCount",
+        "partially_processed_payload_count": "partiallyProcessedPayloadCount",
+        "failed_payload_count": "failedPayloadCount",
         "error_type": "errorType",
         "http_status": "httpStatus",
         "retryable": "retryable",
@@ -69,6 +74,11 @@ class PipelineLogContext:
     succeeded_item_count: int | None = None
     failed_item_count: int | None = None
     pending_count: int | None = None
+    source_payload_count: int | None = None
+    pending_payload_count: int | None = None
+    processed_payload_count: int | None = None
+    partially_processed_payload_count: int | None = None
+    failed_payload_count: int | None = None
     error_type: RemoteErrorType | None = None
     http_status: int | None = None
     retryable: bool | None = None

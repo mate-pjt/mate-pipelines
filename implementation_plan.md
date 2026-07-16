@@ -1,317 +1,346 @@
-# MAT-43 Airflow 구조화 로깅 및 HTTP 오류 분류 공통화
+# MAT-45 Collection Run Operation Readiness Sensor
 
 status: approved
-active_track: MAT-43-airflow-structured-logging
-linear_issue: MAT-43
+active_track: MAT-45-readiness-sensor
+linear_issue: MAT-45
 repo: mate-pipelines
 readiness: ready
 
 ## 0. 목적
 
-현재 파이프라인은 나라장터와 Mate Backend를 호출하지만, 실패 원인과 재시도 여부를 각 클라이언트와 DAG가 제각각 판단한다. 로그도 자유 형식 문자열이라 운영자가 다음 질문에 빠르게 답하기 어렵다.
+Airflow가 나라장터 원문 JSON을 Mate Backend에 전달한 직후 operation 완료를 요청하지 않고, Backend 공통 Job 처리가 끝날 때까지 명시적인 readiness API로 기다린 뒤 안전한 시점에만 complete API를 호출한다.
 
-- 어느 외부 시스템 호출이 실패했는가?
-- 어떤 collection run과 operation에서 실패했는가?
-- 재시도하면 회복될 오류인가?
-- Airflow가 몇 번째 시도 중이며 다시 시도할 예정인가?
-- 정상적인 0건 응답인가, 데이터 수집에 실패한 것인가?
-
-이번 작업은 Mate가 직접 남기는 운영 로그와 HTTP 오류 분류를 공통화한다.
+현재 `nara_bid_notice_enrichment_sync`는 모든 page의 HTTP 접수가 끝났다는 사실만 확인하고 complete를 호출한다. 그러나 ingest HTTP 성공은 원문과 공통 Job을 안전하게 접수했다는 뜻이며, 공고·면허제한 정규화가 끝났다는 뜻은 아니다.
 
 ```text
-Airflow task
-  -> 공통 실행 경계
-       -> HTTP client 호출
-       -> 성공 결과 요약 로그
-       -> 실패 유형 분류
-       -> 재시도 여부와 시도 횟수를 포함한 실패 로그
-       -> Airflow에 예외 전달
+Airflow 원문 전달 완료
+-> Backend 공통 Job은 RECEIVED / PROCESSING일 수 있음
+-> readiness Sensor가 operation 전체를 조회
+-> 처리 중이면 worker slot을 반납하고 60초 뒤 재확인
+-> 모두 terminal이고 전체 실패가 없으면 complete
+-> 페이지 전체 실패가 있으면 complete 없이 DAG 실패
 ```
 
-Airflow 자체 로그는 그대로 유지한다. Airflow는 task 시작, 종료, 재시도, scheduler 상태를 기록하고, Mate 로그는 collection run, operation, request key, 처리 건수와 외부 호출 실패 이유를 기록한다.
+## 1. 확정된 운영 계약
 
-## 1. 범위
+- Sensor는 page마다 만들지 않고 operation마다 하나만 둔다.
+- 해당 operation의 모든 page가 Backend에 접수된 뒤 Sensor를 시작한다.
+- Airflow `reschedule` Sensor를 사용해 대기 중 worker slot을 반환한다.
+- 확인 간격은 고정 60초다.
+- 최대 대기시간은 첫 확인부터 30분이다.
+- 지수 백오프와 `soft_fail`은 사용하지 않는다.
+- `RECEIVED`, `PROCESSING`, `RETRY_WAIT`가 있으면 다시 확인한다.
+- `FAILED` Job이 하나라도 있으면 남은 Job 상태와 관계없이 complete를 호출하지 않고 DAG를 실패시킨다.
+- `PARTIALLY_PROCESSED`만 존재하고 전체 `FAILED`가 없으면 complete를 허용한다.
+- complete API의 오류 응답을 polling 신호로 사용하지 않는다.
+- readiness는 조회 시점 snapshot이며 complete API의 잠금과 재검사가 최종 권위다.
+
+## 2. 범위
 
 ### 이번 작업에서 하는 것
 
-- Mate 운영 이벤트 코드와 공통 로그 필드를 정의한다.
-- 표준 Python `logging`의 구조화 필드(`extra`)를 사용한다.
-- Airflow UI에서 구조화 필드를 읽을 수 있는 사람이 읽기 쉬운 formatter를 추가한다.
-- 나라장터와 Mate Backend HTTP 오류를 재시도 가능/불가능으로 분류한다.
-- HTTP client는 오류를 분류하고, Airflow task 경계가 한 번만 로그를 남기게 한다.
-- 현재 enrichment DAG의 나라장터 조회, Backend 전달, operation 완료 경로에 적용한다.
-- 비밀값과 원문 JSON이 로그에 노출되지 않도록 검증한다.
+- MAT-36 operation readiness API를 호출하는 Backend client를 추가한다.
+- readiness 응답의 필수 필드와 타입을 검증한다.
+- 공고 목록과 면허제한이 함께 사용하는 TaskFlow Sensor를 추가한다.
+- 공고 목록 원문 전달과 complete 사이에 Sensor를 연결한다.
+- 면허제한 원문 전달과 complete 사이에 Sensor를 연결한다.
+- 공고 0건이면 면허제한 API와 source payload 접수를 생략한다.
+- 공고 0건 분기 뒤에도 LICENSE_LIMIT readiness와 complete를 거쳐 operation을 정상 완료한다.
+- MAT-43의 구조화 로그와 HTTP 오류 분류를 재사용한다.
 
 ### 이번 작업에서 하지 않는 것
 
-- 외부 로그 수집 플랫폼, 대시보드, 알림을 구축하지 않는다.
-- Backend의 AppLog 또는 로깅 설정을 수정하지 않는다.
-- 모든 과거 DAG를 한 번에 전환하지 않는다.
-- readiness Sensor나 참가가능지역 수집 기능을 구현하지 않는다.
-- 로그를 애플리케이션 코드에서 JSON 문자열로 직접 직렬화하지 않는다.
+- Backend Job 처리·claim·recovery·complete 로직을 변경하지 않는다.
+- 참가가능지역 API 수집을 구현하지 않는다. MAT-11에서 같은 Sensor를 재사용한다.
+- 기초금액 수집을 구현하지 않는다.
+- custom Trigger나 별도 triggerer 기반 deferrable operator를 만들지 않는다.
+- complete API가 operation을 자동 완료하게 만들지 않는다.
+- readiness 응답을 장기 저장하거나 별도 application DB에 기록하지 않는다.
 
-중앙 로그 수집과 JSON encoder는 후속 관측성 작업에서 다룬다. 이번에 로그 호출부와 필드 계약을 안정화하면, 나중에는 formatter와 handler만 교체해도 된다.
-
-## 2. 책임 분리
-
-### HTTP client
-
-나라장터 또는 Backend와 통신하고, 응답을 안전한 공통 오류로 바꾼다.
+## 3. 전체 DAG 흐름
 
 ```text
-timeout 발생
--> RemoteCallError(errorType=TIMEOUT, retryable=true)
-
-Backend 응답 계약 불일치
--> RemoteCallError(errorType=CONTRACT_ERROR, retryable=false)
+collection run 생성
+-> 공고 목록 첫 page 수집/전달
+-> 공고 목록 나머지 page 병렬 수집/전달
+-> BID_NOTICE_LIST readiness Sensor
+   -> FAILED 존재: DAG 실패
+   -> pending 존재: 60초 뒤 재확인
+   -> terminal + 전체 FAILED 없음: 통과
+-> BID_NOTICE_LIST complete
+-> totalNoticeCount 확인
+   -> 0건: 면허제한 외부 API/원문 전달 생략
+   -> 1건 이상: 면허제한 모든 page 수집/전달
+-> LICENSE_LIMIT readiness Sensor
+   -> FAILED 존재: DAG 실패
+   -> pending 존재: 60초 뒤 재확인
+   -> terminal + 전체 FAILED 없음: 통과
+-> LICENSE_LIMIT complete
 ```
 
-HTTP client는 로그를 남기지 않는다. 이 계층에는 Airflow의 현재 시도 횟수나 최종 재시도 여부가 없기 때문이다.
+공고 0건일 때 면허제한 수집을 생략하는 이유는 Backend의 확정 불변식 때문이다.
 
-### Airflow task 실행 경계
+```text
+기준 공고 0건 + LICENSE_LIMIT Job 0건
+-> 할 대상이 없는 정상 실행
 
-task가 외부 호출을 실행하는 공통 진입점이다. 성공과 실패를 한 번만 기록하고 예외를 다시 던져 Airflow가 task 상태와 재시도를 관리하게 한다.
+기준 공고 0건 + LICENSE_LIMIT Job 1건 이상
+-> 수집 범위와 보강 작업이 모순된 저장 상태
+-> Backend C006
+```
+
+## 4. Backend API 계약
+
+### 4.1 Endpoint
+
+```http
+GET /internal/v1/nara/collection-runs/{collectionRunId}/operations/{operation}/readiness
+```
+
+이번 DAG에서 사용하는 operation은 다음 두 개다.
+
+- `BID_NOTICE_LIST`
+- `LICENSE_LIMIT`
+
+### 4.2 응답
+
+```json
+{
+  "isSuccess": true,
+  "data": {
+    "collectionRunId": 101,
+    "operation": "LICENSE_LIMIT",
+    "sourcePayloadCount": 3,
+    "pendingPayloadCount": 1,
+    "processedPayloadCount": 2,
+    "partiallyProcessedPayloadCount": 0,
+    "failedPayloadCount": 0,
+    "itemCount": 100,
+    "failedItemCount": 0,
+    "readyToComplete": false
+  }
+}
+```
+
+Backend client는 기존 `_request_backend_json()`과 `_unwrap_backend_response()`를 재사용하고 다음 계약을 추가 검증한다.
+
+- `collectionRunId`가 요청한 값과 같은 양의 정수
+- `operation`이 요청한 값과 같은 문자열
+- 모든 count가 `bool`이 아닌 0 이상의 정수
+- `readyToComplete`가 boolean
+- `readyToComplete=true`인데 `pendingPayloadCount>0`인 모순 응답은 계약 오류
+- 필수 필드 누락이나 타입 불일치는 재시도해도 해결되지 않는 `CONTRACT_ERROR`
+
+URL, 인증 토큰, 전체 응답 JSON은 예외 메시지와 로그에 포함하지 않는다.
+
+## 5. Sensor 설계
+
+### 5.1 TaskFlow Sensor
+
+현재 DAG의 TaskFlow 스타일을 유지해 하나의 공통 Sensor 함수를 operation별 task id로 호출한다.
 
 ```python
-execute_remote_call(
-    context=RemoteCallContext(
-        operation="LICENSE_LIMIT",
-        remote_system="NARA",
-        collection_run_id=101,
-        page_no=2,
-    ),
-    action=lambda: nara_client.fetch_license_limits(...),
+@task.sensor(
+    mode="reschedule",
+    poke_interval=60,
+    timeout=30 * 60,
+    soft_fail=False,
 )
+def wait_for_operation_readiness(
+    collection_context: dict[str, object],
+    operation: str,
+) -> PokeReturnValue:
+    ...
 ```
 
-이 helper는 HTTP client 내부에서 호출하지 않는다. DAG task가 호출 경계에서 사용한다.
-
-### Airflow
-
-예외가 task 밖으로 전달되면 Airflow의 `retries`와 `retry_delay` 설정이 실제 재실행을 담당한다. 공통 helper는 재시도 정책을 새로 구현하지 않고 현재 task의 시도 횟수와 남은 재시도를 로그에 기록한다.
-
-- 재시도 가능한 오류는 일반 예외로 다시 전달해 Airflow의 설정된 retry를 사용한다.
-- 재시도 불가능한 오류는 `AirflowFailException`으로 변환해 남은 retry가 있어도 즉시 최종 실패시킨다.
-- task 코드 안에서 `sleep` 또는 자체 반복문으로 재호출하지 않는다.
-
-## 3. 모듈 구조
-
-새 공통 모듈은 다음 책임으로 나눈다.
+호출 시 task id만 명확하게 분리한다.
 
 ```text
-plugins/mate_pipelines/
-  pipeline_logging.py   이벤트 코드, 공통 필드, 로그 출력
-  remote_errors.py      외부 호출 오류 유형과 예외 계약
-  task_execution.py     task 경계 실행, 시도 횟수와 로그 레벨 결정
-
-config/
-  log_config.py         Airflow 기본 설정을 보존한 Mate formatter 설정
+wait_for_bid_notice_list_readiness
+wait_for_license_limit_readiness
 ```
 
-`docker-compose.yaml`에는 Airflow가 `config.log_config`를 사용하도록 최소 설정만 추가한다. formatter는 Mate 필드가 있는 로그에는 `key=value` 형식의 부가 정보를 표시하고, 일반 Airflow 로그는 기존 형식을 유지한다.
+Sensor에는 모든 page 응답 본문을 인자로 넘기지 않는다. page 전달 task와 Sensor 사이에는 Airflow dependency만 연결하고, Sensor 입력은 작은 `collection_context`와 operation만 사용한다.
 
-## 4. 로그 계약
+### 5.2 상태 판단 순서
 
-### 4.1 이벤트 코드
+한 번의 poke에서 다음 순서로 판단한다.
 
-문자열 오타와 임의 확장을 막기 위해 `PipelineEventCode(StrEnum)`로 관리한다.
+1. readiness API 호출 자체가 실패하면 MAT-43 공통 오류 분류를 따른다.
+2. Backend client가 `readyToComplete == true`이면서 `pendingPayloadCount > 0`인 모순 응답을 `CONTRACT_ERROR`로 거부한다.
+3. `failedPayloadCount > 0`이면 `AirflowFailException`으로 즉시 실패한다.
+4. `pendingPayloadCount > 0`이면 `PokeReturnValue(is_done=False)`를 반환한다.
+5. `readyToComplete == true`이면 `PokeReturnValue(is_done=True)`를 반환한다.
+6. pending과 FAILED가 없는데 `readyToComplete == false`이면 새 Job이 생길 경로가 이미 끝난 상태이므로 계약 불일치로 즉시 실패한다.
 
-| 이벤트 코드 | 의미 |
-|---|---|
-| `COLLECTION_RUN_CREATED` | Backend에 collection run이 생성되거나 기존 run을 반환받음 |
-| `SOURCE_PAGE_COLLECTED` | 나라장터 페이지 한 건을 정상 조회함 |
-| `SOURCE_PAYLOAD_ACCEPTED` | 원문 JSON이 Backend에 안전하게 접수됨 |
-| `PROCESSING_READINESS_CHECKED` | Backend의 비동기 처리 상태를 확인함 |
-| `COLLECTION_OPERATION_COMPLETED` | operation 완료 요청이 성공함 |
-| `REMOTE_REQUEST_FAILED` | 나라장터 또는 Backend 호출이 실패함 |
-
-`PROCESSING_READINESS_CHECKED`는 계약만 먼저 정의한다. MAT-11에서 Sensor가 구현될 때 사용하며 이번 작업에서 Sensor를 새로 만들지 않는다.
-
-공고, 면허제한, 참가가능지역마다 이벤트 코드를 복제하지 않는다. 어떤 작업인지는 `operation=BID_NOTICE_LIST`, `LICENSE_LIMIT`, `PARTICIPATION_REGION` 필드로 구분한다.
-
-### 4.2 오류 유형
-
-이벤트와 오류 유형은 목적이 다르므로 `RemoteErrorType(StrEnum)`를 별도로 둔다.
-
-- `TIMEOUT`
-- `CONNECTION_ERROR`
-- `RATE_LIMITED`
-- `REMOTE_SERVER_ERROR`
-- `AUTHENTICATION_ERROR`
-- `INVALID_REQUEST`
-- `CONTRACT_ERROR`
-- `REMOTE_BUSINESS_ERROR`
-- `UNKNOWN_REMOTE_ERROR`
-
-### 4.3 공통 필드
-
-로그마다 필요한 값만 추가하되 이름은 고정한다.
-
-| 구분 | 필드 |
-|---|---|
-| 식별 | `eventCode`, `operation`, `remoteSystem` |
-| 실행 | `collectionRunId`, `requestKey`, `pageNo`, `status`, `elapsedMs` |
-| 처리 결과 | `itemCount`, `succeededItemCount`, `failedItemCount`, `pendingCount` |
-| 오류/재시도 | `errorType`, `httpStatus`, `retryable`, `willRetry`, `attempt`, `maxAttempts` |
-
-Airflow가 이미 제공하는 `dag_id`, `task_id`, `run_id`는 Mate 로그 호출부에서 매번 중복 입력하지 않는다. 후속 JSON formatter가 필요하면 Airflow LogRecord에서 자동 보강한다.
-
-### 4.4 로그 양과 레벨
-
-- 성공 로그는 item마다 남기지 않고 페이지 또는 operation당 한 건만 남긴다.
-- 같은 실패는 HTTP client와 task에서 중복 기록하지 않고 task 경계에서 한 번만 남긴다.
-- 정상 진행과 결과 요약은 `INFO`다.
-- 재시도 가능한 실패이며 시도가 남았으면 `WARNING`이다.
-- 재시도 불가능하거나 마지막 시도까지 실패했으면 `ERROR`다.
-
-예시:
+마지막 경우의 예는 다음과 같다.
 
 ```text
-원문 999건 조회 성공
-INFO SOURCE_PAGE_COLLECTED operation=LICENSE_LIMIT pageNo=2 itemCount=999 elapsedMs=412
-
-Backend 503, 1/3회차
-WARNING REMOTE_REQUEST_FAILED remoteSystem=MATE_BACKEND errorType=REMOTE_SERVER_ERROR retryable=true willRetry=true attempt=1 maxAttempts=3
-
-Backend 응답 계약 불일치
-ERROR REMOTE_REQUEST_FAILED remoteSystem=MATE_BACKEND errorType=CONTRACT_ERROR retryable=false willRetry=false
+모든 원문 전달 task 성공
+-> sourcePayloadCount=0
+-> pending=0
+-> readyToComplete=false
 ```
 
-## 5. HTTP 오류 분류
+이 상태는 기다려도 바뀔 원인이 없으므로 30분을 낭비하지 않는다.
 
-| 상황 | 분류 | 재시도 |
-|---|---|---|
-| 연결 실패, timeout | `CONNECTION_ERROR`, `TIMEOUT` | 가능 |
-| HTTP 408 | `TIMEOUT` | 가능 |
-| HTTP 429 | `RATE_LIMITED` | 가능 |
-| HTTP 5xx | `REMOTE_SERVER_ERROR` | 가능 |
-| HTTP 400 | `INVALID_REQUEST` | 불가 |
-| HTTP 401, 403 | `AUTHENTICATION_ERROR` | 불가 |
-| JSON 구조 또는 필수 필드 불일치 | `CONTRACT_ERROR` | 불가 |
-| Backend requestKey 불일치 | `CONTRACT_ERROR` | 불가 |
-| Backend가 최종 `FAILED` 반환 | `REMOTE_BUSINESS_ERROR` | 불가 |
-| 나라장터 정상 응답 `totalCount=0` | 성공 | 해당 없음 |
+### 5.3 HTTP 오류와 대기의 구분
 
-나라장터 HTTP 200 응답의 `resultCode`는 공식 명세에서 확인한 알려진 코드를 다음처럼 분류한다.
+- timeout, 연결 실패, HTTP 408/429/5xx: `execute_remote_call()`이 재시도 가능한 오류로 유지한다.
+- 인증·입력·응답 계약 오류: 재시도 없는 실패로 변환한다.
+- 정상 200 응답에서 pending 존재: 예외가 아니라 Sensor reschedule이다.
+- Sensor timeout: operation을 건너뛰지 않고 DAG를 실패시킨다.
 
-- 인증/입력 오류: 재시도 불가
-- 서버 일시 오류: 재시도 가능
-- HTTP 429: 재시도 가능
-- 나라장터 `resultCode=22` 일일 활용건수 초과: 재시도 불가
-- 아직 분류하지 못한 코드: `UNKNOWN_REMOTE_ERROR`, 일반 최대 횟수까지 재시도
+Sensor의 `is_done=False`는 Airflow task retry 횟수를 소비하지 않는다. 외부 HTTP 호출 실패만 task retry 정책의 대상이다.
 
-알 수 없는 코드를 무한 재시도하지 않는다. Airflow task의 최대 시도 횟수를 모두 사용하면 최종 실패한다.
+## 6. 공고 0건 분기
 
-기존 공개 함수와 예외 클래스를 즉시 무리하게 없애지 않는다. 호출부 호환성이 필요하면 기존 예외가 안전한 공통 오류를 상속하도록 전환하고, 최종적으로 DAG가 공통 속성만 사용하게 한다.
-
-## 6. 민감 정보 보호
-
-다음 값은 로그 필드, 메시지, 예외 문자열에 넣지 않는다.
-
-- 나라장터 `serviceKey`
-- `Authorization`, access token과 전체 request header
-- query string을 포함한 전체 URL
-- 원문 JSON과 전체 response JSON
-
-허용하는 값은 `remoteSystem=NARA`, operation, page 번호, HTTP status, 안전한 오류 유형과 처리 건수다.
-
-`requests` 예외 문자열에는 query string이 포함될 수 있으므로 그대로 로그하지 않는다. 예상 가능한 외부 오류는 민감 값을 제거한 `RemoteCallError`로 변환한다. 디버깅용 원본 예외가 필요하더라도 로그 출력 전에 비밀값이 포함되지 않는지 테스트로 보장한다.
-
-## 7. 구현 Slice
-
-### Slice 1. 구조화 로그 계약과 formatter
-
-목표는 애플리케이션 동작을 바꾸지 않고 공통 로그 언어와 출력 기반을 만드는 것이다.
-
-- `PipelineEventCode`, `RemoteErrorType`, 공통 context 모델 추가
-- `PipelineLog` 또는 동등한 얇은 로깅 facade 추가
-- 선택 필드가 없어도 안전하게 출력되는 formatter 추가
-- Airflow 기본 로그 형식을 보존하면서 Mate 필드만 `key=value`로 추가
-- 이벤트 코드, 필드 누락, 일반 Airflow 로그 회귀, 비밀값 비노출 테스트
-
-이 Slice가 끝나면 Airflow UI에서 다음처럼 읽을 수 있어야 한다.
+BID_NOTICE_LIST complete 응답의 `totalNoticeCount`를 사용한다.
 
 ```text
-Source page collected | eventCode=SOURCE_PAGE_COLLECTED operation=LICENSE_LIMIT pageNo=1 itemCount=24
+totalNoticeCount == 0
+-> skip_license_limit_collection 경로
+-> 나라장터 면허제한 API 호출 없음
+-> Backend 면허제한 source payload 접수 없음
+-> LICENSE_LIMIT readiness 조회
+-> 기준 공고 0건 + Job 0건이므로 readyToComplete=true
+-> LICENSE_LIMIT complete
+
+totalNoticeCount > 0
+-> 기존 면허제한 page 수집 경로
 ```
 
-### Slice 2. HTTP 오류 분류 공통화
+TaskFlow branch와 no-op join을 사용하고, join 이후 LICENSE_LIMIT Sensor는 `none_failed_min_one_success` 계열 trigger rule로 선택된 정상 경로만 이어받는다. 분기와 join은 다음을 보장해야 한다.
 
-나라장터와 Backend 클라이언트의 실패를 공통 계약으로 바꾼다.
+- 0건 경로에서 면허제한 수집 task가 실행되지 않음
+- 1건 이상 경로에서 skip task가 실행되지 않음
+- 어느 정상 경로에서도 LICENSE_LIMIT Sensor와 complete는 실행됨
+- 수집 경로가 실패하면 join이 성공으로 우회하지 않음
 
-- `RemoteCallError`와 안전한 오류 속성 추가
-- timeout, connection, HTTP status 분류
-- 나라장터 `resultCode` 분류
-- Backend 실패 상태, requestKey 불일치, 응답 구조 오류 분류
-- 정상 0건 응답은 성공으로 유지
-- 기존 client 함수의 성공 반환 형태는 유지
-- 클라이언트 안에서는 로그를 남기지 않음
+`totalNoticeCount`가 누락되거나 음수이거나 정수가 아니면 Backend 응답 계약 오류로 DAG를 실패시킨다.
 
-공식 나라장터 `resultCode` 목록은 저장소의 API 명세를 기준으로 매핑하고, 확인되지 않은 코드를 임의로 영구 실패로 단정하지 않는다.
+## 7. Task와 데이터 계약
 
-### Slice 3. task 실행 경계와 enrichment DAG 적용
+| Task | 입력 | 출력 | 저장 위치 |
+|---|---|---|---|
+| readiness API client | endpoint, run ID, operation | 검증된 readiness dictionary | 저장하지 않음 |
+| BID_NOTICE_LIST Sensor | collection context, operation | 완료 여부만 반환 | readiness 응답 저장 안 함 |
+| 공고 0건 분기 | BID_NOTICE_LIST complete result | 선택한 task id | Airflow task state |
+| LICENSE_LIMIT Sensor | collection context, operation | 완료 여부만 반환 | readiness 응답 저장 안 함 |
+| operation complete | collection context, Sensor dependency | 기존 complete 응답 | 기존 XCom |
 
-- `execute_remote_call` 공통 helper 추가
-- Airflow 현재 시도 횟수와 최대 시도 횟수 계산
-- 성공 시 이벤트별 결과 요약 로그
-- 실패 시 `retryable`, `willRetry`, `attempt`, `maxAttempts`를 한 번만 기록
-- 현재 `nara_bid_notice_enrichment_sync`의 나라장터 조회, Backend 원문 전달, operation 완료 호출에 적용
-- 기존 직접 `LOGGER.info` 중 같은 의미의 로그는 공통 이벤트로 교체
-- readiness 이벤트는 호출 API만 준비하고 Sensor 기능은 추가하지 않음
+readiness 전체 응답, 원문 JSON, 서비스 키, 인증 토큰은 Sensor XCom과 로그에 저장하지 않는다. readiness 숫자는 구조화 로그에만 남긴다.
 
-대기열이나 새로운 retry loop를 만들지 않는다. helper가 예외를 다시 던지고 Airflow가 기존 task retry 정책대로 재실행한다.
+## 8. 코드 변경 예상 범위
 
-## 8. 테스트 전략
+### `plugins/mate_pipelines/backend/client.py`
 
-### 로그 계약
+- operation readiness GET client 추가
+- readiness 응답 필수 필드와 타입 검증
+- 기존 Backend HTTP 오류 분류와 인증 header 재사용
 
-- 이벤트 코드와 오류 유형이 안정된 문자열로 출력됨
-- 선택 필드가 없는 일반 로그가 깨지지 않음
-- 성공은 `INFO`, 재시도 예정 실패는 `WARNING`, 최종/영구 실패는 `ERROR`
-- 성공 페이지 한 건당 요약 로그 한 건
-- 실패 한 번당 Mate 실패 로그 한 건
-- serviceKey, Authorization, query string, 원문 JSON이 로그에 없음
+### `dags/nara_bid_notice_enrichment_sync.py`
 
-### HTTP 분류
+- readiness endpoint URL helper
+- 공통 `@task.sensor` 추가
+- 공고·면허제한 원문 전달 이후 Sensor dependency 연결
+- complete task가 Sensor 이후 실행되도록 입력과 dependency 정리
+- 공고 0건 면허제한 수집 skip branch와 join 추가
+- MAT-43 `PROCESSING_READINESS_CHECKED` 구조화 로그 적용
+- 기존 "readiness Sensor가 아직 없다" 임시 주석 제거
 
-- timeout, connection, 408, 429, 5xx는 재시도 가능
-- 400, 401, 403과 응답 계약 오류는 재시도 불가
-- 알려진 나라장터 업무 오류 분류
-- 알 수 없는 나라장터 코드는 제한된 재시도 대상으로 분류
-- `totalCount=0`은 오류가 아님
-- Backend requestKey 불일치와 `FAILED` 응답 구분
+별도 공통 모듈은 먼저 만들지 않는다. 현재와 다음 참가가능지역 수집은 같은 enrichment DAG 안에서 operation 인자만 바꿔 Sensor를 재사용할 수 있다. 다른 DAG에서도 같은 코드가 필요해질 때 순수 판단 로직을 모듈로 추출한다.
 
-### DAG 회귀
+## 9. 설정
 
-- enrichment DAG import 성공
-- 성공 흐름의 API 호출 순서와 payload가 바뀌지 않음
-- 재시도 가능한 오류가 task 밖으로 전달됨
-- 재시도 불가 오류는 `AirflowFailException`으로 전달되어 남은 retry 없이 즉시 실패
-- retry helper 안에 별도 반복문이나 `sleep`이 없음
-- MAT-11의 readiness Sensor 기능이 이번 변경에 포함되지 않았는지 확인
+확정된 운영값은 코드의 명시적인 기본 계약으로 둔다.
 
-## 9. 검증 명령
+```text
+READINESS_POKE_INTERVAL_SECONDS = 60
+READINESS_TIMEOUT_SECONDS = 1800
+```
+
+이번 작업에서는 Airflow Variable이나 새 환경 변수를 추가하지 않는다. 운영 환경별로 값이 달라질 근거가 아직 없고, DAG import 시 외부 설정 조회도 만들지 않는다.
+
+기존 설정은 그대로 재사용한다.
+
+- `MATE_BACKEND_BASE_URL`
+- `MATE_BACKEND_HTTP_TIMEOUT_SECONDS`
+- `MATE_BACKEND_INGESTION_TOKEN`
+
+## 10. 재시도·중복·복구
+
+- readiness GET은 읽기 요청이므로 같은 operation을 반복 조회해도 부작용이 없다.
+- Sensor reschedule은 같은 collection run과 operation을 다시 조회한다.
+- source payload request key와 complete 멱등 계약은 변경하지 않는다.
+- Sensor task를 clear해도 현재 Backend Job 상태에서 다시 조회한다.
+- Airflow worker가 종료돼도 reschedule 상태는 Airflow metadata DB에 남아 다시 실행된다.
+- Backend worker가 종료되면 공통 Job recovery가 stale Job을 다시 처리하고 Sensor는 그 결과를 기다린다.
+- DAG 재실행으로 기존 collectionRunKey가 재사용되면 Backend가 기존 run과 Job 결과를 반환한다.
+
+## 11. 로깅과 관측성
+
+매 poke마다 `PROCESSING_READINESS_CHECKED` 이벤트를 남긴다.
+
+```text
+eventCode=PROCESSING_READINESS_CHECKED
+remoteSystem=MATE_BACKEND
+collectionRunId=101
+operation=LICENSE_LIMIT
+status=WAITING | READY | FAILED
+sourcePayloadCount=3
+pendingPayloadCount=1
+failedPayloadCount=0
+itemCount=100
+failedItemCount=0
+```
+
+현재 `PipelineLogContext`에 없는 count 필드는 필요한 최소 범위만 보강한다. 전체 readiness JSON을 문자열로 로그에 넣지 않는다.
+
+## 12. 검증 책임
+
+Implement workflow는 승인된 기능 흐름을 완성하고 컴파일, DAG import와 기존 검증으로 실행 가능한 상태를 확인한다.
+
+Test workflow는 승인된 기능 계약, 실제 구현 diff와 현재 코드를 근거로 검증 전략과 범위를 독립적으로 결정한다.
+
+## 13. 구현 Slice
+
+이 작업은 서로 실행 불가능한 중간 상태로 잘게 나누지 않고 하나의 수직 Slice로 구현한다.
+
+```text
+Backend readiness client
+-> 공통 Sensor
+-> BID_NOTICE_LIST 연결
+-> 0건 branch
+-> LICENSE_LIMIT 연결
+-> 컴파일, DAG import, 기존 검증 확인
+```
+
+client만 추가하거나 Sensor를 complete와 연결하지 않은 상태를 독립 완료 Slice로 취급하지 않는다.
+
+## 14. 검증 명령
 
 ```bash
-python3 -m unittest discover -s tests -v
-python3 -m compileall dags plugins/mate_pipelines
+python3 -m compileall dags plugins config tests
+pytest -q
+docker compose config
 git diff --check
 .agents/bin/workflow check
 ```
 
-Airflow 실행 환경에서는 추가로 다음을 확인한다.
+Airflow 3.2.1 컨테이너에서 추가로 확인한다.
 
-- DAG import error 0건
-- 일반 Airflow 로그 형식 유지
-- Mate 이벤트의 구조화 필드가 Airflow UI에 표시됨
-- 의도적인 timeout/429/400 테스트에서 레벨과 재시도 판단이 계약과 일치함
+- 전체 DAG import error 0건
+- `@task.sensor`가 `reschedule` 모드로 로드됨
+- task graph의 branch/join/Sensor/complete 순서
 
-## 10. 완료 조건
+## 15. 완료 조건
 
-- 나라장터와 Backend 오류가 같은 분류 체계로 표현된다.
-- 클라이언트가 실패를 분류하고 task 경계가 로그와 재시도 결정을 한 번만 기록한다.
-- 정상 0건과 수집 실패를 구분한다.
-- 현재 enrichment DAG의 기능과 호출 계약이 유지된다.
-- 민감 정보가 로그와 예외 메시지에 노출되지 않는다.
-- Airflow UI에서 사람이 현재 상태를 이해할 수 있다.
-- 후속 JSON formatter와 중앙 모니터링을 추가할 때 DAG 호출부를 다시 수정할 필요가 없다.
+- 원문 전달 직후 complete를 호출하지 않는다.
+- 공고 목록과 면허제한이 같은 operation Sensor 계약을 사용한다.
+- Sensor 대기 중 Airflow worker slot을 계속 점유하지 않는다.
+- 전체 FAILED가 있으면 complete 없이 DAG가 실패한다.
+- 부분 성공은 정상 데이터와 실패 기록을 보존한 채 complete된다.
+- 공고 0건이면 면허제한 원문 Job을 만들지 않고 두 operation을 정상 완료한다.
+- Backend의 MAT-36 readiness 계약과 Airflow 상태 판단이 일치한다.
+- MAT-11 참가가능지역 수집이 operation 이름만 추가해 같은 Sensor를 재사용할 수 있다.
