@@ -10,11 +10,13 @@ from mate_pipelines.nara.client import (
     build_industry_master_params,
     build_license_limit_params,
     build_license_limit_window_params,
+    build_participation_region_window_params,
     count_nara_response_items,
     fetch_bid_notice_list_page,
     fetch_industry_master_page,
     fetch_license_limit_page,
     fetch_license_limit_window_page,
+    fetch_participation_region_window_page,
     is_nara_no_data_response,
 )
 from mate_pipelines.nara.payloads import (
@@ -498,6 +500,80 @@ class NaraClientTests(unittest.TestCase):
                 "type": "json",
             },
         )
+
+    def test_build_participation_region_window_params_uses_exact_contract(self):
+        params = build_participation_region_window_params(
+            service_key="secret-key",
+            query_window=QUERY_WINDOW,
+            page_no=2,
+            num_of_rows=999,
+        )
+
+        self.assertEqual(
+            params,
+            {
+                "serviceKey": "secret-key",
+                "inqryDiv": "1",
+                "inqryBgnDt": "202606160000",
+                "inqryEndDt": "202606162359",
+                "pageNo": 2,
+                "numOfRows": 999,
+                "type": "json",
+            },
+        )
+
+    @patch("mate_pipelines.nara.client._fetch_nara_json")
+    def test_fetch_participation_region_window_page_delegates_timeout_and_params(
+        self,
+        fetch_json,
+    ):
+        fetch_json.return_value = SUCCESS_PAYLOAD
+
+        result = fetch_participation_region_window_page(
+            base_url="https://example.test/regions",
+            service_key="secret-key",
+            query_window=QUERY_WINDOW,
+            page_no=3,
+            num_of_rows=500,
+            timeout_seconds=8,
+        )
+
+        self.assertIs(result, SUCCESS_PAYLOAD)
+        fetch_json.assert_called_once_with(
+            "https://example.test/regions",
+            {
+                "serviceKey": "secret-key",
+                "inqryDiv": "1",
+                "inqryBgnDt": "202606160000",
+                "inqryEndDt": "202606162359",
+                "pageNo": 3,
+                "numOfRows": 500,
+                "type": "json",
+            },
+            8,
+        )
+
+    @patch("mate_pipelines.nara.client._fetch_nara_json")
+    def test_fetch_participation_region_window_page_propagates_remote_error(
+        self,
+        fetch_json,
+    ):
+        error = NaraApiError(
+            "nara timeout",
+            error_type=RemoteErrorType.TIMEOUT,
+            retryable=True,
+        )
+        fetch_json.side_effect = error
+
+        with self.assertRaises(NaraApiError) as raised:
+            fetch_participation_region_window_page(
+                base_url="https://example.test/regions",
+                service_key="secret-key",
+                query_window=QUERY_WINDOW,
+                page_no=1,
+            )
+
+        self.assertIs(raised.exception, error)
 
     @patch("mate_pipelines.nara.client.requests.get")
     def test_fetch_license_limit_window_page_returns_raw_payload_on_success(self, requests_get):

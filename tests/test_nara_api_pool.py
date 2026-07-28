@@ -1,0 +1,70 @@
+import os
+from pathlib import Path
+import unittest
+
+from airflow.dag_processing.dagbag import DagBag
+
+
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+DAG_FOLDER = Path(os.environ.get("MATE_PIPELINES_DAG_FOLDER", PROJECT_ROOT / "dags"))
+
+EXPECTED_POOLED_TASKS = {
+    "nara_bid_backfill_sync": {
+        "collect_bid_notice_page",
+    },
+    "nara_bid_incremental_sync": {
+        "collect_registered_bid_notice_page",
+        "collect_changed_bid_notice_page",
+    },
+    "nara_bid_notice_enrichment_sync": {
+        "sync_first_bid_notice_page",
+        "sync_remaining_bid_notice_page",
+        "sync_first_license_limit_page",
+        "sync_remaining_license_limit_page",
+        "sync_first_participation_region_page",
+        "sync_remaining_participation_region_page",
+    },
+    "nara_bid_notice_license_limit_sync": {
+        "collect_first_license_limit_source_payload",
+        "collect_remaining_license_limit_source_payload",
+    },
+    "nara_industry_master_sync": {
+        "collect_first_industry_master_page",
+        "collect_remaining_industry_master_page",
+    },
+}
+
+
+class NaraApiPoolTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.dagbag = DagBag(
+            dag_folder=str(DAG_FOLDER),
+            include_examples=False,
+        )
+
+    def test_all_nara_http_tasks_share_the_same_pool(self):
+        self.assertEqual(self.dagbag.import_errors, {})
+        nara_dag_ids = {
+            dag_id
+            for dag_id, dag in self.dagbag.dags.items()
+            if "nara" in dag.tags
+        }
+        self.assertEqual(nara_dag_ids, set(EXPECTED_POOLED_TASKS))
+
+        for dag_id, expected_task_ids in EXPECTED_POOLED_TASKS.items():
+            with self.subTest(dag_id=dag_id):
+                dag = self.dagbag.get_dag(dag_id)
+                self.assertIsNotNone(dag)
+
+                pooled_task_ids = {
+                    task_id
+                    for task_id, task in dag.task_dict.items()
+                    if getattr(task, "pool", None) == "nara_api"
+                    or getattr(task, "partial_kwargs", {}).get("pool") == "nara_api"
+                }
+                self.assertEqual(pooled_task_ids, expected_task_ids)
+
+
+if __name__ == "__main__":
+    unittest.main()

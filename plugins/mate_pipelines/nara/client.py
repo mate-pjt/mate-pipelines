@@ -330,6 +330,31 @@ def build_license_limit_window_params(
     }
 
 
+def build_participation_region_window_params(
+    service_key: str,
+    query_window: dict[str, str],
+    page_no: int,
+    num_of_rows: int,
+    inqry_div: InqryDiv = DEFAULT_INQRY_DIV,
+    response_type: str = DEFAULT_RESPONSE_TYPE,
+) -> dict[str, object]:
+    """참가가능지역 API가 요구하는 1페이지분의 HTTP query parameter를 만든다.
+
+    Airflow의 수집 계획은 ``queryWindow``처럼 내부에서 쓰기 좋은 형태이고,
+    이 함수는 그 값을 나라장터가 이해하는 ``inqryBgnDt`` 등의 이름으로 바꾼다.
+    ``serviceKey``는 나라장터 호출에만 사용되며 Backend payload에는 포함되지 않는다.
+    """
+    return {
+        "serviceKey": service_key,
+        "inqryDiv": inqry_div.value,
+        "inqryBgnDt": query_window["inqryBgnDt"],
+        "inqryEndDt": query_window["inqryEndDt"],
+        "pageNo": page_no,
+        "numOfRows": num_of_rows,
+        "type": response_type,
+    }
+
+
 def fetch_license_limit_page(
     base_url: str,
     service_key: str,
@@ -360,6 +385,31 @@ def fetch_license_limit_window_page(
     timeout_seconds: int = 10,
 ) -> dict[str, object]:
     params = build_license_limit_window_params(
+        service_key=service_key,
+        query_window=query_window,
+        page_no=page_no,
+        num_of_rows=num_of_rows,
+        inqry_div=inqry_div,
+    )
+
+    return _fetch_nara_json(base_url, params, timeout_seconds)
+
+
+def fetch_participation_region_window_page(
+    base_url: str,
+    service_key: str,
+    query_window: dict[str, str],
+    page_no: int,
+    num_of_rows: int = 999,
+    inqry_div: InqryDiv = DEFAULT_INQRY_DIV,
+    timeout_seconds: int = 10,
+) -> dict[str, object]:
+    """지정한 시간 구간과 페이지의 참가가능지역 원문 JSON을 조회한다.
+
+    HTTP 상태와 나라장터 ``resultCode``의 재시도 가능 여부는 공통
+    ``_fetch_nara_json``에서 판정하므로, DAG Task는 오류 코드를 다시 해석하지 않는다.
+    """
+    params = build_participation_region_window_params(
         service_key=service_key,
         query_window=query_window,
         page_no=page_no,

@@ -7,6 +7,7 @@ from mate_pipelines.backend.client import (
     fetch_license_limit_collection_targets,
     post_source_payload_to_backend,
 )
+from mate_pipelines.nara.airflow_config import NARA_API_POOL
 from mate_pipelines.nara.license_limit_payloads import (
     DEFAULT_LICENSE_LIMIT_NUM_OF_ROWS,
     DEFAULT_LICENSE_LIMIT_URL,
@@ -206,14 +207,20 @@ with DAG(
             ),
         )
 
-    @task(task_id="collect_first_license_limit_source_payload")
+    @task(
+        task_id="collect_first_license_limit_source_payload",
+        pool=NARA_API_POOL,
+    )
     def collect_first_license_limit_source_payload(
         target_plan: dict[str, object],
     ) -> dict[str, object]:
         # 공고 하나의 면허제한 첫 page를 나라장터에서 가져와 backend ingest body로 감싼다.
         return collect_license_limit_source_payload_for_plan(target_plan)
 
-    @task(task_id="collect_remaining_license_limit_source_payload")
+    @task(
+        task_id="collect_remaining_license_limit_source_payload",
+        pool=NARA_API_POOL,
+    )
     def collect_remaining_license_limit_source_payload(
         target_plan: dict[str, object],
     ) -> dict[str, object]:
