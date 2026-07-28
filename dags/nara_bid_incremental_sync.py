@@ -2,6 +2,7 @@ import pendulum
 
 from airflow.sdk import DAG, get_current_context, task
 from mate_pipelines.backend.client import post_source_payload_to_backend
+from mate_pipelines.nara.airflow_config import NARA_API_POOL
 from mate_pipelines.nara.client import INCREMENTAL_INQRY_DIVS
 from mate_pipelines.nara.payloads import (
     BID_NOTICE_LIST_ENDPOINT_PATH,
@@ -74,7 +75,7 @@ with DAG(
             "readyForCollection": True,
         }
 
-    @task(task_id="collect_registered_bid_notice_page")
+    @task(task_id="collect_registered_bid_notice_page", pool=NARA_API_POOL)
     def collect_registered_bid_notice_page(collection_plan: dict[str, object]) -> dict[str, object]:
         # inqryDiv=1은 "등록일시 기준" 조회다. 새로 등록된 공고를 따라가기 위해 사용한다.
         return collect_incremental_bid_notice_page(
@@ -82,7 +83,7 @@ with DAG(
             inqry_div=INCREMENTAL_INQRY_DIVS[0].value,
         )
 
-    @task(task_id="collect_changed_bid_notice_page")
+    @task(task_id="collect_changed_bid_notice_page", pool=NARA_API_POOL)
     def collect_changed_bid_notice_page(collection_plan: dict[str, object]) -> dict[str, object]:
         # inqryDiv=3은 "변경일시 기준" 조회다. 이미 등록된 뒤 수정된 공고를 따라가기 위해 사용한다.
         return collect_incremental_bid_notice_page(

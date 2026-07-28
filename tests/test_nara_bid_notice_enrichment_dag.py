@@ -44,7 +44,11 @@ class NaraBidNoticeEnrichmentDagTests(unittest.TestCase):
         self.assertFalse(self.dag.catchup)
         self.assertEqual(self.dag.params["window_minutes"], 30)
         self.assertEqual(self.dag.params["collection_mode"], "INCREMENTAL")
-        self.assertEqual(self.dag.tags, {"mate", "nara", "bid-notice", "enrichment"})
+        self.assertEqual(self.dag.params["participation_region_num_of_rows"], "")
+        self.assertEqual(
+            self.dag.tags,
+            {"mate", "nara", "bid-notice", "enrichment", "participation-region"},
+        )
         self.assertIn("*/30 * * * *", repr(self.dag.timetable))
 
     def test_enrichment_dag_uses_configured_mate_pipeline_logger(self):
@@ -58,6 +62,7 @@ class NaraBidNoticeEnrichmentDagTests(unittest.TestCase):
         for task_id in (
             "wait_for_bid_notice_list_readiness",
             "wait_for_license_limit_readiness",
+            "wait_for_participation_region_readiness",
         ):
             with self.subTest(task_id=task_id):
                 sensor = self.dag.task_dict[task_id]
@@ -91,6 +96,15 @@ class NaraBidNoticeEnrichmentDagTests(unittest.TestCase):
                 "join_license_limit_collection",
                 "wait_for_license_limit_readiness",
                 "complete_license_limit_operation",
+                "choose_participation_region_collection_path",
+                "skip_participation_region_collection",
+                "build_first_participation_region_page_plan",
+                "sync_first_participation_region_page",
+                "build_remaining_participation_region_page_plans",
+                "sync_remaining_participation_region_page",
+                "join_participation_region_collection",
+                "wait_for_participation_region_readiness",
+                "complete_participation_region_operation",
             },
         )
 
@@ -123,7 +137,10 @@ class NaraBidNoticeEnrichmentDagTests(unittest.TestCase):
         )
         self.assertEqual(
             tasks["complete_bid_notice_list_operation"].downstream_task_ids,
-            {"choose_license_limit_collection_path"},
+            {
+                "choose_license_limit_collection_path",
+                "choose_participation_region_collection_path",
+            },
         )
         self.assertEqual(
             tasks["choose_license_limit_collection_path"].downstream_task_ids,
@@ -149,10 +166,48 @@ class NaraBidNoticeEnrichmentDagTests(unittest.TestCase):
             tasks["wait_for_license_limit_readiness"].downstream_task_ids,
             {"complete_license_limit_operation"},
         )
+        self.assertEqual(
+            tasks["choose_participation_region_collection_path"].downstream_task_ids,
+            {
+                "build_first_participation_region_page_plan",
+                "skip_participation_region_collection",
+            },
+        )
+        self.assertEqual(
+            tasks["join_participation_region_collection"].upstream_task_ids,
+            {
+                "skip_participation_region_collection",
+                "sync_first_participation_region_page",
+                "sync_remaining_participation_region_page",
+            },
+        )
+        self.assertEqual(
+            tasks["join_participation_region_collection"].trigger_rule.value,
+            "none_failed_min_one_success",
+        )
+        self.assertEqual(
+            tasks["join_participation_region_collection"].downstream_task_ids,
+            {"wait_for_participation_region_readiness"},
+        )
+        self.assertEqual(
+            tasks["wait_for_participation_region_readiness"].downstream_task_ids,
+            {"complete_participation_region_operation"},
+        )
+        self.assertTrue(
+            tasks["complete_license_limit_operation"].downstream_task_ids.isdisjoint(
+                {
+                    "choose_participation_region_collection_path",
+                    "wait_for_participation_region_readiness",
+                }
+            )
+        )
 
     def test_readiness_sensors_use_the_same_callable_with_distinct_operations(self):
         bid_notice_sensor = self.dag.task_dict["wait_for_bid_notice_list_readiness"]
         license_limit_sensor = self.dag.task_dict["wait_for_license_limit_readiness"]
+        participation_region_sensor = self.dag.task_dict[
+            "wait_for_participation_region_readiness"
+        ]
 
         self.assertIs(
             bid_notice_sensor.python_callable,
@@ -160,6 +215,14 @@ class NaraBidNoticeEnrichmentDagTests(unittest.TestCase):
         )
         self.assertEqual(bid_notice_sensor.op_args[1], "BID_NOTICE_LIST")
         self.assertEqual(license_limit_sensor.op_args[1], "LICENSE_LIMIT")
+        self.assertIs(
+            bid_notice_sensor.python_callable,
+            participation_region_sensor.python_callable,
+        )
+        self.assertEqual(
+            participation_region_sensor.op_args[1],
+            "PARTICIPATION_REGION",
+        )
 
     def test_license_limit_join_cannot_bypass_failed_collection_tasks(self):
         join_task = self.dag.task_dict["join_license_limit_collection"]
@@ -171,6 +234,16 @@ class NaraBidNoticeEnrichmentDagTests(unittest.TestCase):
         )
         self.assertIn(
             "sync_remaining_license_limit_page",
+            join_task.upstream_task_ids,
+        )
+
+    def test_participation_region_join_cannot_bypass_failed_collection_tasks(self):
+        join_task = self.dag.task_dict["join_participation_region_collection"]
+
+        self.assertEqual(join_task.trigger_rule.value, "none_failed_min_one_success")
+        self.assertIn("sync_first_participation_region_page", join_task.upstream_task_ids)
+        self.assertIn(
+            "sync_remaining_participation_region_page",
             join_task.upstream_task_ids,
         )
 
@@ -194,6 +267,30 @@ class NaraBidNoticeEnrichmentDagTests(unittest.TestCase):
         self.assertFalse(
             self.dag.task_dict["sync_remaining_license_limit_page"]
             .partial_kwargs["do_xcom_push"]
+        )
+        self.assertFalse(
+            self.dag.task_dict["sync_remaining_participation_region_page"]
+            .partial_kwargs["do_xcom_push"]
+        )
+
+    def test_nara_api_pool_is_applied_only_to_page_sync_tasks(self):
+        pooled_task_ids = {
+            task_id
+            for task_id, task in self.dag.task_dict.items()
+            if getattr(task, "pool", None) == "nara_api"
+            or getattr(task, "partial_kwargs", {}).get("pool") == "nara_api"
+        }
+
+        self.assertEqual(
+            pooled_task_ids,
+            {
+                "sync_first_bid_notice_page",
+                "sync_remaining_bid_notice_page",
+                "sync_first_license_limit_page",
+                "sync_remaining_license_limit_page",
+                "sync_first_participation_region_page",
+                "sync_remaining_participation_region_page",
+            },
         )
 
 
@@ -234,6 +331,7 @@ class NaraBidNoticeEnrichmentTaskCallableTests(unittest.TestCase):
                     "collection_mode": "MANUAL",
                     "bid_notice_num_of_rows": "500",
                     "license_limit_num_of_rows": "100",
+                    "participation_region_num_of_rows": "999",
                 },
                 "logical_date": pendulum.datetime(2026, 7, 8, 3, 30, tz="Asia/Seoul"),
             }
@@ -245,6 +343,7 @@ class NaraBidNoticeEnrichmentTaskCallableTests(unittest.TestCase):
         self.assertEqual(result["collectionRunKey"], "NARA:ENRICHMENT:MANUAL:202607080300:202607080329")
         self.assertEqual(result["bidNoticeNumOfRows"], 500)
         self.assertEqual(result["licenseLimitNumOfRows"], 100)
+        self.assertEqual(result["participationRegionNumOfRows"], 999)
 
     def test_build_collection_window_rejects_invalid_incremental_window_params(self):
         task_callable = self.task_callable("build_collection_window")
@@ -294,6 +393,10 @@ class NaraBidNoticeEnrichmentTaskCallableTests(unittest.TestCase):
 
         self.assertEqual(result["collectionRunId"], 101)
         create_run.assert_called_once()
+        self.assertEqual(
+            create_run.call_args.kwargs["operations"],
+            ["BID_NOTICE_LIST", "LICENSE_LIMIT", "PARTICIPATION_REGION"],
+        )
 
     def test_build_first_bid_notice_page_plan_uses_collection_context(self):
         result = self.task_callable("build_first_bid_notice_page_plan")(
@@ -338,6 +441,12 @@ class NaraBidNoticeEnrichmentTaskCallableTests(unittest.TestCase):
                 "/internal/v1/nara/bid-notice-license-limits/source-payloads/ingest",
                 "LICENSE_LIMIT",
             ),
+            (
+                "sync_first_participation_region_page",
+                "collect_participation_region_window_page",
+                "/internal/v1/nara/bid-notice-participation-regions/source-payloads",
+                "PARTICIPATION_REGION",
+            ),
         )
         collection_plan = {"pageNo": 1}
 
@@ -372,6 +481,10 @@ class NaraBidNoticeEnrichmentTaskCallableTests(unittest.TestCase):
         cases = (
             ("sync_first_bid_notice_page", "collect_bid_notice_page"),
             ("sync_first_license_limit_page", "collect_license_limit_window_page"),
+            (
+                "sync_first_participation_region_page",
+                "collect_participation_region_window_page",
+            ),
         )
 
         for task_id, collect_name in cases:
@@ -398,26 +511,39 @@ class NaraBidNoticeEnrichmentTaskCallableTests(unittest.TestCase):
                 post_payload.assert_called_once()
 
     def test_collection_failure_never_calls_backend(self):
-        task_callable = self.task_callable("sync_first_bid_notice_page")
-        collect_error = RuntimeError("nara unavailable")
-        post_payload = Mock()
+        cases = (
+            ("sync_first_bid_notice_page", "collect_bid_notice_page"),
+            ("sync_first_license_limit_page", "collect_license_limit_window_page"),
+            (
+                "sync_first_participation_region_page",
+                "collect_participation_region_window_page",
+            ),
+        )
 
-        with patch.dict(
-            task_callable.__globals__,
-            {
-                "collect_bid_notice_page": Mock(side_effect=collect_error),
-                "_post_source_payload": post_payload,
-            },
-        ):
-            with self.assertRaisesRegex(RuntimeError, "nara unavailable"):
-                task_callable({"pageNo": 1})
+        for task_id, collect_name in cases:
+            with self.subTest(task_id=task_id):
+                task_callable = self.task_callable(task_id)
+                post_payload = Mock()
+                with patch.dict(
+                    task_callable.__globals__,
+                    {
+                        collect_name: Mock(side_effect=RuntimeError("nara unavailable")),
+                        "_post_source_payload": post_payload,
+                    },
+                ):
+                    with self.assertRaisesRegex(RuntimeError, "nara unavailable"):
+                        task_callable({"pageNo": 1})
 
-        post_payload.assert_not_called()
+                post_payload.assert_not_called()
 
     def test_non_object_payload_json_never_calls_backend(self):
         cases = (
             ("sync_first_bid_notice_page", "collect_bid_notice_page"),
             ("sync_first_license_limit_page", "collect_license_limit_window_page"),
+            (
+                "sync_first_participation_region_page",
+                "collect_participation_region_window_page",
+            ),
         )
 
         for task_id, collect_name in cases:
@@ -451,6 +577,12 @@ class NaraBidNoticeEnrichmentTaskCallableTests(unittest.TestCase):
                 "/internal/v1/nara/bid-notice-license-limits/source-payloads/ingest",
                 "LICENSE_LIMIT",
             ),
+            (
+                "sync_first_participation_region_page",
+                "collect_participation_region_window_page",
+                "/internal/v1/nara/bid-notice-participation-regions/source-payloads",
+                "PARTICIPATION_REGION",
+            ),
         )
 
         for task_id, collect_name, endpoint_path, operation in cases:
@@ -478,6 +610,10 @@ class NaraBidNoticeEnrichmentTaskCallableTests(unittest.TestCase):
         cases = (
             ("sync_first_bid_notice_page", "collect_bid_notice_page"),
             ("sync_first_license_limit_page", "collect_license_limit_window_page"),
+            (
+                "sync_first_participation_region_page",
+                "collect_participation_region_window_page",
+            ),
         )
 
         for task_id, collect_name in cases:
@@ -499,6 +635,10 @@ class NaraBidNoticeEnrichmentTaskCallableTests(unittest.TestCase):
         cases = (
             ("sync_first_bid_notice_page", "collect_bid_notice_page"),
             ("sync_first_license_limit_page", "collect_license_limit_window_page"),
+            (
+                "sync_first_participation_region_page",
+                "collect_participation_region_window_page",
+            ),
         )
 
         for task_id, collect_name in cases:
@@ -526,6 +666,10 @@ class NaraBidNoticeEnrichmentTaskCallableTests(unittest.TestCase):
         cases = (
             ("sync_first_bid_notice_page", "collect_bid_notice_page"),
             ("sync_first_license_limit_page", "collect_license_limit_window_page"),
+            (
+                "sync_first_participation_region_page",
+                "collect_participation_region_window_page",
+            ),
         )
 
         for task_id, collect_name in cases:
@@ -543,36 +687,53 @@ class NaraBidNoticeEnrichmentTaskCallableTests(unittest.TestCase):
                         task_callable({"pageNo": 1})
 
     def test_backend_failure_retries_collection_with_the_same_request_key(self):
-        task_callable = self.task_callable("sync_first_bid_notice_page")
-        source_payload = self.source_payload(request_key="same-window-page-key")
-        collect_page = Mock(return_value=source_payload)
-        post_payload = Mock(
-            side_effect=[RuntimeError("response lost"), {"accepted": True, "duplicate": True}]
+        cases = (
+            ("sync_first_bid_notice_page", "collect_bid_notice_page"),
+            (
+                "sync_first_participation_region_page",
+                "collect_participation_region_window_page",
+            ),
         )
 
-        with patch.dict(
-            task_callable.__globals__,
-            {
-                "collect_bid_notice_page": collect_page,
-                "_post_source_payload": post_payload,
-            },
-        ):
-            with self.assertRaisesRegex(RuntimeError, "response lost"):
-                task_callable({"pageNo": 1})
-            result = task_callable({"pageNo": 1})
+        for task_id, collect_name in cases:
+            with self.subTest(task_id=task_id):
+                task_callable = self.task_callable(task_id)
+                source_payload = self.source_payload(request_key="same-window-page-key")
+                collect_page = Mock(return_value=source_payload)
+                post_payload = Mock(
+                    side_effect=[
+                        RuntimeError("response lost"),
+                        {"accepted": True, "duplicate": True},
+                    ]
+                )
 
-        self.assertEqual(result, {"pageNo": 1, "totalCount": 201})
-        self.assertEqual(collect_page.call_count, 2)
-        self.assertEqual(post_payload.call_count, 2)
-        self.assertEqual(
-            [call.args[1]["requestKey"] for call in post_payload.call_args_list],
-            ["same-window-page-key", "same-window-page-key"],
-        )
+                with patch.dict(
+                    task_callable.__globals__,
+                    {
+                        collect_name: collect_page,
+                        "_post_source_payload": post_payload,
+                    },
+                ):
+                    with self.assertRaisesRegex(RuntimeError, "response lost"):
+                        task_callable({"pageNo": 1})
+                    result = task_callable({"pageNo": 1})
+
+                self.assertEqual(result, {"pageNo": 1, "totalCount": 201})
+                self.assertEqual(collect_page.call_count, 2)
+                self.assertEqual(post_payload.call_count, 2)
+                self.assertEqual(
+                    [call.args[1]["requestKey"] for call in post_payload.call_args_list],
+                    ["same-window-page-key", "same-window-page-key"],
+                )
 
     def test_remaining_page_syncs_return_none_and_disable_xcom_push(self):
         cases = (
             ("sync_remaining_bid_notice_page", "sync_bid_notice_page"),
             ("sync_remaining_license_limit_page", "sync_license_limit_window_page"),
+            (
+                "sync_remaining_participation_region_page",
+                "sync_participation_region_window_page",
+            ),
         )
         collection_plan = {"pageNo": 2}
 
@@ -802,6 +963,194 @@ class NaraBidNoticeEnrichmentTaskCallableTests(unittest.TestCase):
             with self.subTest(payload=payload):
                 with self.assertRaises(BackendCollectionRunError):
                     choose_path(payload)
+
+    def test_build_first_participation_region_page_plan_uses_collection_context(self):
+        query_window = {"collectionMode": "INCREMENTAL"}
+        result = self.task_callable("build_first_participation_region_page_plan")(
+            {
+                "queryWindow": query_window,
+                "participationRegionNumOfRows": 999,
+                "collectionRunId": 101,
+            }
+        )
+
+        self.assertEqual(
+            result,
+            {
+                "queryWindow": query_window,
+                "inqryDiv": "1",
+                "pageNo": 1,
+                "numOfRows": 999,
+                "collectionRunId": 101,
+                "collectionOperation": "PARTICIPATION_REGION",
+            },
+        )
+
+    def test_choose_participation_region_path_uses_zero_notice_boundary(self):
+        choose_path = self.task_callable("choose_participation_region_collection_path")
+
+        self.assertEqual(
+            choose_path({"totalNoticeCount": 0}),
+            "skip_participation_region_collection",
+        )
+        self.assertEqual(
+            choose_path({"totalNoticeCount": 1}),
+            "build_first_participation_region_page_plan",
+        )
+
+    def test_choose_participation_region_path_rejects_invalid_notice_count(self):
+        choose_path = self.task_callable("choose_participation_region_collection_path")
+
+        for payload in (
+            {},
+            {"totalNoticeCount": None},
+            {"totalNoticeCount": True},
+            {"totalNoticeCount": -1},
+            {"totalNoticeCount": "0"},
+        ):
+            with self.subTest(payload=payload):
+                with self.assertRaises(BackendCollectionRunError):
+                    choose_path(payload)
+
+    @patch.dict(
+        os.environ,
+        {
+            "NARA_SERVICE_KEY": "secret-key",
+            "NARA_PARTICIPATION_REGION_URL": "https://example.test/regions",
+            "NARA_PARTICIPATION_REGION_HTTP_TIMEOUT_SECONDS": "8",
+        },
+        clear=True,
+    )
+    def test_collect_participation_region_page_uses_runtime_config(self):
+        task_callable = self.task_callable("sync_first_participation_region_page")
+        collect_page = task_callable.__globals__["collect_participation_region_window_page"]
+        collect_payload = Mock(return_value=self.source_payload())
+        collection_plan = {
+            "queryWindow": {"inqryBgnDt": "202607180000", "inqryEndDt": "202607180029"},
+            "inqryDiv": "1",
+            "pageNo": 2,
+            "numOfRows": 500,
+            "collectionRunId": 101,
+            "collectionOperation": "PARTICIPATION_REGION",
+        }
+
+        with patch.dict(
+            collect_page.__globals__,
+            {
+                "collect_participation_region_window_source_payload": collect_payload,
+                "execute_remote_call": self.execute_action,
+            },
+        ):
+            result = collect_page(collection_plan)
+
+        self.assertEqual(result, self.source_payload())
+        collect_payload.assert_called_once_with(
+            nara_base_url="https://example.test/regions",
+            service_key="secret-key",
+            query_window=collection_plan["queryWindow"],
+            page_no=2,
+            num_of_rows=500,
+            timeout_seconds=8,
+            collection_run_id=101,
+            collection_operation="PARTICIPATION_REGION",
+            inqry_div="1",
+        )
+
+    def test_participation_region_num_of_rows_uses_env_for_none_and_rejects_invalid(self):
+        task_callable = self.task_callable("build_collection_window")
+        base_params = {
+            "window_minutes": 30,
+            "overlap_minutes": 0,
+            "window_start": "",
+            "window_end": "",
+            "collection_mode": "INCREMENTAL",
+            "bid_notice_num_of_rows": "500",
+            "license_limit_num_of_rows": "100",
+            "participation_region_num_of_rows": None,
+        }
+        context = {
+            "params": base_params,
+            "logical_date": pendulum.datetime(2026, 7, 18, 0, 30, tz="Asia/Seoul"),
+        }
+
+        for fallback_value in (None, "", "   "):
+            with self.subTest(fallback_value=fallback_value):
+                params = {
+                    **base_params,
+                    "participation_region_num_of_rows": fallback_value,
+                }
+                with patch.dict(
+                    os.environ,
+                    {"NARA_PARTICIPATION_REGION_NUM_OF_ROWS": "777"},
+                    clear=False,
+                ), patch.dict(
+                    task_callable.__globals__,
+                    {
+                        "get_current_context": Mock(
+                            return_value={**context, "params": params}
+                        )
+                    },
+                ):
+                    result = task_callable()
+
+                self.assertEqual(result["participationRegionNumOfRows"], 777)
+
+        for valid_value in (100, "100"):
+            with self.subTest(valid_value=valid_value):
+                params = {
+                    **base_params,
+                    "participation_region_num_of_rows": valid_value,
+                }
+                with patch.dict(
+                    task_callable.__globals__,
+                    {
+                        "get_current_context": Mock(
+                            return_value={**context, "params": params}
+                        )
+                    },
+                ):
+                    result = task_callable()
+
+                self.assertEqual(result["participationRegionNumOfRows"], 100)
+
+        for invalid_value in (True, False, 1.5, 0, -1, "0", "not-a-number"):
+            with self.subTest(value=invalid_value):
+                params = {**base_params, "participation_region_num_of_rows": invalid_value}
+                with patch.dict(
+                    task_callable.__globals__,
+                    {
+                        "get_current_context": Mock(
+                            return_value={**context, "params": params}
+                        )
+                    },
+                ):
+                    with self.assertRaises(ValueError):
+                        task_callable()
+
+    @patch.dict(os.environ, {"MATE_BACKEND_BASE_URL": "http://backend"}, clear=True)
+    def test_complete_participation_region_operation_delegates_to_backend(self):
+        task_callable = self.task_callable("complete_participation_region_operation")
+        complete_operation = Mock(return_value={"operation": "PARTICIPATION_REGION"})
+
+        with patch.dict(
+            task_callable.__globals__,
+            {
+                "complete_collection_operation": complete_operation,
+                "execute_remote_call": self.execute_action,
+            },
+        ):
+            result = task_callable({"collectionRunId": 101})
+
+        self.assertEqual(result, {"operation": "PARTICIPATION_REGION"})
+        self.assertEqual(
+            complete_operation.call_args.kwargs["endpoint_url"],
+            "http://backend/internal/v1/nara/collection-runs/101/"
+            "operations/PARTICIPATION_REGION/complete",
+        )
+        self.assertEqual(
+            complete_operation.call_args.kwargs["operation"],
+            "PARTICIPATION_REGION",
+        )
 
     @patch.dict(os.environ, {"MATE_BACKEND_BASE_URL": "http://backend"}, clear=True)
     def test_complete_bid_notice_operation_delegates_to_backend_client(self):

@@ -4,6 +4,7 @@ import pendulum
 
 from airflow.sdk import DAG, get_current_context, task
 from mate_pipelines.backend.client import post_source_payload_to_backend
+from mate_pipelines.nara.airflow_config import NARA_API_POOL
 from mate_pipelines.nara.industry_payloads import (
     DEFAULT_INDUSTRY_MASTER_NUM_OF_ROWS,
     DEFAULT_INDUSTRY_MASTER_URL,
@@ -131,7 +132,7 @@ with DAG(
             "numOfRows": _num_of_rows_from_params(params),
         }
 
-    @task(task_id="collect_first_industry_master_page")
+    @task(task_id="collect_first_industry_master_page", pool=NARA_API_POOL)
     def collect_first_industry_master_page(collection_plan: dict[str, object]) -> dict[str, object]:
         # service key는 비밀값이므로 XCom으로 넘기지 않고 task 실행 중 환경변수에서 읽는다.
         return collect_industry_master_source_payload(
@@ -161,7 +162,7 @@ with DAG(
             first_source_payload=first_source_payload,
         )
 
-    @task(task_id="collect_remaining_industry_master_page")
+    @task(task_id="collect_remaining_industry_master_page", pool=NARA_API_POOL)
     def collect_remaining_industry_master_page(collection_plan: dict[str, object]) -> dict[str, object]:
         return collect_industry_master_source_payload(
             nara_base_url=get_env(

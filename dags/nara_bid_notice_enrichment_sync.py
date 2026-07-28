@@ -9,6 +9,7 @@ from mate_pipelines.backend.client import (
     get_total_notice_count,
     post_source_payload_to_backend,
 )
+from mate_pipelines.nara.airflow_config import NARA_API_POOL
 from mate_pipelines.nara.client import InqryDiv, count_nara_response_items
 from mate_pipelines.nara.license_limit_payloads import (
     DEFAULT_LICENSE_LIMIT_NUM_OF_ROWS,
@@ -26,6 +27,15 @@ from mate_pipelines.nara.payloads import (
     build_remaining_bid_notice_page_plans,
     collect_bid_notice_source_payload,
     get_bid_notice_total_count,
+)
+from mate_pipelines.nara.participation_region_payloads import (
+    DEFAULT_PARTICIPATION_REGION_NUM_OF_ROWS,
+    DEFAULT_PARTICIPATION_REGION_URL,
+    PARTICIPATION_REGION_ENDPOINT_PATH,
+    ParticipationRegionPayloadError,
+    build_remaining_participation_region_page_plans,
+    collect_participation_region_window_source_payload,
+    get_participation_region_total_count,
 )
 from mate_pipelines.nara.window import build_incremental_window
 from mate_pipelines.pipeline_logging import (
@@ -54,9 +64,11 @@ READINESS_TIMEOUT_SECONDS = 30 * 60
 COLLECTION_RUN_ENDPOINT_PATH = "/internal/v1/nara/collection-runs"
 BID_NOTICE_COLLECTION_OPERATION = "BID_NOTICE_LIST"
 LICENSE_LIMIT_COLLECTION_OPERATION = "LICENSE_LIMIT"
+PARTICIPATION_REGION_COLLECTION_OPERATION = "PARTICIPATION_REGION"
 COLLECTION_RUN_OPERATIONS = [
     BID_NOTICE_COLLECTION_OPERATION,
     LICENSE_LIMIT_COLLECTION_OPERATION,
+    PARTICIPATION_REGION_COLLECTION_OPERATION,
 ]
 LOGGER = get_pipeline_logger(__name__)
 
@@ -108,11 +120,26 @@ def _positive_int_param(
     env_name: str,
     default: int,
 ) -> int:
+    """양의 정수 DAG 파라미터를 엄격하게 읽고, 미입력 시 환경설정을 사용한다.
+
+    Python의 ``bool``은 ``int``의 하위 타입이고 ``int(1.5)``는 소수부를
+    버리기 때문에, 곧바로 ``int(value)``를 호출하면 잘못된 설정이 1로
+    바뀌어 통과한다. 따라서 허용 타입을 먼저 확인한 뒤 문자열만 변환한다.
+    """
     value = params.get(name)
-    if isinstance(value, str) and not value.strip():
+    if value is None or (isinstance(value, str) and not value.strip()):
         resolved_value = get_env_int(env_name, default)
+    elif isinstance(value, bool):
+        raise ValueError(f"{name} must be a positive integer")
+    elif isinstance(value, int):
+        resolved_value = value
+    elif isinstance(value, str):
+        normalized_value = value.strip()
+        if not normalized_value.isascii() or not normalized_value.isdecimal():
+            raise ValueError(f"{name} must be a positive integer")
+        resolved_value = int(normalized_value)
     else:
-        resolved_value = int(value)
+        raise ValueError(f"{name} must be a positive integer")
 
     if resolved_value < 1:
         raise ValueError(f"{name} must be greater than or equal to 1")
@@ -284,10 +311,13 @@ def _readiness_log_context(
 
 
 # 이 DAG는 운영 주수집 경로다.
-# 같은 collectionRunId 안에서 공고 목록을 먼저 확정한 뒤, 면허제한을 window 기준으로 수집한다.
+# 같은 collectionRunId 안에서 공고 목록을 먼저 확정한 뒤 보강 정보를 병렬 수집한다.
 with DAG(
     dag_id="nara_bid_notice_enrichment_sync",
-    description="Collect bid notices and license limits in one backend collection run.",
+    description=(
+        "Collect bid notices, license limits, and participation regions "
+        "in one backend collection run."
+    ),
     start_date=pendulum.datetime(2026, 1, 1, tz=KST),
     schedule="*/30 * * * *",
     catchup=False,
@@ -300,8 +330,9 @@ with DAG(
         "collection_mode": "INCREMENTAL",
         "bid_notice_num_of_rows": "",
         "license_limit_num_of_rows": "",
+        "participation_region_num_of_rows": "",
     },
-    tags=["mate", "nara", "bid-notice", "enrichment"],
+    tags=["mate", "nara", "bid-notice", "enrichment", "participation-region"],
 ) as dag:
     @task(task_id="build_collection_window")
     def build_collection_window() -> dict[str, object]:
@@ -342,6 +373,12 @@ with DAG(
                 "license_limit_num_of_rows",
                 "NARA_LICENSE_LIMIT_NUM_OF_ROWS",
                 DEFAULT_LICENSE_LIMIT_NUM_OF_ROWS,
+            ),
+            "participationRegionNumOfRows": _positive_int_param(
+                params,
+                "participation_region_num_of_rows",
+                "NARA_PARTICIPATION_REGION_NUM_OF_ROWS",
+                DEFAULT_PARTICIPATION_REGION_NUM_OF_ROWS,
             ),
         }
 
@@ -518,7 +555,7 @@ with DAG(
             "totalCount": total_count,
         }
 
-    @task(task_id="sync_first_bid_notice_page")
+    @task(task_id="sync_first_bid_notice_page", pool=NARA_API_POOL)
     def sync_first_bid_notice_page(
         collection_plan: dict[str, object],
     ) -> dict[str, object]:
@@ -534,7 +571,11 @@ with DAG(
             first_page_result,
         )
 
-    @task(task_id="sync_remaining_bid_notice_page", do_xcom_push=False)
+    @task(
+        task_id="sync_remaining_bid_notice_page",
+        do_xcom_push=False,
+        pool=NARA_API_POOL,
+    )
     def sync_remaining_bid_notice_page(
         collection_plan: dict[str, object],
     ) -> None:
@@ -677,7 +718,7 @@ with DAG(
             "totalCount": total_count,
         }
 
-    @task(task_id="sync_first_license_limit_page")
+    @task(task_id="sync_first_license_limit_page", pool=NARA_API_POOL)
     def sync_first_license_limit_page(
         collection_plan: dict[str, object],
     ) -> dict[str, object]:
@@ -693,7 +734,11 @@ with DAG(
             first_page_result,
         )
 
-    @task(task_id="sync_remaining_license_limit_page", do_xcom_push=False)
+    @task(
+        task_id="sync_remaining_license_limit_page",
+        do_xcom_push=False,
+        pool=NARA_API_POOL,
+    )
     def sync_remaining_license_limit_page(
         collection_plan: dict[str, object],
     ) -> None:
@@ -725,6 +770,187 @@ with DAG(
             success_message="collection_operation_completed",
             context=PipelineLogContext(
                 operation=LICENSE_LIMIT_COLLECTION_OPERATION,
+                remote_system="MATE_BACKEND",
+                collection_run_id=collection_run_id,
+            ),
+            success_context_builder=_backend_response_log_context,
+        )
+
+    @task.branch(task_id="choose_participation_region_collection_path")
+    def choose_participation_region_collection_path(
+        bid_notice_complete_result: dict[str, object],
+    ) -> str:
+        """기준 공고 존재 여부에 따라 참가가능지역 수집 또는 생략 경로를 고른다.
+
+        참가가능지역 데이터는 공고에 종속되므로, 앞선 공고 수집이 0건이면
+        나라장터 API를 호출할 이유가 없다.
+        """
+        total_notice_count = get_total_notice_count(bid_notice_complete_result)
+        if total_notice_count == 0:
+            return "skip_participation_region_collection"
+
+        return "build_first_participation_region_page_plan"
+
+    @task(task_id="skip_participation_region_collection")
+    def skip_participation_region_collection() -> None:
+        # 기준 공고가 없으면 참가가능지역 외부 API와 Backend 원문 접수를 생략한다.
+        return None
+
+    @task(
+        task_id="join_participation_region_collection",
+        trigger_rule="none_failed_min_one_success",
+    )
+    def join_participation_region_collection() -> None:
+        # 선택된 정상 경로만 합치며 page 실패가 skip 경로로 우회되지 않게 한다.
+        return None
+
+    @task(task_id="build_first_participation_region_page_plan")
+    def build_first_participation_region_page_plan(
+        collection_context: dict[str, object],
+    ) -> dict[str, object]:
+        """첫 API 호출에 필요한 window, page, collection run 정보를 묶는다.
+
+        첫 페이지를 먼저 호출해야 응답의 totalCount로 전체 페이지 수를 계산할 수 있다.
+        """
+        return {
+            "queryWindow": collection_context["queryWindow"],
+            "inqryDiv": InqryDiv.REGISTERED_AT.value,
+            "pageNo": DEFAULT_PAGE_NO,
+            "numOfRows": collection_context["participationRegionNumOfRows"],
+            "collectionRunId": collection_context["collectionRunId"],
+            "collectionOperation": PARTICIPATION_REGION_COLLECTION_OPERATION,
+        }
+
+    def collect_participation_region_window_page(
+        collection_plan: dict[str, object],
+    ) -> dict[str, object]:
+        """수집 계획 한 건을 사용해 나라장터 원문 envelope를 만든다."""
+        query_window = collection_plan["queryWindow"]
+        if not isinstance(query_window, dict):
+            raise ValueError(
+                "participation-region collection plan does not contain queryWindow"
+            )
+
+        return execute_remote_call(
+            action=lambda: collect_participation_region_window_source_payload(
+                nara_base_url=get_env(
+                    "NARA_PARTICIPATION_REGION_URL",
+                    DEFAULT_PARTICIPATION_REGION_URL,
+                ),
+                service_key=get_required_env("NARA_SERVICE_KEY"),
+                query_window=query_window,
+                page_no=int(collection_plan["pageNo"]),
+                num_of_rows=int(collection_plan["numOfRows"]),
+                timeout_seconds=get_env_int(
+                    "NARA_PARTICIPATION_REGION_HTTP_TIMEOUT_SECONDS",
+                    DEFAULT_TIMEOUT_SECONDS,
+                ),
+                collection_run_id=int(collection_plan["collectionRunId"]),
+                collection_operation=str(collection_plan["collectionOperation"]),
+                inqry_div=str(collection_plan["inqryDiv"]),
+            ),
+            logger=LOGGER,
+            success_event_code=PipelineEventCode.SOURCE_PAGE_COLLECTED,
+            success_message="source_page_collected",
+            context=PipelineLogContext(
+                operation=PARTICIPATION_REGION_COLLECTION_OPERATION,
+                remote_system="NARA",
+                collection_run_id=int(collection_plan["collectionRunId"]),
+                page_no=int(collection_plan["pageNo"]),
+            ),
+            success_context_builder=_collected_page_log_context,
+        )
+
+    def sync_participation_region_window_page(
+        collection_plan: dict[str, object],
+    ) -> dict[str, object]:
+        """한 페이지를 수집하고 같은 Task 안에서 Backend까지 전달한다.
+
+        Task를 수집과 전송으로 나누면 원문 전체가 XCom에 저장된다. 두 동작을 한
+        Task에 묶어 원문은 Backend에 바로 보내고, 다음 Task에는 페이지 계산에
+        필요한 작은 결과만 전달한다.
+        """
+        source_payload = collect_participation_region_window_page(collection_plan)
+        payload_json = source_payload.get("payloadJson")
+        if not isinstance(payload_json, dict):
+            raise AirflowFailException(
+                "Nara participation-region response does not contain payloadJson object"
+            )
+
+        _post_source_payload(
+            PARTICIPATION_REGION_ENDPOINT_PATH,
+            source_payload,
+            PARTICIPATION_REGION_COLLECTION_OPERATION,
+        )
+
+        try:
+            total_count = get_participation_region_total_count(payload_json)
+        except ParticipationRegionPayloadError as error:
+            # Backend에 증거 원문을 보존한 뒤 pagination 계약 오류로 즉시 실패한다.
+            raise AirflowFailException(
+                "Nara participation-region response contract is invalid"
+            ) from error
+
+        return {
+            "pageNo": int(collection_plan["pageNo"]),
+            "totalCount": total_count,
+        }
+
+    @task(task_id="sync_first_participation_region_page", pool=NARA_API_POOL)
+    def sync_first_participation_region_page(
+        collection_plan: dict[str, object],
+    ) -> dict[str, object]:
+        """첫 페이지를 전송하고 나머지 페이지 계산에 필요한 건수만 반환한다."""
+        return sync_participation_region_window_page(collection_plan)
+
+    @task(task_id="build_remaining_participation_region_page_plans")
+    def build_remaining_participation_region_page_plans_task(
+        collection_plan: dict[str, object],
+        first_page_result: dict[str, object],
+    ) -> list[dict[str, object]]:
+        """첫 페이지의 totalCount를 페이지 2 이후의 mapped Task 입력으로 바꾼다."""
+        return build_remaining_participation_region_page_plans(
+            collection_plan,
+            first_page_result,
+        )
+
+    @task(
+        task_id="sync_remaining_participation_region_page",
+        do_xcom_push=False,
+        pool=NARA_API_POOL,
+    )
+    def sync_remaining_participation_region_page(
+        collection_plan: dict[str, object],
+    ) -> None:
+        """Airflow가 페이지 계획 수만큼 병렬 확장한 나머지 페이지를 처리한다."""
+        sync_participation_region_window_page(collection_plan)
+
+    @task(task_id="complete_participation_region_operation")
+    def complete_participation_region_operation(
+        collection_context: dict[str, object],
+    ) -> dict[str, object]:
+        """Backend 처리가 끝난 참가가능지역 operation을 최종 완료로 기록한다."""
+        collection_run_id = int(collection_context["collectionRunId"])
+
+        return execute_remote_call(
+            action=lambda: complete_collection_operation(
+                endpoint_url=_collection_run_operation_complete_url(
+                    collection_run_id,
+                    PARTICIPATION_REGION_COLLECTION_OPERATION,
+                ),
+                collection_run_id=collection_run_id,
+                operation=PARTICIPATION_REGION_COLLECTION_OPERATION,
+                timeout_seconds=get_env_int(
+                    "MATE_BACKEND_HTTP_TIMEOUT_SECONDS",
+                    DEFAULT_TIMEOUT_SECONDS,
+                ),
+                auth_token=get_optional_env("MATE_BACKEND_INGESTION_TOKEN"),
+            ),
+            logger=LOGGER,
+            success_event_code=PipelineEventCode.COLLECTION_OPERATION_COMPLETED,
+            success_message="collection_operation_completed",
+            context=PipelineLogContext(
+                operation=PARTICIPATION_REGION_COLLECTION_OPERATION,
                 remote_system="MATE_BACKEND",
                 collection_run_id=collection_run_id,
             ),
@@ -793,3 +1019,49 @@ with DAG(
 
     license_limit_complete_result = complete_license_limit_operation(collection_context)
     license_limit_readiness >> license_limit_complete_result
+
+    # 참가가능지역 수집 흐름:
+    # 기준 공고 확인 -> 첫 페이지 수집 -> 나머지 페이지 병렬 수집 -> Backend 처리 대기
+    # -> operation 완료. 공고가 0건이면 외부 호출 없이 skip 경로가 join으로 들어간다.
+    participation_region_collection_path = (
+        choose_participation_region_collection_path(bid_notice_complete_result)
+    )
+    first_participation_region_page_plan = (
+        build_first_participation_region_page_plan(collection_context)
+    )
+    skipped_participation_region_collection = skip_participation_region_collection()
+    participation_region_collection_path >> first_participation_region_page_plan
+    participation_region_collection_path >> skipped_participation_region_collection
+
+    first_participation_region_page_result = sync_first_participation_region_page(
+        first_participation_region_page_plan,
+    )
+    remaining_participation_region_page_plans = (
+        build_remaining_participation_region_page_plans_task(
+            first_participation_region_page_plan,
+            first_participation_region_page_result,
+        )
+    )
+    remaining_participation_region_page_syncs = (
+        sync_remaining_participation_region_page.expand(
+            collection_plan=remaining_participation_region_page_plans,
+        )
+    )
+
+    participation_region_collection_join = join_participation_region_collection()
+    skipped_participation_region_collection >> participation_region_collection_join
+    first_participation_region_page_result >> participation_region_collection_join
+    remaining_participation_region_page_syncs >> participation_region_collection_join
+
+    participation_region_readiness = wait_for_operation_readiness.override(
+        task_id="wait_for_participation_region_readiness",
+    )(
+        collection_context,
+        PARTICIPATION_REGION_COLLECTION_OPERATION,
+    )
+    participation_region_collection_join >> participation_region_readiness
+
+    participation_region_complete_result = complete_participation_region_operation(
+        collection_context,
+    )
+    participation_region_readiness >> participation_region_complete_result

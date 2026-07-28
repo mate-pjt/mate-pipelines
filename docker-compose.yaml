@@ -18,6 +18,9 @@ x-airflow-common: &airflow-common
     NARA_LICENSE_LIMIT_URL: ${NARA_LICENSE_LIMIT_URL:-https://apis.data.go.kr/1230000/ad/BidPublicInfoService/getBidPblancListInfoLicenseLimit}
     NARA_LICENSE_LIMIT_NUM_OF_ROWS: ${NARA_LICENSE_LIMIT_NUM_OF_ROWS:-100}
     NARA_LICENSE_LIMIT_HTTP_TIMEOUT_SECONDS: ${NARA_LICENSE_LIMIT_HTTP_TIMEOUT_SECONDS:-10}
+    NARA_PARTICIPATION_REGION_URL: ${NARA_PARTICIPATION_REGION_URL:-https://apis.data.go.kr/1230000/ad/BidPublicInfoService/getBidPblancListInfoPrtcptPsblRgn}
+    NARA_PARTICIPATION_REGION_NUM_OF_ROWS: ${NARA_PARTICIPATION_REGION_NUM_OF_ROWS:-999}
+    NARA_PARTICIPATION_REGION_HTTP_TIMEOUT_SECONDS: ${NARA_PARTICIPATION_REGION_HTTP_TIMEOUT_SECONDS:-10}
     MATE_BACKEND_INGESTION_TOKEN: ${MATE_BACKEND_INGESTION_TOKEN:-}
     MATE_BACKEND_HTTP_TIMEOUT_SECONDS: ${MATE_BACKEND_HTTP_TIMEOUT_SECONDS:-10}
   volumes:
@@ -51,7 +54,7 @@ services:
       - |
         mkdir -p /sources/dags /sources/logs /sources/plugins /sources/config
         chown -R "${AIRFLOW_UID:-50000}:0" /sources/dags /sources/logs /sources/plugins /sources/config
-        exec /entrypoint airflow version
+        exec /entrypoint airflow pools set nara_api 4 "Shared Nara OpenAPI request pool"
     environment:
       <<: *airflow-common-env
       _AIRFLOW_DB_MIGRATE: "true"
