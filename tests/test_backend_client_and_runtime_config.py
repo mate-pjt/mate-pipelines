@@ -510,10 +510,22 @@ class BackendClientTests(unittest.TestCase):
 
     @patch("mate_pipelines.backend.client.requests.post")
     def test_complete_collection_operation_returns_operation_context(self, requests_post):
+        backend_result = {
+            "collectionRunId": 101,
+            "runStatus": "RUNNING",
+            "operation": "BID_NOTICE_LIST",
+            "operationStatus": "COMPLETED",
+            "totalNoticeCount": 12,
+            "hasRowsCount": 0,
+            "noRowsCount": 0,
+            "failedCount": 0,
+            "targetSummary": None,
+            "duplicate": False,
+        }
         requests_post.return_value = FakeResponse(
             {
-                "success": True,
-                "data": {"status": "COMPLETED", "totalNoticeCount": 12},
+                "isSuccess": True,
+                "data": backend_result,
             }
         )
 
@@ -525,15 +537,7 @@ class BackendClientTests(unittest.TestCase):
             auth_token="token",
         )
 
-        self.assertEqual(
-            response_payload,
-            {
-                "status": "COMPLETED",
-                "totalNoticeCount": 12,
-                "collectionRunId": 101,
-                "operation": "BID_NOTICE_LIST",
-            },
-        )
+        self.assertEqual(response_payload, backend_result)
         requests_post.assert_called_once_with(
             "http://backend/internal/v1/nara/collection-runs/101/operations/BID_NOTICE_LIST/complete",
             headers={
@@ -543,6 +547,40 @@ class BackendClientTests(unittest.TestCase):
             },
             timeout=7,
         )
+
+    @patch("mate_pipelines.backend.client.requests.post")
+    def test_complete_collection_operation_rejects_contract_mismatches(self, requests_post):
+        backend_result = {
+            "collectionRunId": 101,
+            "runStatus": "COMPLETED",
+            "operation": "BASE_AMOUNT",
+            "operationStatus": "COMPLETED",
+            "totalNoticeCount": 1,
+            "hasRowsCount": 1,
+            "noRowsCount": 0,
+            "failedCount": 0,
+            "targetSummary": None,
+            "duplicate": False,
+        }
+        invalid_results = (
+            {**backend_result, "collectionRunId": 999},
+            {**backend_result, "operation": "LICENSE_LIMIT"},
+            {**backend_result, "operationStatus": "PENDING"},
+            {**backend_result, "duplicate": "false"},
+            {**backend_result, "failedCount": -1},
+        )
+
+        for invalid_result in invalid_results:
+            with self.subTest(invalid_result=invalid_result):
+                requests_post.return_value = FakeResponse(
+                    {"isSuccess": True, "data": invalid_result}
+                )
+                with self.assertRaises(BackendCollectionRunError):
+                    complete_collection_operation(
+                        endpoint_url="http://backend/complete",
+                        collection_run_id=101,
+                        operation="BASE_AMOUNT",
+                    )
 
     def test_get_total_notice_count_accepts_zero_and_positive_values(self):
         self.assertEqual(get_total_notice_count({"totalNoticeCount": 0}), 0)

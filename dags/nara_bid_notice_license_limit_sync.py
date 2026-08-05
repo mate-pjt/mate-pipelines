@@ -7,7 +7,7 @@ from mate_pipelines.backend.client import (
     fetch_license_limit_collection_targets,
     post_source_payload_to_backend,
 )
-from mate_pipelines.nara.airflow_config import NARA_API_POOL
+from mate_pipelines.nara.airflow_config import build_nara_http_task_kwargs
 from mate_pipelines.nara.license_limit_payloads import (
     DEFAULT_LICENSE_LIMIT_NUM_OF_ROWS,
     DEFAULT_LICENSE_LIMIT_URL,
@@ -209,7 +209,7 @@ with DAG(
 
     @task(
         task_id="collect_first_license_limit_source_payload",
-        pool=NARA_API_POOL,
+        **build_nara_http_task_kwargs(),
     )
     def collect_first_license_limit_source_payload(
         target_plan: dict[str, object],
@@ -219,7 +219,7 @@ with DAG(
 
     @task(
         task_id="collect_remaining_license_limit_source_payload",
-        pool=NARA_API_POOL,
+        **build_nara_http_task_kwargs(),
     )
     def collect_remaining_license_limit_source_payload(
         target_plan: dict[str, object],

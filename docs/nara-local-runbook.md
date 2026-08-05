@@ -129,7 +129,7 @@ docker compose --env-file .env up -d --force-recreate
 Airflow UI는 다음 주소에서 확인한다.
 
 ```text
-http://localhost:8080
+http://localhost:8081
 ```
 
 Airflow 3 로컬 설정은 Simple auth manager를 사용한다. local admin password는 API server 로그에서 확인한다.

@@ -21,6 +21,10 @@ x-airflow-common: &airflow-common
     NARA_PARTICIPATION_REGION_URL: ${NARA_PARTICIPATION_REGION_URL:-https://apis.data.go.kr/1230000/ad/BidPublicInfoService/getBidPblancListInfoPrtcptPsblRgn}
     NARA_PARTICIPATION_REGION_NUM_OF_ROWS: ${NARA_PARTICIPATION_REGION_NUM_OF_ROWS:-999}
     NARA_PARTICIPATION_REGION_HTTP_TIMEOUT_SECONDS: ${NARA_PARTICIPATION_REGION_HTTP_TIMEOUT_SECONDS:-10}
+    NARA_CONSTRUCTION_BASE_AMOUNT_URL: ${NARA_CONSTRUCTION_BASE_AMOUNT_URL:-https://apis.data.go.kr/1230000/ad/BidPublicInfoService/getBidPblancListInfoCnstwkBsisAmount}
+    NARA_BID_PRICE_CALCULATION_A_URL: ${NARA_BID_PRICE_CALCULATION_A_URL:-https://apis.data.go.kr/1230000/ad/BidPublicInfoService/getBidPblancListBidPrceCalclAInfo}
+    NARA_BASE_AMOUNT_NUM_OF_ROWS: ${NARA_BASE_AMOUNT_NUM_OF_ROWS:-999}
+    NARA_BASE_AMOUNT_TIMEOUT_SECONDS: ${NARA_BASE_AMOUNT_TIMEOUT_SECONDS:-10}
     MATE_BACKEND_INGESTION_TOKEN: ${MATE_BACKEND_INGESTION_TOKEN:-}
     MATE_BACKEND_HTTP_TIMEOUT_SECONDS: ${MATE_BACKEND_HTTP_TIMEOUT_SECONDS:-10}
   volumes:
@@ -74,7 +78,7 @@ services:
     <<: *airflow-common
     command: api-server
     ports:
-      - "8081:8081"
+      - "8081:8080"
     depends_on:
       airflow-postgres:
         condition: service_healthy

@@ -36,7 +36,7 @@ Airflow는 면접과 실제 운영을 위한 학습 대상이기도 하다. Airf
 
 - `airflow-postgres`: Airflow metadata DB. Mate 서비스 DB와 역할이 다르다.
 - `airflow-init`: Airflow DB migration과 로컬 폴더 권한 설정을 위한 1회성 초기화 서비스다.
-- `airflow-api-server`: `localhost:8080`으로 노출되는 Airflow UI/API 서버다.
+- `airflow-api-server`: `localhost:8081`로 노출되는 Airflow UI/API 서버다.
 - `airflow-scheduler`: DAG run과 task 실행을 스케줄링한다.
 - `airflow-dag-processor`: `dags/` 아래 DAG 파일을 파싱한다.
 
@@ -65,7 +65,7 @@ docker compose --env-file .env up
 Airflow UI는 다음 주소에서 확인한다.
 
 ```text
-http://localhost:8080
+http://localhost:8081
 ```
 
 이 로컬 구성의 Airflow 3는 기본적으로 Simple auth manager를 사용한다. 컨테이너가 시작될 때 API server 로그에 로컬 admin password가 출력된다.

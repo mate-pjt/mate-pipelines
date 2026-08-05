@@ -9,6 +9,16 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 DAG_FOLDER = Path(os.environ.get("MATE_PIPELINES_DAG_FOLDER", PROJECT_ROOT / "dags"))
 
 EXPECTED_POOLED_TASKS = {
+    "mate-base-amount-window": {
+        "sync_first_base_amount_page",
+        "sync_remaining_base_amount_page",
+    },
+    "mate-base-amount-manual": {
+        "process_manual_request.collect_and_post_source",
+    },
+    "mate-base-amount-recheck": {
+        "sync_recheck_target",
+    },
     "nara_bid_backfill_sync": {
         "collect_bid_notice_page",
     },

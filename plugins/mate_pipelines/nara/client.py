@@ -355,6 +355,47 @@ def build_participation_region_window_params(
     }
 
 
+def build_construction_base_amount_window_params(
+    service_key: str,
+    query_window: dict[str, str],
+    page_no: int,
+    num_of_rows: int,
+    inqry_div: InqryDiv = DEFAULT_INQRY_DIV,
+    response_type: str = DEFAULT_RESPONSE_TYPE,
+) -> dict[str, object]:
+    """Build one WINDOW request for the construction base-amount API."""
+
+    return {
+        "serviceKey": service_key,
+        "inqryDiv": inqry_div.value,
+        "inqryBgnDt": query_window["inqryBgnDt"],
+        "inqryEndDt": query_window["inqryEndDt"],
+        "pageNo": page_no,
+        "numOfRows": num_of_rows,
+        "type": response_type,
+    }
+
+
+def build_bid_notice_detail_params(
+    service_key: str,
+    bid_ntce_no: str,
+    page_no: int,
+    num_of_rows: int,
+    inqry_div: InqryDiv = InqryDiv.BID_NOTICE_NO,
+    response_type: str = DEFAULT_RESPONSE_TYPE,
+) -> dict[str, object]:
+    """Build a single-notice request shared by base amount and A-value APIs."""
+
+    return {
+        "serviceKey": service_key,
+        "inqryDiv": inqry_div.value,
+        "bidNtceNo": bid_ntce_no,
+        "pageNo": page_no,
+        "numOfRows": num_of_rows,
+        "type": response_type,
+    }
+
+
 def fetch_license_limit_page(
     base_url: str,
     service_key: str,
@@ -417,4 +458,64 @@ def fetch_participation_region_window_page(
         inqry_div=inqry_div,
     )
 
+    return _fetch_nara_json(base_url, params, timeout_seconds)
+
+
+def fetch_construction_base_amount_window_page(
+    base_url: str,
+    service_key: str,
+    query_window: dict[str, str],
+    page_no: int,
+    num_of_rows: int = 999,
+    inqry_div: InqryDiv = DEFAULT_INQRY_DIV,
+    timeout_seconds: int = 10,
+) -> dict[str, object]:
+    """Fetch one construction base-amount page for an input-time WINDOW."""
+
+    params = build_construction_base_amount_window_params(
+        service_key=service_key,
+        query_window=query_window,
+        page_no=page_no,
+        num_of_rows=num_of_rows,
+        inqry_div=inqry_div,
+    )
+
+    return _fetch_nara_json(base_url, params, timeout_seconds)
+
+
+def fetch_construction_base_amount_bid_notice(
+    base_url: str,
+    service_key: str,
+    bid_ntce_no: str,
+    page_no: int = 1,
+    num_of_rows: int = 999,
+    timeout_seconds: int = 10,
+) -> dict[str, object]:
+    """Fetch construction base-amount data for one bid notice."""
+
+    params = build_bid_notice_detail_params(
+        service_key=service_key,
+        bid_ntce_no=bid_ntce_no,
+        page_no=page_no,
+        num_of_rows=num_of_rows,
+    )
+    return _fetch_nara_json(base_url, params, timeout_seconds)
+
+
+def fetch_bid_price_calculation_a_bid_notice(
+    base_url: str,
+    service_key: str,
+    bid_ntce_no: str,
+    page_no: int = 1,
+    num_of_rows: int = 999,
+    timeout_seconds: int = 10,
+) -> dict[str, object]:
+    """Fetch bid-price calculation A data for one bid notice."""
+
+    params = build_bid_notice_detail_params(
+        service_key=service_key,
+        bid_ntce_no=bid_ntce_no,
+        page_no=page_no,
+        num_of_rows=num_of_rows,
+    )
     return _fetch_nara_json(base_url, params, timeout_seconds)

@@ -21,6 +21,25 @@ READINESS_COUNT_FIELDS = (
     "itemCount",
     "failedItemCount",
 )
+COLLECTION_RUN_STATUSES = {
+    "RUNNING",
+    "COMPLETED",
+    "PARTIALLY_FAILED",
+    "FAILED",
+}
+TERMINAL_OPERATION_STATUSES = {
+    "COMPLETED",
+    "PARTIALLY_FAILED",
+    "FAILED",
+    "SKIPPED",
+    "ABORTED",
+}
+COMPLETE_COUNT_FIELDS = (
+    "totalNoticeCount",
+    "hasRowsCount",
+    "noRowsCount",
+    "failedCount",
+)
 
 
 class BackendRemoteError(RemoteCallError):
@@ -356,16 +375,172 @@ def complete_collection_operation(
         BackendCollectionRunError,
     )
 
-    result = {
-        **unwrapped_payload,
-        "collectionRunId": collection_run_id,
-        "operation": operation,
-    }
+    response_collection_run_id = unwrapped_payload.get("collectionRunId")
+    if (
+        isinstance(response_collection_run_id, bool)
+        or not isinstance(response_collection_run_id, int)
+        or response_collection_run_id < 1
+    ):
+        raise BackendCollectionRunError(
+            "Backend complete response collectionRunId must be a positive integer",
+            error_type=RemoteErrorType.CONTRACT_ERROR,
+            retryable=False,
+        )
+    if response_collection_run_id != collection_run_id:
+        raise BackendCollectionRunError(
+            "Backend complete response collectionRunId mismatch",
+            error_type=RemoteErrorType.CONTRACT_ERROR,
+            retryable=False,
+        )
+
+    response_operation = unwrapped_payload.get("operation")
+    if not isinstance(response_operation, str) or not response_operation.strip():
+        raise BackendCollectionRunError(
+            "Backend complete response operation must be a non-empty string",
+            error_type=RemoteErrorType.CONTRACT_ERROR,
+            retryable=False,
+        )
+    if response_operation != operation:
+        raise BackendCollectionRunError(
+            "Backend complete response operation mismatch",
+            error_type=RemoteErrorType.CONTRACT_ERROR,
+            retryable=False,
+        )
+
+    run_status = unwrapped_payload.get("runStatus")
+    if run_status not in COLLECTION_RUN_STATUSES:
+        raise BackendCollectionRunError(
+            "Backend complete response runStatus is invalid",
+            error_type=RemoteErrorType.CONTRACT_ERROR,
+            retryable=False,
+        )
+    operation_status = unwrapped_payload.get("operationStatus")
+    if operation_status not in TERMINAL_OPERATION_STATUSES:
+        raise BackendCollectionRunError(
+            "Backend complete response operationStatus must be terminal",
+            error_type=RemoteErrorType.CONTRACT_ERROR,
+            retryable=False,
+        )
+
+    duplicate = unwrapped_payload.get("duplicate")
+    if not isinstance(duplicate, bool):
+        raise BackendCollectionRunError(
+            "Backend complete response duplicate must be a boolean",
+            error_type=RemoteErrorType.CONTRACT_ERROR,
+            retryable=False,
+        )
+    for field_name in COMPLETE_COUNT_FIELDS:
+        _required_non_negative_int(unwrapped_payload, field_name)
+
+    target_summary = unwrapped_payload.get("targetSummary")
+    if target_summary is not None and not isinstance(target_summary, dict):
+        raise BackendCollectionRunError(
+            "Backend complete response targetSummary must be an object or null",
+            error_type=RemoteErrorType.CONTRACT_ERROR,
+            retryable=False,
+        )
+
+    result = dict(unwrapped_payload)
     if operation == "BID_NOTICE_LIST":
         # 이후 Airflow branch가 사용할 값은 client 경계에서 한 번 검증해 둔다.
         result["totalNoticeCount"] = get_total_notice_count(result)
 
     return result
+
+
+def fail_collection_operation(
+    endpoint_url: str,
+    collection_run_id: int,
+    operation: str,
+    error_code: str,
+    error_message: str,
+    timeout_seconds: int = 10,
+    auth_token: str | None = None,
+) -> dict[str, object]:
+    """Close a failed operation without overriding an existing terminal result."""
+
+    response_payload = _request_backend_json(
+        requests.post,
+        endpoint_url,
+        BackendCollectionRunError,
+        timeout_seconds=timeout_seconds,
+        json={
+            "errorCode": error_code,
+            "errorMessage": error_message,
+        },
+        headers=_build_json_headers(auth_token),
+    )
+    unwrapped_payload = _unwrap_backend_response(
+        response_payload,
+        BackendCollectionRunError,
+    )
+
+    response_collection_run_id = unwrapped_payload.get("collectionRunId")
+    if (
+        isinstance(response_collection_run_id, bool)
+        or not isinstance(response_collection_run_id, int)
+        or response_collection_run_id < 1
+    ):
+        raise BackendCollectionRunError(
+            "Backend failure response collectionRunId must be a positive integer",
+            error_type=RemoteErrorType.CONTRACT_ERROR,
+            retryable=False,
+        )
+    if response_collection_run_id != collection_run_id:
+        raise BackendCollectionRunError(
+            "Backend failure response collectionRunId mismatch",
+            error_type=RemoteErrorType.CONTRACT_ERROR,
+            retryable=False,
+        )
+
+    response_operation = unwrapped_payload.get("operation")
+    if not isinstance(response_operation, str) or not response_operation.strip():
+        raise BackendCollectionRunError(
+            "Backend failure response operation must be a non-empty string",
+            error_type=RemoteErrorType.CONTRACT_ERROR,
+            retryable=False,
+        )
+    if response_operation != operation:
+        raise BackendCollectionRunError(
+            "Backend failure response operation mismatch",
+            error_type=RemoteErrorType.CONTRACT_ERROR,
+            retryable=False,
+        )
+
+    for field_name in ("runStatus", "operationStatus"):
+        field_value = unwrapped_payload.get(field_name)
+        if not isinstance(field_value, str) or not field_value.strip():
+            raise BackendCollectionRunError(
+                f"Backend failure response {field_name} must be a non-empty string",
+                error_type=RemoteErrorType.CONTRACT_ERROR,
+                retryable=False,
+            )
+
+    duplicate = unwrapped_payload.get("duplicate")
+    if not isinstance(duplicate, bool):
+        raise BackendCollectionRunError(
+            "Backend failure response duplicate must be a boolean",
+            error_type=RemoteErrorType.CONTRACT_ERROR,
+            retryable=False,
+        )
+
+    for field_name in ("skippedOperations", "abortedOperations"):
+        field_value = unwrapped_payload.get(field_name)
+        if not isinstance(field_value, list) or not all(
+            isinstance(operation_name, str) and bool(operation_name.strip())
+            for operation_name in field_value
+        ):
+            raise BackendCollectionRunError(
+                (
+                    f"Backend failure response {field_name} must be a list "
+                    "of non-empty strings"
+                ),
+                error_type=RemoteErrorType.CONTRACT_ERROR,
+                retryable=False,
+            )
+
+    # A duplicate can report the terminal result committed before a response loss.
+    return dict(unwrapped_payload)
 
 
 def _required_non_negative_int(
@@ -401,6 +576,8 @@ def _validate_collection_operation_readiness(
     response_payload: dict[str, object],
     collection_run_id: int,
     operation: str,
+    *,
+    require_target_summary: bool = False,
 ) -> dict[str, object]:
     response_collection_run_id = _required_non_negative_int(
         response_payload,
@@ -455,6 +632,49 @@ def _validate_collection_operation_readiness(
         )
     validated_payload["readyToComplete"] = ready_to_complete
 
+    target_summary = response_payload.get("targetSummary")
+    if target_summary is None:
+        if require_target_summary:
+            raise BackendCollectionRunError(
+                "Backend automatic readiness targetSummary is required",
+                error_type=RemoteErrorType.CONTRACT_ERROR,
+                retryable=False,
+            )
+        return validated_payload
+    if not isinstance(target_summary, dict):
+        raise BackendCollectionRunError(
+            "Backend readiness targetSummary must be a JSON object or null",
+            error_type=RemoteErrorType.CONTRACT_ERROR,
+            retryable=False,
+        )
+
+    validated_summary = {
+        field_name: _required_non_negative_int(target_summary, field_name)
+        for field_name in (
+            "selectedTargetCount",
+            "sourcePayloadReceivedTargetCount",
+            "externalCallFailedTargetCount",
+            "missingTargetCount",
+        )
+    }
+    if validated_summary["selectedTargetCount"] < 1:
+        raise BackendCollectionRunError(
+            "Backend automatic readiness selectedTargetCount must be positive",
+            error_type=RemoteErrorType.CONTRACT_ERROR,
+            retryable=False,
+        )
+    if validated_summary["selectedTargetCount"] != (
+        validated_summary["sourcePayloadReceivedTargetCount"]
+        + validated_summary["externalCallFailedTargetCount"]
+        + validated_summary["missingTargetCount"]
+    ):
+        raise BackendCollectionRunError(
+            "Backend automatic readiness targetSummary count mismatch",
+            error_type=RemoteErrorType.CONTRACT_ERROR,
+            retryable=False,
+        )
+    validated_payload["targetSummary"] = validated_summary
+
     return validated_payload
 
 
@@ -464,6 +684,7 @@ def fetch_collection_operation_readiness(
     operation: str,
     timeout_seconds: int = 10,
     auth_token: str | None = None,
+    require_target_summary: bool = False,
 ) -> dict[str, object]:
     """특정 collection run operation의 비동기 처리 완료 준비 상태를 조회한다."""
 
@@ -483,6 +704,7 @@ def fetch_collection_operation_readiness(
         unwrapped_payload,
         collection_run_id,
         operation,
+        require_target_summary=require_target_summary,
     )
 
 

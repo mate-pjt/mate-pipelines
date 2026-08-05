@@ -1,5 +1,5 @@
 import logging
-from dataclasses import fields
+from dataclasses import dataclass, fields
 from time import perf_counter
 from typing import Callable, TypeVar
 
@@ -11,10 +11,18 @@ from mate_pipelines.pipeline_logging import (
     PipelineLogContext,
     log_pipeline_event,
 )
-from mate_pipelines.remote_errors import RemoteCallError
+from mate_pipelines.remote_errors import RemoteCallError, RemoteErrorType
 
 
 ResultT = TypeVar("ResultT")
+
+
+@dataclass(frozen=True, slots=True)
+class FinalRemoteCallFailure:
+    """A sanitized final remote failure that a task must report downstream."""
+
+    remote_system: str
+    error_type: RemoteErrorType
 
 
 def _merge_log_context(
@@ -120,3 +128,50 @@ def execute_remote_call(
     )
 
     return result
+
+
+def execute_remote_call_with_final_failure_outcome(
+    *,
+    action: Callable[[], ResultT],
+    logger: logging.Logger,
+    success_event_code: PipelineEventCode,
+    success_message: str,
+    context: PipelineLogContext,
+    success_context_builder: Callable[[ResultT], PipelineLogContext] | None = None,
+) -> ResultT | FinalRemoteCallFailure:
+    """Keep Airflow retries, but return a safe outcome after the final remote failure.
+
+    ``execute_remote_call`` remains the single logging and classification boundary.
+    Retryable errors are re-raised while attempts remain. A final retryable error or
+    a permanent ``RemoteCallError`` is reduced to enum-backed fields only. All other
+    exceptions continue to fail the task so programming errors are never reported as
+    remote-system failures.
+    """
+
+    try:
+        return execute_remote_call(
+            action=action,
+            logger=logger,
+            success_event_code=success_event_code,
+            success_message=success_message,
+            context=context,
+            success_context_builder=success_context_builder,
+        )
+    except RemoteCallError as error:
+        attempt, max_attempts = _current_attempts()
+        if attempt < max_attempts:
+            raise
+
+        return FinalRemoteCallFailure(
+            remote_system=error.remote_system,
+            error_type=error.error_type,
+        )
+    except AirflowFailException as error:
+        cause = error.__cause__
+        if not isinstance(cause, RemoteCallError):
+            raise
+
+        return FinalRemoteCallFailure(
+            remote_system=cause.remote_system,
+            error_type=cause.error_type,
+        )

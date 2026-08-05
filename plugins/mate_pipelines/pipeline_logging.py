@@ -27,6 +27,12 @@ class PipelineEventCode(StrEnum):
     SOURCE_PAYLOAD_ACCEPTED = "SOURCE_PAYLOAD_ACCEPTED"
     PROCESSING_READINESS_CHECKED = "PROCESSING_READINESS_CHECKED"
     COLLECTION_OPERATION_COMPLETED = "COLLECTION_OPERATION_COMPLETED"
+    COLLECTION_OPERATION_FAILED = "COLLECTION_OPERATION_FAILED"
+    MANUAL_REQUESTS_RESOLVED = "MANUAL_REQUESTS_RESOLVED"
+    MANUAL_REQUEST_CLAIMED = "MANUAL_REQUEST_CLAIMED"
+    MANUAL_NARA_FAILURE_REPORTED = "MANUAL_NARA_FAILURE_REPORTED"
+    BASE_AMOUNT_RECHECK_RUN_CREATED = "BASE_AMOUNT_RECHECK_RUN_CREATED"
+    BASE_AMOUNT_RECHECK_TARGET_RECORDED = "BASE_AMOUNT_RECHECK_TARGET_RECORDED"
     REMOTE_REQUEST_FAILED = "REMOTE_REQUEST_FAILED"
 
 
@@ -37,6 +43,8 @@ PIPELINE_LOG_FIELD_NAMES: Final = MappingProxyType(
         "remote_system": "remoteSystem",
         "collection_run_id": "collectionRunId",
         "request_key": "requestKey",
+        "manual_request_id": "manualRequestId",
+        "target_type": "targetType",
         "page_no": "pageNo",
         "status": "status",
         "elapsed_ms": "elapsedMs",
@@ -44,6 +52,10 @@ PIPELINE_LOG_FIELD_NAMES: Final = MappingProxyType(
         "succeeded_item_count": "succeededItemCount",
         "failed_item_count": "failedItemCount",
         "pending_count": "pendingCount",
+        "selected_target_count": "selectedTargetCount",
+        "source_payload_received_target_count": "sourcePayloadReceivedTargetCount",
+        "external_call_failed_target_count": "externalCallFailedTargetCount",
+        "missing_target_count": "missingTargetCount",
         "source_payload_count": "sourcePayloadCount",
         "pending_payload_count": "pendingPayloadCount",
         "processed_payload_count": "processedPayloadCount",
@@ -67,6 +79,8 @@ class PipelineLogContext:
     remote_system: str | None = None
     collection_run_id: int | None = None
     request_key: str | None = None
+    manual_request_id: int | None = None
+    target_type: str | None = None
     page_no: int | None = None
     status: str | None = None
     elapsed_ms: int | None = None
@@ -74,6 +88,10 @@ class PipelineLogContext:
     succeeded_item_count: int | None = None
     failed_item_count: int | None = None
     pending_count: int | None = None
+    selected_target_count: int | None = None
+    source_payload_received_target_count: int | None = None
+    external_call_failed_target_count: int | None = None
+    missing_target_count: int | None = None
     source_payload_count: int | None = None
     pending_payload_count: int | None = None
     processed_payload_count: int | None = None

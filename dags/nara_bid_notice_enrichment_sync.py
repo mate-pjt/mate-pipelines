@@ -9,7 +9,7 @@ from mate_pipelines.backend.client import (
     get_total_notice_count,
     post_source_payload_to_backend,
 )
-from mate_pipelines.nara.airflow_config import NARA_API_POOL
+from mate_pipelines.nara.airflow_config import build_nara_http_task_kwargs
 from mate_pipelines.nara.client import InqryDiv, count_nara_response_items
 from mate_pipelines.nara.license_limit_payloads import (
     DEFAULT_LICENSE_LIMIT_NUM_OF_ROWS,
@@ -555,7 +555,10 @@ with DAG(
             "totalCount": total_count,
         }
 
-    @task(task_id="sync_first_bid_notice_page", pool=NARA_API_POOL)
+    @task(
+        task_id="sync_first_bid_notice_page",
+        **build_nara_http_task_kwargs(),
+    )
     def sync_first_bid_notice_page(
         collection_plan: dict[str, object],
     ) -> dict[str, object]:
@@ -574,7 +577,7 @@ with DAG(
     @task(
         task_id="sync_remaining_bid_notice_page",
         do_xcom_push=False,
-        pool=NARA_API_POOL,
+        **build_nara_http_task_kwargs(),
     )
     def sync_remaining_bid_notice_page(
         collection_plan: dict[str, object],
@@ -718,7 +721,10 @@ with DAG(
             "totalCount": total_count,
         }
 
-    @task(task_id="sync_first_license_limit_page", pool=NARA_API_POOL)
+    @task(
+        task_id="sync_first_license_limit_page",
+        **build_nara_http_task_kwargs(),
+    )
     def sync_first_license_limit_page(
         collection_plan: dict[str, object],
     ) -> dict[str, object]:
@@ -737,7 +743,7 @@ with DAG(
     @task(
         task_id="sync_remaining_license_limit_page",
         do_xcom_push=False,
-        pool=NARA_API_POOL,
+        **build_nara_http_task_kwargs(),
     )
     def sync_remaining_license_limit_page(
         collection_plan: dict[str, object],
@@ -896,7 +902,10 @@ with DAG(
             "totalCount": total_count,
         }
 
-    @task(task_id="sync_first_participation_region_page", pool=NARA_API_POOL)
+    @task(
+        task_id="sync_first_participation_region_page",
+        **build_nara_http_task_kwargs(),
+    )
     def sync_first_participation_region_page(
         collection_plan: dict[str, object],
     ) -> dict[str, object]:
@@ -917,7 +926,7 @@ with DAG(
     @task(
         task_id="sync_remaining_participation_region_page",
         do_xcom_push=False,
-        pool=NARA_API_POOL,
+        **build_nara_http_task_kwargs(),
     )
     def sync_remaining_participation_region_page(
         collection_plan: dict[str, object],
