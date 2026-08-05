@@ -222,6 +222,13 @@ def _post_source_payload(
     )
 
 
+def _query_type_from_inqry_div(inqry_div: object) -> str | None:
+    try:
+        return InqryDiv(str(inqry_div)).name
+    except ValueError:
+        return None
+
+
 def _source_payload_log_context(
     source_payload: dict[str, object],
     *,
@@ -237,6 +244,7 @@ def _source_payload_log_context(
     request_key = source_payload.get("requestKey")
     collection_run_id = source_payload.get("collectionRunId")
     page_no = request_params.get("pageNo")
+    query_type = _query_type_from_inqry_div(request_params.get("inqryDiv"))
 
     return PipelineLogContext(
         operation=operation,
@@ -248,6 +256,7 @@ def _source_payload_log_context(
             else None
         ),
         request_key=request_key if isinstance(request_key, str) else None,
+        query_type=query_type,
         page_no=(
             page_no
             if isinstance(page_no, int) and not isinstance(page_no, bool)
@@ -476,13 +485,14 @@ with DAG(
         # 모든 page 전달이 끝났는데 pending도 없고 ready도 아니면 기다릴 원인이 없다.
         raise AirflowFailException("Backend operation readiness state is inconsistent")
 
-    @task(task_id="build_first_bid_notice_page_plan")
+    @task
     def build_first_bid_notice_page_plan(
         collection_context: dict[str, object],
+        inqry_div: str,
     ) -> dict[str, object]:
         return {
             "queryWindow": collection_context["queryWindow"],
-            "inqryDiv": InqryDiv.REGISTERED_AT.value,
+            "inqryDiv": InqryDiv(inqry_div).value,
             "pageNo": DEFAULT_PAGE_NO,
             "numOfRows": collection_context["bidNoticeNumOfRows"],
             "collectionRunId": collection_context["collectionRunId"],
@@ -519,6 +529,9 @@ with DAG(
                 operation=BID_NOTICE_COLLECTION_OPERATION,
                 remote_system="NARA",
                 collection_run_id=int(collection_plan["collectionRunId"]),
+                query_type=_query_type_from_inqry_div(
+                    collection_plan.get("inqryDiv")
+                ),
                 page_no=int(collection_plan["pageNo"]),
             ),
             success_context_builder=_collected_page_log_context,
@@ -555,16 +568,13 @@ with DAG(
             "totalCount": total_count,
         }
 
-    @task(
-        task_id="sync_first_bid_notice_page",
-        **build_nara_http_task_kwargs(),
-    )
+    @task(**build_nara_http_task_kwargs())
     def sync_first_bid_notice_page(
         collection_plan: dict[str, object],
     ) -> dict[str, object]:
         return sync_bid_notice_page(collection_plan)
 
-    @task(task_id="build_remaining_bid_notice_page_plans")
+    @task
     def build_remaining_bid_notice_page_plans_task(
         collection_plan: dict[str, object],
         first_page_result: dict[str, object],
@@ -574,11 +584,7 @@ with DAG(
             first_page_result,
         )
 
-    @task(
-        task_id="sync_remaining_bid_notice_page",
-        do_xcom_push=False,
-        **build_nara_http_task_kwargs(),
-    )
+    @task(do_xcom_push=False, **build_nara_http_task_kwargs())
     def sync_remaining_bid_notice_page(
         collection_plan: dict[str, object],
     ) -> None:
@@ -969,25 +975,60 @@ with DAG(
     collection_window = build_collection_window()
     collection_context = create_backend_collection_run(collection_window)
 
-    first_bid_notice_page_plan = build_first_bid_notice_page_plan(collection_context)
-    first_bid_notice_page_result = sync_first_bid_notice_page(
-        first_bid_notice_page_plan,
+    registered_first_page_plan = build_first_bid_notice_page_plan.override(
+        task_id="build_registered_bid_notice_first_page_plan",
+    )(
+        collection_context,
+        InqryDiv.REGISTERED_AT.value,
     )
-    remaining_bid_notice_page_plans = build_remaining_bid_notice_page_plans_task(
-        first_bid_notice_page_plan,
-        first_bid_notice_page_result,
+    registered_first_page_result = sync_first_bid_notice_page.override(
+        task_id="sync_registered_bid_notice_first_page",
+    )(registered_first_page_plan)
+    registered_remaining_page_plans = (
+        build_remaining_bid_notice_page_plans_task.override(
+            task_id="build_registered_bid_notice_remaining_page_plans",
+        )(
+            registered_first_page_plan,
+            registered_first_page_result,
+        )
     )
-    remaining_bid_notice_page_syncs = sync_remaining_bid_notice_page.expand(
-        collection_plan=remaining_bid_notice_page_plans,
+    registered_remaining_page_syncs = sync_remaining_bid_notice_page.override(
+        task_id="sync_registered_bid_notice_remaining_page",
+    ).expand(
+        collection_plan=registered_remaining_page_plans,
     )
+
+    changed_first_page_plan = build_first_bid_notice_page_plan.override(
+        task_id="build_changed_bid_notice_first_page_plan",
+    )(
+        collection_context,
+        InqryDiv.CHANGED_AT.value,
+    )
+    changed_first_page_result = sync_first_bid_notice_page.override(
+        task_id="sync_changed_bid_notice_first_page",
+    )(changed_first_page_plan)
+    changed_remaining_page_plans = build_remaining_bid_notice_page_plans_task.override(
+        task_id="build_changed_bid_notice_remaining_page_plans",
+    )(
+        changed_first_page_plan,
+        changed_first_page_result,
+    )
+    changed_remaining_page_syncs = sync_remaining_bid_notice_page.override(
+        task_id="sync_changed_bid_notice_remaining_page",
+    ).expand(
+        collection_plan=changed_remaining_page_plans,
+    )
+
     bid_notice_readiness = wait_for_operation_readiness.override(
         task_id="wait_for_bid_notice_list_readiness",
     )(
         collection_context,
         BID_NOTICE_COLLECTION_OPERATION,
     )
-    first_bid_notice_page_result >> bid_notice_readiness
-    remaining_bid_notice_page_syncs >> bid_notice_readiness
+    registered_first_page_result >> bid_notice_readiness
+    registered_remaining_page_syncs >> bid_notice_readiness
+    changed_first_page_result >> bid_notice_readiness
+    changed_remaining_page_syncs >> bid_notice_readiness
 
     bid_notice_complete_result = complete_bid_notice_list_operation(collection_context)
     bid_notice_readiness >> bid_notice_complete_result

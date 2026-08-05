@@ -22,19 +22,17 @@ EXPECTED_POOLED_TASKS = {
     "nara_bid_backfill_sync": {
         "collect_bid_notice_page",
     },
-    "nara_bid_incremental_sync": {
-        "collect_registered_bid_notice_page",
-        "collect_changed_bid_notice_page",
-    },
     "nara_bid_notice_enrichment_sync": {
-        "sync_first_bid_notice_page",
-        "sync_remaining_bid_notice_page",
+        "sync_registered_bid_notice_first_page",
+        "sync_registered_bid_notice_remaining_page",
+        "sync_changed_bid_notice_first_page",
+        "sync_changed_bid_notice_remaining_page",
         "sync_first_license_limit_page",
         "sync_remaining_license_limit_page",
         "sync_first_participation_region_page",
         "sync_remaining_participation_region_page",
     },
-    "nara_bid_notice_license_limit_sync": {
+    "nara_bid_notice_license_limit_target_sync": {
         "collect_first_license_limit_source_payload",
         "collect_remaining_license_limit_source_payload",
     },
@@ -74,6 +72,15 @@ class NaraApiPoolTests(unittest.TestCase):
                     or getattr(task, "partial_kwargs", {}).get("pool") == "nara_api"
                 }
                 self.assertEqual(pooled_task_ids, expected_task_ids)
+
+    def test_replaced_dag_ids_are_not_loaded(self):
+        self.assertNotIn("nara_bid_incremental_sync", self.dagbag.dags)
+        self.assertNotIn("nara_bid_notice_license_limit_sync", self.dagbag.dags)
+        self.assertIn("nara_bid_notice_license_limit_target_sync", self.dagbag.dags)
+        self.assertFalse((DAG_FOLDER / "nara_bid_incremental_sync.py").exists())
+        self.assertFalse(
+            (DAG_FOLDER / "nara_bid_notice_license_limit_sync.py").exists()
+        )
 
 
 if __name__ == "__main__":

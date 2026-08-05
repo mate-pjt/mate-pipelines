@@ -43,6 +43,7 @@ PIPELINE_LOG_FIELD_NAMES: Final = MappingProxyType(
         "remote_system": "remoteSystem",
         "collection_run_id": "collectionRunId",
         "request_key": "requestKey",
+        "query_type": "queryType",
         "manual_request_id": "manualRequestId",
         "target_type": "targetType",
         "page_no": "pageNo",
@@ -79,6 +80,7 @@ class PipelineLogContext:
     remote_system: str | None = None
     collection_run_id: int | None = None
     request_key: str | None = None
+    query_type: str | None = None
     manual_request_id: int | None = None
     target_type: str | None = None
     page_no: int | None = None

@@ -2,7 +2,7 @@
 
 이 문서는 로컬에서 `mate-backend`와 Airflow를 함께 실행하고, 나라장터 입찰공고 원본 수집 DAG를 직접 확인하기 위한 절차다.
 
-현재 파이프라인은 최소 end-to-end 단계다. 즉, 전체 pagination과 여러 날짜 fan-out을 모두 처리하기 전에, 안전하게 한 page를 수집하고 backend로 넘기는 경로를 먼저 확인한다.
+운영 주수집 DAG는 한 Collection Run에서 등록·변경 공고 전체 페이지를 Backend로 전달하고, 공고 목록 처리가 준비된 뒤 면허제한과 참가가능지역을 보강한다.
 
 ## 1. 전체 흐름
 
@@ -33,27 +33,30 @@ build_backfill_window_plan
 
 지금은 수동 실행으로 받은 `start_date`, `end_date` 중 첫 번째 하루 window의 `page_no`만 수집한다. 이후 pagination과 dynamic task mapping을 붙이면 여러 날짜와 여러 page로 확장한다.
 
-### `nara_bid_incremental_sync`
+### `nara_bid_notice_enrichment_sync`
 
-서비스 운영 증분 수집용 DAG다.
+서비스 운영 주수집 DAG다. 30분 window 하나에 Collection Run을 하나 만들고 등록일·변경일 조회를 독립적으로 실행한다.
 
-현재 최소 구현:
+공고 목록 수집 흐름:
 
 ```text
-build_incremental_query_window
--> build_incremental_collection_plan
--> collect_registered_bid_notice_page
--> post_registered_source_payload_to_backend
-
-build_incremental_collection_plan
--> collect_changed_bid_notice_page
--> post_changed_source_payload_to_backend
+build_collection_window
+-> create_collection_run
+   -> REGISTERED_AT 전체 페이지
+   -> CHANGED_AT 전체 페이지
+-> BID_NOTICE_LIST readiness
+-> BID_NOTICE_LIST complete
+-> LICENSE_LIMIT / PARTICIPATION_REGION 병렬 수집
 ```
 
-하나의 30분 window에 대해 두 조회를 수행한다.
+두 조회는 같은 `collectionRunId`와 `BID_NOTICE_LIST` operation을 사용한다.
 
 - `inqryDiv=1`: 등록일시 기준. 새로 등록된 공고를 수집한다.
 - `inqryDiv=3`: 변경일시 기준. 기존 공고 중 수정된 공고를 수집한다.
+
+### `nara_bid_notice_license_limit_target_sync`
+
+Backend가 선정한 공고 target별로 나라장터 면허제한 단건 API를 호출하고 원문을 Backend에 전달한다. schedule과 params는 기존 target 수집 동작을 유지한다.
 
 ## 3. 로컬 설정 파일
 
@@ -162,10 +165,11 @@ docker compose --env-file .env exec airflow-scheduler airflow dags list
 
 ```text
 nara_bid_backfill_sync
-nara_bid_incremental_sync
+nara_bid_notice_enrichment_sync
+nara_bid_notice_license_limit_target_sync
 ```
 
-이전에 쓰던 `daily_nara_bid_sync`가 UI나 CLI 목록에 잠깐 남을 수 있다. 실제 파일은 제거되었고, Airflow metadata DB의 serialized DAG 기록이 늦게 정리되는 경우다.
+제거된 `daily_nara_bid_sync`, `nara_bid_incremental_sync` 또는 이름이 변경된 `nara_bid_notice_license_limit_sync`가 UI나 CLI 목록에 잠깐 남을 수 있다. 실제 파일은 제거되었고, Airflow metadata DB의 serialized DAG 기록이 늦게 정리되는 경우다.
 
 ## 8. Backfill DAG 수동 실행
 
@@ -197,9 +201,9 @@ Airflow UI에서 `nara_bid_backfill_sync`를 선택하고 수동 실행한다.
 - `collect_bid_notice_page`: 나라장터 API 호출
 - `post_source_payload_to_backend`: backend ingestion API 호출
 
-## 9. Incremental DAG 확인
+## 9. 통합 운영 DAG 확인
 
-`nara_bid_incremental_sync`는 30분 schedule을 가진 운영 증분 DAG다.
+`nara_bid_notice_enrichment_sync`는 30분 schedule을 가진 운영 주수집 DAG다.
 
 수동 테스트 conf:
 
@@ -207,15 +211,17 @@ Airflow UI에서 `nara_bid_backfill_sync`를 선택하고 수동 실행한다.
 {
   "window_minutes": 30,
   "overlap_minutes": 0,
-  "page_no": 1
+  "collection_mode": "INCREMENTAL",
+  "bid_notice_num_of_rows": 999
 }
 ```
 
-이 DAG는 하나의 30분 window에 대해 두 경로를 만든다.
+이 DAG는 하나의 30분 window와 Collection Run에 대해 두 전체 페이지 경로를 만든다.
 
 ```text
-등록일시 기준(inqryDiv=1) page 1 수집
-변경일시 기준(inqryDiv=3) page 1 수집
+등록일시 기준(inqryDiv=1) 전체 page 수집
+변경일시 기준(inqryDiv=3) 전체 page 수집
+두 경로 완료 후 BID_NOTICE_LIST readiness와 complete
 ```
 
 처음 로컬 테스트에서는 DAG를 활성화하기 전에 수동 실행으로 확인하는 편이 안전하다.
@@ -288,12 +294,10 @@ python3 -m compileall dags plugins/mate_pipelines
 
 ## 12. 현재 한계와 다음 확장
 
-현재 구현은 page 1 최소 연결이다.
+운영 주수집은 등록일·변경일 공고의 전체 pagination을 처리한다.
 
 남은 확장:
 
-- 나라장터 pagination 전체 처리
 - backfill 날짜 범위 전체 fan-out
-- incremental page별 fan-out
 - 실제 backend DB query runbook 보강
 - `/test` workflow에서 mock 기반 DAG/task/client 테스트 추가

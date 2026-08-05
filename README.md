@@ -96,9 +96,10 @@ docker compose --env-file .env down --volumes
 
 ## 나라장터 입찰공고 로컬 실행 Runbook
 
-나라장터 입찰공고 파이프라인은 두 DAG로 구성된다.
+나라장터 입찰공고의 주요 수집 경로는 다음 DAG로 구성된다.
 
 - `nara_bid_backfill_sync`: 과거/전체 데이터 수집용 수동 backfill DAG.
-- `nara_bid_incremental_sync`: 운영 중 30분 단위 증분 수집 DAG.
+- `nara_bid_notice_enrichment_sync`: 등록·변경 공고 전체 페이지와 후속 보강 정보를 수집하는 30분 운영 DAG.
+- `nara_bid_notice_license_limit_target_sync`: Backend가 선정한 공고의 면허제한 정보를 보충하는 target DAG.
 
 `.env` 설정, backend 실행 전제, Airflow DAG 확인, 수동 DAG 실행 예시, 자주 나는 오류는 [docs/nara-local-runbook.md](docs/nara-local-runbook.md)에 자세히 정리되어 있다.
