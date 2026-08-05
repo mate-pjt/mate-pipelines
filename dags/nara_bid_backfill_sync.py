@@ -2,7 +2,7 @@ import pendulum
 
 from airflow.sdk import DAG, get_current_context, task
 from mate_pipelines.backend.client import post_source_payload_to_backend
-from mate_pipelines.nara.airflow_config import NARA_API_POOL
+from mate_pipelines.nara.airflow_config import build_nara_http_task_kwargs
 from mate_pipelines.nara.client import InqryDiv
 from mate_pipelines.nara.payloads import (
     BID_NOTICE_LIST_ENDPOINT_PATH,
@@ -81,7 +81,10 @@ with DAG(
 
         return first_window
 
-    @task(task_id="collect_bid_notice_page", pool=NARA_API_POOL)
+    @task(
+        task_id="collect_bid_notice_page",
+        **build_nara_http_task_kwargs(),
+    )
     def collect_bid_notice_page(query_window: dict[str, str]) -> dict[str, object]:
         # 나라장터 service key는 비밀값이므로 XCom으로 넘기지 않고 task 실행 중 환경변수에서 직접 읽는다.
         # 이 task의 반환값은 backend로 보낼 source payload request body다.

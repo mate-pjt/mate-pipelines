@@ -6,7 +6,12 @@ from airflow.sdk.exceptions import AirflowFailException
 
 from mate_pipelines.pipeline_logging import PipelineEventCode, PipelineLogContext
 from mate_pipelines.remote_errors import RemoteCallError, RemoteErrorType
-from mate_pipelines.task_execution import _current_attempts, execute_remote_call
+from mate_pipelines.task_execution import (
+    FinalRemoteCallFailure,
+    _current_attempts,
+    execute_remote_call,
+    execute_remote_call_with_final_failure_outcome,
+)
 
 
 class TaskExecutionTests(unittest.TestCase):
@@ -227,6 +232,86 @@ class TaskExecutionTests(unittest.TestCase):
 
         with self.assertRaises(ValueError):
             _current_attempts()
+
+    @patch("mate_pipelines.task_execution._current_attempts", side_effect=[(1, 3), (1, 3)])
+    @patch("mate_pipelines.task_execution.log_pipeline_event")
+    def test_final_failure_outcome_keeps_retryable_error_before_last_attempt(
+        self, log_pipeline_event, current_attempts
+    ):
+        error = RemoteCallError(
+            "temporary",
+            remote_system="NARA",
+            error_type=RemoteErrorType.TIMEOUT,
+            retryable=True,
+        )
+        with self.assertRaises(RemoteCallError):
+            execute_remote_call_with_final_failure_outcome(
+                action=Mock(side_effect=error),
+                logger=self.logger,
+                success_event_code=PipelineEventCode.SOURCE_PAGE_COLLECTED,
+                success_message="source_page_collected",
+                context=self.context,
+            )
+
+    @patch("mate_pipelines.task_execution._current_attempts", side_effect=[(3, 3), (3, 3)])
+    @patch("mate_pipelines.task_execution.log_pipeline_event")
+    def test_final_failure_outcome_sanitizes_last_retryable_error(
+        self, log_pipeline_event, current_attempts
+    ):
+        outcome = execute_remote_call_with_final_failure_outcome(
+            action=Mock(
+                side_effect=RemoteCallError(
+                    "secret-bearing details",
+                    remote_system="NARA",
+                    error_type=RemoteErrorType.RATE_LIMITED,
+                    retryable=True,
+                )
+            ),
+            logger=self.logger,
+            success_event_code=PipelineEventCode.SOURCE_PAGE_COLLECTED,
+            success_message="source_page_collected",
+            context=self.context,
+        )
+        self.assertEqual(
+            outcome,
+            FinalRemoteCallFailure("NARA", RemoteErrorType.RATE_LIMITED),
+        )
+        self.assertFalse(hasattr(outcome, "message"))
+
+    @patch("mate_pipelines.task_execution._current_attempts", return_value=(1, 3))
+    @patch("mate_pipelines.task_execution.log_pipeline_event")
+    def test_final_failure_outcome_sanitizes_permanent_remote_error_immediately(
+        self, log_pipeline_event, current_attempts
+    ):
+        outcome = execute_remote_call_with_final_failure_outcome(
+            action=Mock(
+                side_effect=RemoteCallError(
+                    "invalid request",
+                    remote_system="NARA",
+                    error_type=RemoteErrorType.INVALID_REQUEST,
+                    retryable=False,
+                )
+            ),
+            logger=self.logger,
+            success_event_code=PipelineEventCode.SOURCE_PAGE_COLLECTED,
+            success_message="source_page_collected",
+            context=self.context,
+        )
+        self.assertEqual(
+            outcome,
+            FinalRemoteCallFailure("NARA", RemoteErrorType.INVALID_REQUEST),
+        )
+
+    @patch("mate_pipelines.task_execution.log_pipeline_event")
+    def test_final_failure_outcome_does_not_hide_programming_errors(self, log_pipeline_event):
+        with self.assertRaisesRegex(ValueError, "broken code"):
+            execute_remote_call_with_final_failure_outcome(
+                action=Mock(side_effect=ValueError("broken code")),
+                logger=self.logger,
+                success_event_code=PipelineEventCode.SOURCE_PAGE_COLLECTED,
+                success_message="source_page_collected",
+                context=self.context,
+            )
 
 
 if __name__ == "__main__":
