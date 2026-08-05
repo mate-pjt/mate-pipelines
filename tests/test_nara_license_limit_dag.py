@@ -14,17 +14,17 @@ class NaraLicenseLimitDagTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.dagbag = DagBag(
-            dag_folder=str(DAG_FOLDER / "nara_bid_notice_license_limit_sync.py"),
+            dag_folder=str(DAG_FOLDER / "nara_bid_notice_license_limit_target_sync.py"),
             include_examples=False,
         )
-        cls.dag = cls.dagbag.get_dag("nara_bid_notice_license_limit_sync")
+        cls.dag = cls.dagbag.get_dag("nara_bid_notice_license_limit_target_sync")
 
     def test_license_limit_dag_imports_without_errors(self):
         self.assertEqual(self.dagbag.import_errors, {})
         self.assertIsNotNone(self.dag)
 
     def test_license_limit_dag_metadata(self):
-        self.assertEqual(self.dag.dag_id, "nara_bid_notice_license_limit_sync")
+        self.assertEqual(self.dag.dag_id, "nara_bid_notice_license_limit_target_sync")
         self.assertFalse(self.dag.catchup)
         self.assertEqual(self.dag.params["mode"], "RECENT")
         self.assertEqual(self.dag.params["business_type"], "공사")
@@ -88,10 +88,10 @@ class NaraLicenseLimitTaskCallableTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.dagbag = DagBag(
-            dag_folder=str(DAG_FOLDER / "nara_bid_notice_license_limit_sync.py"),
+            dag_folder=str(DAG_FOLDER / "nara_bid_notice_license_limit_target_sync.py"),
             include_examples=False,
         )
-        cls.dag = cls.dagbag.get_dag("nara_bid_notice_license_limit_sync")
+        cls.dag = cls.dagbag.get_dag("nara_bid_notice_license_limit_target_sync")
 
     def task_callable(self, task_id):
         return self.dag.task_dict[task_id].python_callable

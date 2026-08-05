@@ -109,7 +109,7 @@ def _license_limit_num_of_rows_from_params(params: dict[str, object]) -> int:
 # 이 DAG는 backend가 선정한 공고 목록을 기준으로 나라장터 면허제한 원문을 수집한다.
 # Airflow는 면허제한을 해석하지 않고, 공고별 원문 JSON을 backend ingest API로 전달한다.
 with DAG(
-    dag_id="nara_bid_notice_license_limit_sync",
+    dag_id="nara_bid_notice_license_limit_target_sync",
     description="Collect Nara bid notice license-limit raw payloads and send them to mate-backend.",
     start_date=pendulum.datetime(2026, 1, 1, tz=KST),
     schedule="40 3 * * *",
