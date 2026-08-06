@@ -3,6 +3,7 @@ from math import ceil
 import pendulum
 
 from mate_pipelines.backend.client import build_source_payload_request
+from mate_pipelines.nara.bid_notice_sources import CONSTRUCTION_BID_NOTICE_SOURCE
 from mate_pipelines.nara.client import (
     InqryDiv,
     fetch_bid_notice_list_page,
@@ -11,12 +12,9 @@ from mate_pipelines.nara.client import (
 from mate_pipelines.nara.keys import SOURCE, build_request_key
 
 
-BID_NOTICE_LIST_OPERATION = "GET_BID_PBLANC_LIST_INFO_CNSTWK"
+BID_NOTICE_LIST_OPERATION = CONSTRUCTION_BID_NOTICE_SOURCE.source_operation
 BID_NOTICE_LIST_ENDPOINT_PATH = "/internal/v1/nara/source-payloads"
-DEFAULT_BID_NOTICE_LIST_URL = (
-    "https://apis.data.go.kr/1230000/ad/BidPublicInfoService/"
-    "getBidPblancListInfoCnstwk"
-)
+DEFAULT_BID_NOTICE_LIST_URL = CONSTRUCTION_BID_NOTICE_SOURCE.default_url
 KST = "Asia/Seoul"
 
 
@@ -119,12 +117,22 @@ def build_remaining_bid_notice_page_plans(
         raise BidNoticePayloadError(
             "Bid notice collection plan does not contain collectionOperation"
         )
+    business_type = collection_plan.get("businessType")
+    if business_type is not None and (
+        not isinstance(business_type, str) or not business_type
+    ):
+        raise BidNoticePayloadError("businessType must be a non-empty string")
 
     page_count = ceil(total_count / num_of_rows) if total_count > 0 else 0
 
     return [
         {
             "queryWindow": query_window,
+            **(
+                {"businessType": business_type}
+                if business_type is not None
+                else {}
+            ),
             "inqryDiv": collection_plan["inqryDiv"],
             "pageNo": page_no,
             "numOfRows": num_of_rows,
@@ -143,12 +151,15 @@ def collect_bid_notice_source_payload(
     num_of_rows: int,
     inqry_div: InqryDiv | str,
     timeout_seconds: int,
+    source_operation: str = BID_NOTICE_LIST_OPERATION,
     collection_run_id: int | None = None,
     collection_operation: str | None = None,
 ) -> dict[str, object]:
     # DAG task가 호출하는 최소 end-to-end helper다.
     # 나라장터 page 1개를 가져오고, 같은 입력값으로 requestKey와 backend request body를 만든다.
     normalized_inqry_div = InqryDiv(inqry_div)
+    if not isinstance(source_operation, str) or not source_operation.strip():
+        raise BidNoticePayloadError("source_operation must be a non-empty string")
 
     # 외부 API 호출은 반드시 task 실행 중에만 일어나야 한다.
     # 이 함수는 DAG import 시점에 호출되지 않고 Airflow task 내부에서만 호출된다.
@@ -164,7 +175,7 @@ def collect_bid_notice_source_payload(
 
     # requestKey는 retry/backfill 때 같은 요청을 같은 payload로 인식시키는 idempotency key다.
     request_key = build_request_key(
-        operation=BID_NOTICE_LIST_OPERATION,
+        operation=source_operation,
         inqry_div=normalized_inqry_div.value,
         inqry_bgn_dt=query_window["inqryBgnDt"],
         inqry_end_dt=query_window["inqryEndDt"],
@@ -183,7 +194,7 @@ def collect_bid_notice_source_payload(
     # backend가 이 공고 목록 payload를 특정 collection run의 기준 공고 목록으로 묶게 한다.
     return build_source_payload_request(
         source=SOURCE,
-        operation=BID_NOTICE_LIST_OPERATION,
+        operation=source_operation,
         collection_mode=query_window["collectionMode"],
         request_key=request_key,
         request_params=request_params,

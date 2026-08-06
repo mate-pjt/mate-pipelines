@@ -23,10 +23,12 @@ EXPECTED_POOLED_TASKS = {
         "collect_bid_notice_page",
     },
     "nara_bid_notice_enrichment_sync": {
-        "sync_registered_bid_notice_first_page",
-        "sync_registered_bid_notice_remaining_page",
-        "sync_changed_bid_notice_first_page",
-        "sync_changed_bid_notice_remaining_page",
+        *{
+            f"collect_{business_type}_bid_notices.sync_{query_type}_{page_kind}_page"
+            for business_type in ("construction", "goods", "service")
+            for query_type in ("registered", "changed")
+            for page_kind in ("first", "remaining")
+        },
         "sync_first_license_limit_page",
         "sync_remaining_license_limit_page",
         "sync_first_participation_region_page",

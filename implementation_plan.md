@@ -1,345 +1,284 @@
-# MAT-51 등록·변경 공고 통합 수집 구현 계획
+# MAT-35 공사·물품·용역 공고 목록 통합 수집
 
+```yaml
 status: approved
 readiness: ready
-active_track: MAT-51-registered-changed-bid-collection
-linear_issue: MAT-51
-parent_issue: MAT-49
+active_track: MAT-59-pipeline-business-groups
+linear_issue: MAT-59
 repo: mate-pipelines
-branch: codex/MAT-51-registered-changed-bid-collection
-
-## 0. 현재 상태와 선행 조건
-
-MAT-50에서 Backend의 공고 목록 계약이 먼저 완성됐다.
-
-- `requestParams.inqryDiv=1`은 `REGISTERED_AT`으로 저장한다.
-- `requestParams.inqryDiv=3`은 `CHANGED_AT`으로 저장한다.
-- 공고 목록 Job은 `Collection Run + BID_NOTICE_LIST + queryType + pageNo`로 구분한다.
-- 같은 공고가 두 조회에 모두 나타나도 공고 키와 원본 버전 시각으로 최신 값만 반영한다.
-- 두 query type의 Job은 같은 `BID_NOTICE_LIST` readiness와 complete에서 함께 집계한다.
-
-Pipeline의 현재 상태는 다음과 같다.
-
-| 경로 | 현재 역할 | MAT-51 처리 |
-|---|---|---|
-| `nara_bid_notice_enrichment_sync` | 등록일 공고 전체 페이지와 면허제한·참가가능지역 통합 수집 | 등록일·변경일 공고 전체 페이지를 같은 Run에서 수집하도록 확장 |
-| `nara_bid_incremental_sync` | 등록일·변경일 공고를 각각 첫 페이지만 수집하는 초기형 증분 DAG | 통합 경로가 완전히 대체하므로 제거 |
-| `nara_bid_notice_license_limit_sync` | Backend가 선정한 면허제한 target의 단건 보충 수집 | 동작은 유지하고 역할이 드러나는 `target_sync` 이름으로 변경 |
-
-## 1. 목적
-
-한 번의 30분 Collection Run에서 새로 등록된 공고와 기존 공고의 변경분을 모두 수집하고, 두 조회의 Backend 비동기 처리가 끝난 뒤 `BID_NOTICE_LIST` operation을 한 번만 완료한다.
-
-```mermaid
-flowchart TD
-    A["30분 Collection Run 생성"] --> B["REGISTERED_AT 전체 페이지"]
-    A --> C["CHANGED_AT 전체 페이지"]
-    B --> D["BID_NOTICE_LIST readiness"]
-    C --> D
-    D --> E["BID_NOTICE_LIST complete 한 번"]
-    E --> F["면허제한 WINDOW 수집"]
-    E --> G["참가가능지역 WINDOW 수집"]
+workflow: design
+phase: approved
+owner: design
+baseline: origin/main@f27daae
 ```
 
-## 2. 비목표
+## 0. 한눈에 보는 결정
 
-- Backend API, DB schema, 공고 freshness 규칙 변경
-- 공사·물품·용역 공통 수집 확장 (`MAT-35`)
-- 면허제한 재처리 요청, claim, processing token과 repair DAG (`MAT-28`, `MAT-29`)
-- Backend가 선정한 면허제한 target 수집 동작 변경
-- 기초금액/A DAG 변경
-- `catchup=true` 전환 또는 자동 누락 window 감지
-- 원문 JSON의 Airflow metadata DB 보관
-
-## 3. 최종 DAG 구성
-
-### 3.1 운영 주수집 DAG
+공사·물품·용역을 업무별 DAG로 분리하지 않는다. 기존 운영 주수집 DAG인 `nara_bid_notice_enrichment_sync` 안에서 세 업무 유형을 독립 TaskGroup으로 실행한다.
 
 ```text
-DAG ID: nara_bid_notice_enrichment_sync
-schedule: */30 * * * *
-catchup: false
+Collection Run 생성
+├─ CONSTRUCTION
+│  ├─ REGISTERED_AT 전체 페이지
+│  └─ CHANGED_AT 전체 페이지
+├─ GOODS
+│  ├─ REGISTERED_AT 전체 페이지
+│  └─ CHANGED_AT 전체 페이지
+└─ SERVICE
+   ├─ REGISTERED_AT 전체 페이지
+   └─ CHANGED_AT 전체 페이지
+
+6개 query 흐름 전달 완료
+-> BID_NOTICE_LIST readiness 한 번
+-> BID_NOTICE_LIST complete 한 번
+-> 면허제한과 참가가능지역 병렬 시작
 ```
 
-기존 schedule, window 계산, Collection Run 생성과 후속 보강 operation은 유지한다.
+Backend 요청에는 기존 `operation`을 사용한다. 별도 `businessType` 필드는 보내지 않는다.
 
-```text
-build_collection_window
--> create_collection_run
--> REGISTERED_AT 첫 page 수집·Backend 전달
--> REGISTERED_AT 나머지 page 수집·Backend 전달
--> CHANGED_AT 첫 page 수집·Backend 전달
--> CHANGED_AT 나머지 page 수집·Backend 전달
--> BID_NOTICE_LIST readiness
--> BID_NOTICE_LIST complete
--> LICENSE_LIMIT / PARTICIPATION_REGION 병렬 수집
-```
+## 1. 목적과 비목표
 
-등록일과 변경일 분기는 서로 기다리지 않고 실행할 수 있다. 다만 readiness는 두 분기의 모든 page Task를 upstream으로 가져야 한다.
+### 1.1 목적
 
-### 3.2 면허제한 target 수집 DAG 이름 정리
+- 같은 시간 범위의 공사·물품·용역 등록 공고와 변경 공고를 모두 수집한다.
+- 업무 유형별 source operation으로 Backend가 정확한 `BidType`을 결정하게 한다.
+- 각 page를 기존 source payload HTTP API로 전달해 공통 Processing Job을 생성한다.
+- 세 업무 유형의 모든 page 전달과 Backend 처리가 끝난 뒤에만 목록 operation을 완료한다.
+- 공고 목록 완료 후 기존 면허제한·참가가능지역 수집을 시작한다.
+- 원문 JSON을 XCom에 저장하지 않고 같은 Task 안에서 Backend로 전달한다.
+- 모든 나라장터 HTTP page task가 기존 `nara_api` Pool을 사용하게 한다.
 
-현재 DAG는 Backend가 반환한 공고 target을 단건 API로 수집한다. 정상 WINDOW 주수집이나 정식 repair와 구분하기 위해 동작은 유지하고 이름만 바꾼다.
+### 1.2 비목표
 
-```text
-기존 파일: dags/nara_bid_notice_license_limit_sync.py
-변경 파일: dags/nara_bid_notice_license_limit_target_sync.py
+- 공사·물품·용역별 DAG 분리
+- 업무 유형별 Collection Run operation 추가
+- 물품·용역 구매 품목 API
+- 물품·용역 기초금액 API
+- 첨부파일, 정정 이력, 개찰·낙찰 결과 수집
+- 기존 면허제한·참가가능지역 수집 정책 변경
+- custom deferrable trigger 도입
+- 원문 JSON의 S3 중간 저장
+- 최소 구현 상태인 별도 backfill DAG의 전면 재설계
 
-기존 DAG ID: nara_bid_notice_license_limit_sync
-변경 DAG ID: nara_bid_notice_license_limit_target_sync
-```
+## 2. Backend 공통 계약
 
-`target_sync`는 현재 기능을 정확히 나타낸다.
+세 업무 유형 모두 기존 endpoint를 사용한다.
 
-```text
-Backend target 조회
--> target별 나라장터 면허제한 단건 호출
--> 원문 Backend 전달
-```
-
-이 DAG를 `repair` 또는 `backfill`로 부르지 않는다. 요청 저장·claim·token 기반 정식 repair는 MAT-28/29의 별도 책임이다.
-
-### 3.3 제거하는 DAG
-
-`nara_bid_incremental_sync`는 제거한다. 등록일·변경일 조회, 30분 schedule과 Backend 전달 역할을 운영 주수집 DAG가 상위 계약까지 포함해 대체하기 때문이다.
-
-제거 범위에는 DAG 파일과 Pipeline 저장소 안의 실행 안내·활성 DAG 목록 참조가 포함된다. Backend와 장기 도메인 문서는 수정하지 않는다.
-
-## 4. 공고 목록 Task 계약
-
-### 4.1 첫 페이지 계획
-
-같은 Collection Run context에서 고정된 두 계획을 만든다.
-
-```text
-REGISTERED_AT
-inqryDiv=1
-pageNo=1
-
-CHANGED_AT
-inqryDiv=3
-pageNo=1
-```
-
-두 계획은 다음 값을 공유한다.
-
-```text
-queryWindow
-numOfRows
-collectionRunId
-collectionOperation=BID_NOTICE_LIST
-```
-
-고정된 두 query type을 하나의 불투명한 목록으로 숨기지 않고 Airflow Graph에서 등록일과 변경일 Task ID가 구분되도록 구성한다. 실제 수집·전달 함수와 pagination helper는 공유한다.
-
-### 4.2 수집과 Backend 전달
-
-각 page Task 안에서 다음을 한 번에 수행한다.
-
-```text
-나라장터 page 조회
--> 원문 JSON을 지역 변수에 유지
--> Backend 원문 접수 API 호출
--> 접수 성공 후 totalCount 검증
--> 첫 page는 pageNo와 totalCount만 반환
-```
-
-Backend 접수에 실패하면 작은 pagination 결과도 반환하지 않는다. Airflow가 Task를 재시도하면 같은 window, query type, page와 page size로 다시 조회·전달한다.
-
-### 4.3 Pagination
-
-REGISTERED_AT과 CHANGED_AT은 각각 독립적인 `totalCount`를 가진다.
-
-```text
-registeredTotalCount=2300, numOfRows=999
--> REGISTERED_AT page 2, 3
-
-changedTotalCount=120, numOfRows=999
--> CHANGED_AT 나머지 page 없음
-```
-
-첫 페이지 XCom에는 다음 제어값만 남긴다.
-
-```json
-{
-  "pageNo": 1,
-  "totalCount": 2300
-}
-```
-
-나머지 mapped page Task는 다음 Task가 사용할 값이 없으므로 XCom을 만들지 않는다.
-
-### 4.4 조회 분기 합류
-
-다음 네 실행 묶음이 모두 실패 없이 끝나야 readiness로 진행한다.
-
-```text
-REGISTERED_AT 첫 page
-REGISTERED_AT 나머지 pages
-CHANGED_AT 첫 page
-CHANGED_AT 나머지 pages
-```
-
-한 query type의 `totalCount=0`은 정상이다. 첫 page 원문은 Backend에 보존되고 나머지 mapped Task만 빈 mapping으로 끝난다. 첫 page 성공을 합류 신호로 사용하므로 zero-length mapping이 readiness를 잘못 skip시키지 않아야 한다.
-
-어느 한 page라도 최종 실패하면 readiness와 complete로 진행하지 않는다.
-
-## 5. Readiness와 후속 보강
-
-두 query type은 같은 `collectionRunId`와 `BID_NOTICE_LIST` operation을 사용한다.
-
-```text
-Backend readiness 집계
--> REGISTERED_AT Job 전체
--> CHANGED_AT Job 전체
-```
-
-판단은 기존 공통 Sensor 계약을 유지한다.
-
-| 응답 | Pipeline 동작 |
-|---|---|
-| `failedPayloadCount > 0` | complete 없이 DAG 실패 |
-| `pendingPayloadCount > 0` | worker를 반납하고 60초 뒤 재확인 |
-| `readyToComplete=true` | Sensor 완료 후 complete 호출 |
-| pending 0, ready false | Backend 계약 모순으로 즉시 실패 |
-
-`BID_NOTICE_LIST` complete는 한 번만 호출한다. Backend가 반환하는 기준 공고 수는 등록일·변경일 원문에서 실제로 연결된 공고의 합집합이다. 같은 공고가 두 조회에 있어도 후속 면허제한·참가가능지역의 기준 공고는 중복되지 않는다.
-
-면허제한과 참가가능지역은 `BID_NOTICE_LIST` complete 성공 뒤에만 시작하는 기존 dependency를 유지한다.
-
-## 6. Backend API와 멱등 계약
-
-새 Backend endpoint는 만들지 않는다.
-
-공고 목록 원문은 기존 API를 사용한다.
-
-```text
+```http
 POST /internal/v1/nara/source-payloads
 ```
 
-request metadata는 query type을 구분한다.
+업무별 operation:
 
-```json
-{
-  "inqryDiv": "1 또는 3",
-  "inqryBgnDt": "YYYYMMDDHHmm",
-  "inqryEndDt": "YYYYMMDDHHmm",
-  "pageNo": 1,
-  "numOfRows": 999
-}
-```
+| 업무 유형 | 나라장터 operation | Backend 요청 operation |
+|---|---|---|
+| 공사 | `getBidPblancListInfoCnstwk` | `GET_BID_PBLANC_LIST_INFO_CNSTWK` |
+| 물품 | `getBidPblancListInfoThng` | `GET_BID_PBLANC_LIST_INFO_THNG` |
+| 용역 | `getBidPblancListInfoServc` | `GET_BID_PBLANC_LIST_INFO_SERVC` |
 
-canonical requestKey는 기존 형식을 유지한다.
+`source`, `collectionMode`, `requestKey`, `requestParams`, `payloadJson`, `fetchedAt`, `collectionRunId`, `collectionOperation=BID_NOTICE_LIST`는 기존 계약을 유지한다.
 
-```text
-NARA:{operation}:div={inqryDiv}:from={from}:to={to}:page={pageNo}:rows={numOfRows}
-```
+Backend는 operation에서 업무 유형을 파생한다. Pipeline 내부에서는 URL·operation·로그 문맥을 선택하기 위한 업무 유형 값을 사용할 수 있지만 HTTP body에 별도 `businessType`을 추가하지 않는다.
 
-따라서 같은 window의 등록일 page 1과 변경일 page 1은 서로 다른 requestKey를 가진다. 동일 Task 재시도와 응답 유실 후 재전달은 Backend 멱등 계약으로 기존 Job을 반환한다.
+## 3. 업무 유형 설정
 
-## 7. Schedule, backfill과 동시 실행
-
-- 운영 schedule은 기존 30분 주기를 유지한다.
-- 기본 `catchup=False`와 overlap 0분을 변경하지 않는다.
-- 수동 `window_start`, `window_end`, `collection_mode=BACKFILL` 실행도 등록일과 변경일을 모두 조회한다.
-- 두 query type에 별도 Collection Run을 만들지 않는다.
-- 모든 나라장터 page Task는 공용 `nara_api` Pool을 사용한다.
-- 나라장터 HTTP Task는 기존 공통 정책인 최대 3회 실행, 1분 시작·최대 2분 지수 backoff를 유지한다.
-- 일반 Backend 호출과 readiness Sensor의 기존 timeout·오류 분류를 유지한다.
-
-## 8. 실패와 복구
-
-### 외부 호출 실패
-
-나라장터 timeout, 429와 5xx는 기존 RemoteCallError 분류와 Airflow Task retry를 사용한다. 인증·잘못된 요청·응답 계약 오류는 즉시 실패한다.
-
-### Backend 접수 이후 처리 실패
-
-원문 접수 이후의 파싱·정규화 재시도와 stale Job 복구는 Backend 공통 Processing Job이 담당한다. Airflow는 readiness로 terminal 상태만 확인한다.
-
-### 누락 window
-
-자동 누락 감지는 이번 범위가 아니다. 운영자가 통합 DAG를 명시적인 window와 `BACKFILL` mode로 재실행한다.
-
-### 면허제한 target 보충
-
-이름을 변경한 `nara_bid_notice_license_limit_target_sync`가 현재 동작을 그대로 유지한다. 정식 요청·claim 기반 복구는 MAT-28/29에서 구현한 뒤 MAT-52에서 이 DAG의 제거 여부를 확정한다.
-
-## 9. 관측 가능성
-
-등록일 page와 변경일 page는 같은 operation과 page 번호를 사용할 수 있으므로 로그에서 query type을 구분할 수 있어야 한다.
-
-`PipelineLogContext`의 허용 필드에 다음을 추가한다.
+공고 목록 source 설정은 한 곳에서 다음 값을 제공한다.
 
 ```text
-query_type -> queryType
+business type
+source operation
+환경 변수 이름
+기본 나라장터 URL
+TaskGroup ID
 ```
 
-공고 page 수집·Backend 접수 로그에는 `REGISTERED_AT` 또는 `CHANGED_AT`을 기록한다. service key와 원문 JSON은 로그에 포함하지 않는다.
-
-## 10. 예상 변경 범위
-
-주요 수정·이동·삭제 대상은 다음과 같다.
+업무별 기본 URL:
 
 ```text
-dags/nara_bid_notice_enrichment_sync.py
-dags/nara_bid_incremental_sync.py                         # 제거
-dags/nara_bid_notice_license_limit_sync.py                # 이름 변경
-dags/nara_bid_notice_license_limit_target_sync.py         # 변경 후 경로
-plugins/mate_pipelines/pipeline_logging.py
-README.md
-docs/nara-local-runbook.md
+CONSTRUCTION -> .../getBidPblancListInfoCnstwk
+GOODS        -> .../getBidPblancListInfoThng
+SERVICE      -> .../getBidPblancListInfoServc
 ```
 
-기존 공고 payload helper, Backend client, runtime configuration은 현재 계약으로 충분하므로 우선 재사용한다. 구현 중 실제 계약 불일치가 발견되지 않으면 새 범용 abstraction이나 새 환경 변수를 추가하지 않는다.
-
-## 11. 구현 단위
-
-하나의 수직 Slice로 구현한다.
+환경 변수는 의미가 드러나는 세 이름으로 분리한다.
 
 ```text
-등록·변경 전체 page 분기
--> 단일 readiness/complete 연결
--> 후속 보강 dependency 유지
--> 대체된 증분 DAG 제거
--> 면허제한 target DAG 이름 정리
--> 운영 로그와 저장소 실행 안내 정합성 반영
+NARA_BID_NOTICE_CONSTRUCTION_LIST_URL
+NARA_BID_NOTICE_GOODS_LIST_URL
+NARA_BID_NOTICE_SERVICE_LIST_URL
 ```
 
-두 query type 중 하나만 연결한 중간 상태나 Backend bean이 없는 임시 코드는 만들지 않는다.
+공용 설정은 유지한다.
 
-## 12. 로컬 실행과 구현 검증
+- `NARA_SERVICE_KEY`
+- `NARA_HTTP_TIMEOUT_SECONDS`
+- `NARA_NUM_OF_ROWS`
+- Backend base URL과 ingestion token
+- `nara_api` Pool
 
-필요한 실행 설정은 기존 통합 DAG와 같다.
+현재 MVP 운영 데이터와 별도 배포 설정이 없다는 전제에서 모호한 `NARA_BID_NOTICE_LIST_URL`을 새 명시적 이름으로 교체한다. Compose 기본값과 `.env.example`을 함께 갱신한다.
+
+## 4. requestKey와 page 계획
+
+기존 canonical 형식을 유지한다.
 
 ```text
-NARA_SERVICE_KEY
-NARA_BID_NOTICE_LIST_URL
-MATE_BACKEND_BASE_URL
-MATE_BACKEND_INGESTION_TOKEN (선택)
-nara_api Pool 4 slots
+NARA:{sourceOperation}:div={inqryDiv}:from={from}:to={to}:page={pageNo}:rows={numOfRows}
 ```
 
-구현 단계의 기본 검증은 다음과 같다.
+source operation이 다르므로 같은 시간 범위·query type·page 번호의 공사, 물품, 용역 requestKey는 충돌하지 않는다.
+
+page plan에는 Task 실행에 필요한 작은 제어값만 둔다.
 
 ```text
-Python 전체 compile
-Airflow 3.2.1 DAG import error 0
-통합 DAG graph와 schedule 로드
-Docker Compose 설정 해석
-git diff --check
-.agents/bin/workflow check
+queryWindow
+sourceOperation 또는 업무 유형 scope
+inqryDiv
+pageNo
+numOfRows
+collectionRunId
+collectionOperation
 ```
 
-## 13. 운영 전환 고려사항
+첫 페이지 Task는 Backend 접수 성공 후 `{pageNo, totalCount}`만 반환한다. 나머지 페이지 Task는 downstream이 사용할 데이터가 없으므로 XCom 값을 만들지 않는다.
 
-- DAG ID가 바뀐 면허제한 target DAG는 Airflow에서 새로운 DAG로 보인다. 현재 운영 전이므로 과거 실행 이력 이전은 하지 않는다.
-- 제거된 `nara_bid_incremental_sync`의 과거 metadata는 코드 삭제와 별개로 Airflow DB에 남을 수 있다. metadata 보존·정리는 MAT-47 정책을 따른다.
-- MAT-35에서 물품·용역을 추가할 때 이 통합 구조를 기준으로 업무 유형별 source API를 확장한다.
-- MAT-28/29 전까지 면허제한 target DAG는 정식 repair가 아니라 기존 대상 조회 기반 보충 경로로 운영한다.
+```text
+나라장터 page 조회
+-> source payload request 구성
+-> 같은 Task 안에서 Backend 전달
+-> Backend 접수 성공
+-> 첫 page만 pagination 제어값 반환
+```
 
-## 14. Wiki Update Check
+Backend 전달이 일시 실패해 Airflow가 Task를 재시도하면 같은 조건으로 나라장터를 다시 조회한다. operation을 포함한 같은 requestKey 덕분에 Backend 접수는 멱등하다.
 
-query type과 공고 freshness의 장기 계약은 MAT-50에서 이미 확정됐다. MAT-51은 그 계약을 Airflow에 연결하므로 새 ADR은 필요하지 않다.
+## 5. DAG와 TaskGroup 구조
 
-구현 완료 후 `mate-docs`의 활성 DAG 목록이나 공고 수집 흐름에 이전 증분 DAG 이름이 남아 있으면 별도 문서 작업에서 현재 통합 흐름으로 갱신한다. 이 Pipeline 변경에서 `mate-docs` 작업공간은 수정하지 않는다.
+기존 `nara_bid_notice_enrichment_sync`의 Collection Run 생성과 보강 흐름을 유지한다.
+
+업무 유형마다 하나의 TaskGroup을 만든다.
+
+```text
+collect_construction_bid_notices
+collect_goods_bid_notices
+collect_service_bid_notices
+```
+
+각 TaskGroup은 동일한 구조를 사용한다.
+
+```text
+REGISTERED_AT first page
+-> remaining page plan
+-> dynamic mapped remaining page sync
+-> registered join
+
+CHANGED_AT first page
+-> remaining page plan
+-> dynamic mapped remaining page sync
+-> changed join
+
+registered join + changed join
+-> business type join
+```
+
+query join은 첫 페이지가 성공하고 remaining mapping이 0건으로 `SKIPPED`된 정상 상황을 허용해야 한다. 반면 first 또는 remaining page가 실패하면 join을 통과하지 않아야 한다. 기존 zero-length dynamic mapping 경험을 반영해 skip 전파와 실패 전파를 구분하는 trigger rule을 사용한다.
+
+세 business type join을 하나의 목록 전달 완료 join으로 모은다.
+
+```text
+construction join
+goods join
+service join
+-> all bid notice pages delivered
+-> BID_NOTICE_LIST readiness Sensor
+```
+
+readiness는 모든 page task가 끝나기 전에 실행될 수 없다. Backend readiness는 이미 등록된 Job만 집계하므로 이 DAG dependency가 세 업무 유형의 수집 범위를 완성하는 핵심 계약이다.
+
+readiness 통과 후 기존 complete를 한 번 호출한다. 그 결과의 `totalNoticeCount`를 기준으로 면허제한과 참가가능지역의 기존 0건 branch를 실행한다.
+
+## 6. 오류, 재시도와 자원 제한
+
+나라장터 page task는 기존 `build_nara_http_task_kwargs()`를 사용한다.
+
+- 공용 `nara_api` Pool
+- 기존 priority weight와 absolute weight rule
+- 기존 지수 backoff와 retry 횟수
+
+Backend POST는 같은 page Task 안에 있으므로 Backend 일시 장애도 page Task 전체 재시도가 된다. 외부 API 오류 분류와 `execute_remote_call()` 계약은 변경하지 않는다.
+
+페이지 하나가 최종 실패하면 해당 business/query join과 전체 목록 전달 join이 실행되지 않는다. readiness와 complete, 보강 수집도 시작되지 않는다.
+
+Backend가 접수한 Job의 item 일부만 실패한 경우 readiness 응답의 partially processed/failed item 건수와 기존 complete 정책을 사용한다.
+
+`max_active_runs`와 DAG schedule은 이번 작업에서 변경하지 않는다. 서로 다른 Run은 DB 식별자와 requestKey가 분리되고 나라장터 동시 호출은 Pool이 제한한다.
+
+## 7. 0건 처리
+
+각 업무 유형의 각 query는 첫 페이지를 반드시 Backend에 전달한다. 나라장터 `resultCode=03` 또는 `totalCount=0`이면 itemCount 0인 Job이 생성된다.
+
+따라서 여섯 query가 모두 0건이어도 Backend는 다음 사실을 확인할 수 있다.
+
+```text
+공사 등록/변경 조회 완료
+물품 등록/변경 조회 완료
+용역 등록/변경 조회 완료
+모든 Job terminal
+실제 공고 0건
+```
+
+이 경우 `BID_NOTICE_LIST`는 정상 빈 실행으로 완료하고 면허제한·참가가능지역 외부 호출은 기존 branch에서 생략한다.
+
+## 8. backfill과 운영 범위
+
+통합 DAG는 기존 `window_start`, `window_end`, `collection_mode` 수동 파라미터를 유지하므로 지정 범위의 BACKFILL 실행에서도 세 업무 유형을 동일하게 수집한다.
+
+별도 `nara_bid_backfill_sync`는 schedule이 없는 초기 최소 구현이며 이번 Slice에서 전면 재설계하지 않는다. 운영 주수집과 수동 범위 재수집의 권장 진입점은 통합 DAG로 둔다. 전용 backfill DAG의 장기 역할은 레거시 DAG 정리/복구 작업에서 별도로 확정한다.
+
+## 9. 로깅과 XCom
+
+기존 구조화 로그 필드에 업무 유형 문맥을 추가해 같은 `BID_NOTICE_LIST` operation 안에서도 공사·물품·용역을 구분할 수 있게 한다.
+
+로그에는 다음을 넣지 않는다.
+
+- service key
+- authorization token
+- 전체 URL query string
+- 원문 JSON
+- Backend 전체 응답
+
+XCom에는 Collection Run context, page 계획과 첫 페이지 pagination 제어값만 남긴다. 원문 JSON과 나머지 page Backend 응답은 남기지 않는다.
+
+## 10. 구현 Slice
+
+### 단일 수직 Slice: `mat-35-pipeline-business-groups`
+
+업무 유형 설정, payload helper, requestKey operation, 환경설정, 세 TaskGroup, 전체 전달 join, readiness/complete 의존성을 한 번에 완성한다.
+
+helper만 추가하고 실제 DAG가 공사만 수집하는 중간 상태나, 세 API를 호출하지만 readiness가 일부 흐름보다 먼저 실행되는 상태를 Slice 완료로 인정하지 않는다.
+
+## 11. 변경 예상 영역
+
+- `plugins/mate_pipelines/nara/payloads.py`
+- 필요한 경우 업무 유형 source 설정 모듈
+- `dags/nara_bid_notice_enrichment_sync.py`
+- 구조화 로그 context 허용 필드
+- `docker-compose.yaml`
+- `.env.example`
+- 로컬 실행 문서의 환경설정·활성 DAG 설명
+
+README에는 내부 구현 절차를 장황하게 쓰지 않고, 사용자가 알아야 하는 업무별 환경설정과 운영 DAG 역할이 달라질 때만 최소 반영한다.
+
+## 12. 구현 검증
+
+구현 workflow에서는 Python compile, Airflow 3.2.1 DAG import, Task graph/설정 로드, Compose 해석, 저장소 형식 검사와 기존 전체 회귀 실행으로 Slice의 실행 가능성을 확인한다. 구체적인 테스트 시나리오와 테스트 매트릭스는 이 계획에서 선결하지 않는다.
+
+## 13. Cross-repo 계약과 배포 순서
+
+Backend는 먼저 다음을 수용해야 한다.
+
+- 물품·용역 source operation
+- Job business type
+- 업무 유형별 parser/mapper 저장
+
+Backend와 Pipeline 구현은 저장소가 달라 병렬로 진행한다. 실제 배포와 기능 활성화는 Backend 이후 Pipeline 순서로 수행한다.

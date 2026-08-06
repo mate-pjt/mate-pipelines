@@ -1,6 +1,6 @@
 import pendulum
 
-from airflow.sdk import DAG, PokeReturnValue, get_current_context, task
+from airflow.sdk import DAG, PokeReturnValue, get_current_context, task, task_group
 from airflow.sdk.exceptions import AirflowFailException
 from mate_pipelines.backend.client import (
     complete_collection_operation,
@@ -10,6 +10,10 @@ from mate_pipelines.backend.client import (
     post_source_payload_to_backend,
 )
 from mate_pipelines.nara.airflow_config import build_nara_http_task_kwargs
+from mate_pipelines.nara.bid_notice_sources import (
+    BID_NOTICE_SOURCE_CONFIGS,
+    get_bid_notice_source_config,
+)
 from mate_pipelines.nara.client import InqryDiv, count_nara_response_items
 from mate_pipelines.nara.license_limit_payloads import (
     DEFAULT_LICENSE_LIMIT_NUM_OF_ROWS,
@@ -22,7 +26,6 @@ from mate_pipelines.nara.license_limit_payloads import (
 )
 from mate_pipelines.nara.payloads import (
     BID_NOTICE_LIST_ENDPOINT_PATH,
-    DEFAULT_BID_NOTICE_LIST_URL,
     BidNoticePayloadError,
     build_remaining_bid_notice_page_plans,
     collect_bid_notice_source_payload,
@@ -193,6 +196,7 @@ def _post_source_payload(
     endpoint_path: str,
     source_payload: dict[str, object],
     operation: str,
+    business_type: str | None = None,
 ) -> dict[str, object]:
     endpoint_url = join_url(
         get_required_env("MATE_BACKEND_BASE_URL"),
@@ -217,6 +221,7 @@ def _post_source_payload(
             source_payload,
             operation=operation,
             remote_system="MATE_BACKEND",
+            business_type=business_type,
         ),
         success_context_builder=_backend_response_log_context,
     )
@@ -234,6 +239,7 @@ def _source_payload_log_context(
     *,
     operation: str,
     remote_system: str,
+    business_type: str | None = None,
 ) -> PipelineLogContext:
     """원문이나 비밀값 없이 page 식별 정보만 로그 컨텍스트로 옮긴다."""
 
@@ -256,6 +262,7 @@ def _source_payload_log_context(
             else None
         ),
         request_key=request_key if isinstance(request_key, str) else None,
+        business_type=business_type,
         query_type=query_type,
         page_no=(
             page_no
@@ -488,10 +495,14 @@ with DAG(
     @task
     def build_first_bid_notice_page_plan(
         collection_context: dict[str, object],
+        business_type: str,
         inqry_div: str,
     ) -> dict[str, object]:
         return {
             "queryWindow": collection_context["queryWindow"],
+            "businessType": get_bid_notice_source_config(
+                business_type
+            ).business_type.value,
             "inqryDiv": InqryDiv(inqry_div).value,
             "pageNo": DEFAULT_PAGE_NO,
             "numOfRows": collection_context["bidNoticeNumOfRows"],
@@ -503,12 +514,15 @@ with DAG(
         query_window = collection_plan["queryWindow"]
         if not isinstance(query_window, dict):
             raise ValueError("bid notice collection plan does not contain queryWindow")
+        source_config = get_bid_notice_source_config(
+            str(collection_plan["businessType"])
+        )
 
         return execute_remote_call(
             action=lambda: collect_bid_notice_source_payload(
                 nara_base_url=get_env(
-                    "NARA_BID_NOTICE_LIST_URL",
-                    DEFAULT_BID_NOTICE_LIST_URL,
+                    source_config.url_env_name,
+                    source_config.default_url,
                 ),
                 service_key=get_required_env("NARA_SERVICE_KEY"),
                 query_window=query_window,
@@ -519,6 +533,7 @@ with DAG(
                     "NARA_HTTP_TIMEOUT_SECONDS",
                     DEFAULT_TIMEOUT_SECONDS,
                 ),
+                source_operation=source_config.source_operation,
                 collection_run_id=int(collection_plan["collectionRunId"]),
                 collection_operation=str(collection_plan["collectionOperation"]),
             ),
@@ -529,6 +544,7 @@ with DAG(
                 operation=BID_NOTICE_COLLECTION_OPERATION,
                 remote_system="NARA",
                 collection_run_id=int(collection_plan["collectionRunId"]),
+                business_type=source_config.business_type.value,
                 query_type=_query_type_from_inqry_div(
                     collection_plan.get("inqryDiv")
                 ),
@@ -552,6 +568,7 @@ with DAG(
             BID_NOTICE_LIST_ENDPOINT_PATH,
             source_payload,
             BID_NOTICE_COLLECTION_OPERATION,
+            business_type=str(collection_plan["businessType"]),
         )
 
         try:
@@ -590,6 +607,97 @@ with DAG(
     ) -> None:
         # mapped Task의 성공 여부만 downstream이 사용하므로 XCom 결과를 만들지 않는다.
         sync_bid_notice_page(collection_plan)
+
+    @task(
+        trigger_rule="none_failed_min_one_success",
+        do_xcom_push=False,
+    )
+    def join_bid_notice_query_pages() -> None:
+        # first page 성공과 zero-length mapping의 SKIPPED를 정상 경로로 합친다.
+        return None
+
+    @task(trigger_rule="all_success", do_xcom_push=False)
+    def join_bid_notice_business_pages() -> None:
+        return None
+
+    @task(
+        task_id="all_bid_notice_pages_delivered",
+        trigger_rule="all_success",
+        do_xcom_push=False,
+    )
+    def join_all_bid_notice_pages() -> None:
+        return None
+
+    @task_group(group_id="collect_bid_notices")
+    def collect_bid_notice_business(
+        collection_context: dict[str, object],
+        business_type: str,
+    ):
+        registered_first_page_plan = build_first_bid_notice_page_plan.override(
+            task_id="build_registered_first_page_plan",
+        )(
+            collection_context,
+            business_type,
+            InqryDiv.REGISTERED_AT.value,
+        )
+        registered_first_page_result = sync_first_bid_notice_page.override(
+            task_id="sync_registered_first_page",
+        )(registered_first_page_plan)
+        registered_remaining_page_plans = (
+            build_remaining_bid_notice_page_plans_task.override(
+                task_id="build_registered_remaining_page_plans",
+            )(
+                registered_first_page_plan,
+                registered_first_page_result,
+            )
+        )
+        registered_remaining_page_syncs = sync_remaining_bid_notice_page.override(
+            task_id="sync_registered_remaining_page",
+        ).expand(
+            collection_plan=registered_remaining_page_plans,
+        )
+        registered_pages_delivered = join_bid_notice_query_pages.override(
+            task_id="registered_pages_delivered",
+        )()
+        registered_first_page_result >> registered_pages_delivered
+        registered_remaining_page_syncs >> registered_pages_delivered
+
+        changed_first_page_plan = build_first_bid_notice_page_plan.override(
+            task_id="build_changed_first_page_plan",
+        )(
+            collection_context,
+            business_type,
+            InqryDiv.CHANGED_AT.value,
+        )
+        changed_first_page_result = sync_first_bid_notice_page.override(
+            task_id="sync_changed_first_page",
+        )(changed_first_page_plan)
+        changed_remaining_page_plans = (
+            build_remaining_bid_notice_page_plans_task.override(
+                task_id="build_changed_remaining_page_plans",
+            )(
+                changed_first_page_plan,
+                changed_first_page_result,
+            )
+        )
+        changed_remaining_page_syncs = sync_remaining_bid_notice_page.override(
+            task_id="sync_changed_remaining_page",
+        ).expand(
+            collection_plan=changed_remaining_page_plans,
+        )
+        changed_pages_delivered = join_bid_notice_query_pages.override(
+            task_id="changed_pages_delivered",
+        )()
+        changed_first_page_result >> changed_pages_delivered
+        changed_remaining_page_syncs >> changed_pages_delivered
+
+        business_pages_delivered = join_bid_notice_business_pages.override(
+            task_id="business_pages_delivered",
+        )()
+        registered_pages_delivered >> business_pages_delivered
+        changed_pages_delivered >> business_pages_delivered
+
+        return business_pages_delivered
 
     @task(task_id="complete_bid_notice_list_operation")
     def complete_bid_notice_list_operation(
@@ -975,60 +1083,28 @@ with DAG(
     collection_window = build_collection_window()
     collection_context = create_backend_collection_run(collection_window)
 
-    registered_first_page_plan = build_first_bid_notice_page_plan.override(
-        task_id="build_registered_bid_notice_first_page_plan",
-    )(
-        collection_context,
-        InqryDiv.REGISTERED_AT.value,
-    )
-    registered_first_page_result = sync_first_bid_notice_page.override(
-        task_id="sync_registered_bid_notice_first_page",
-    )(registered_first_page_plan)
-    registered_remaining_page_plans = (
-        build_remaining_bid_notice_page_plans_task.override(
-            task_id="build_registered_bid_notice_remaining_page_plans",
+    bid_notice_business_joins = [
+        collect_bid_notice_business.override(
+            group_id=source_config.task_group_id,
         )(
-            registered_first_page_plan,
-            registered_first_page_result,
+            collection_context,
+            source_config.business_type.value,
         )
-    )
-    registered_remaining_page_syncs = sync_remaining_bid_notice_page.override(
-        task_id="sync_registered_bid_notice_remaining_page",
-    ).expand(
-        collection_plan=registered_remaining_page_plans,
-    )
+        for source_config in BID_NOTICE_SOURCE_CONFIGS
+    ]
 
-    changed_first_page_plan = build_first_bid_notice_page_plan.override(
-        task_id="build_changed_bid_notice_first_page_plan",
-    )(
-        collection_context,
-        InqryDiv.CHANGED_AT.value,
-    )
-    changed_first_page_result = sync_first_bid_notice_page.override(
-        task_id="sync_changed_bid_notice_first_page",
-    )(changed_first_page_plan)
-    changed_remaining_page_plans = build_remaining_bid_notice_page_plans_task.override(
-        task_id="build_changed_bid_notice_remaining_page_plans",
-    )(
-        changed_first_page_plan,
-        changed_first_page_result,
-    )
-    changed_remaining_page_syncs = sync_remaining_bid_notice_page.override(
-        task_id="sync_changed_bid_notice_remaining_page",
-    ).expand(
-        collection_plan=changed_remaining_page_plans,
-    )
+    all_bid_notice_pages_delivered = join_all_bid_notice_pages()
+    for business_join in bid_notice_business_joins:
+        business_join >> all_bid_notice_pages_delivered
 
     bid_notice_readiness = wait_for_operation_readiness.override(
         task_id="wait_for_bid_notice_list_readiness",
+        trigger_rule="all_success",
     )(
         collection_context,
         BID_NOTICE_COLLECTION_OPERATION,
     )
-    registered_first_page_result >> bid_notice_readiness
-    registered_remaining_page_syncs >> bid_notice_readiness
-    changed_first_page_result >> bid_notice_readiness
-    changed_remaining_page_syncs >> bid_notice_readiness
+    all_bid_notice_pages_delivered >> bid_notice_readiness
 
     bid_notice_complete_result = complete_bid_notice_list_operation(collection_context)
     bid_notice_readiness >> bid_notice_complete_result
