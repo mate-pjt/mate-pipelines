@@ -2,7 +2,7 @@
 
 이 문서는 로컬에서 `mate-backend`와 Airflow를 함께 실행하고, 나라장터 입찰공고 원본 수집 DAG를 직접 확인하기 위한 절차다.
 
-운영 주수집 DAG는 한 Collection Run에서 등록·변경 공고 전체 페이지를 Backend로 전달하고, 공고 목록 처리가 준비된 뒤 면허제한과 참가가능지역을 보강한다.
+운영 주수집 DAG는 한 Collection Run에서 공사·물품·용역의 등록·변경 공고 전체 페이지를 Backend로 전달하고, 공고 목록 처리가 준비된 뒤 면허제한과 참가가능지역을 보강한다.
 
 ## 1. 전체 흐름
 
@@ -35,21 +35,24 @@ build_backfill_window_plan
 
 ### `nara_bid_notice_enrichment_sync`
 
-서비스 운영 주수집 DAG다. 30분 window 하나에 Collection Run을 하나 만들고 등록일·변경일 조회를 독립적으로 실행한다.
+서비스 운영 주수집 DAG다. 30분 window 하나에 Collection Run을 하나 만들고 공사·물품·용역의 등록일·변경일 조회를 독립적으로 실행한다.
 
 공고 목록 수집 흐름:
 
 ```text
 build_collection_window
 -> create_collection_run
-   -> REGISTERED_AT 전체 페이지
-   -> CHANGED_AT 전체 페이지
+   -> CONSTRUCTION의 REGISTERED_AT / CHANGED_AT 전체 페이지
+   -> GOODS의 REGISTERED_AT / CHANGED_AT 전체 페이지
+   -> SERVICE의 REGISTERED_AT / CHANGED_AT 전체 페이지
+-> 모든 업무 유형 page 전달 완료
 -> BID_NOTICE_LIST readiness
 -> BID_NOTICE_LIST complete
 -> LICENSE_LIMIT / PARTICIPATION_REGION 병렬 수집
 ```
 
-두 조회는 같은 `collectionRunId`와 `BID_NOTICE_LIST` operation을 사용한다.
+여섯 조회는 같은 `collectionRunId`와 `BID_NOTICE_LIST` Collection Run operation을 사용한다. Backend source payload의 `operation`은 공사·물품·용역 source API에 따라 구분된다.
+각 업무 유형은 `REGISTERED_AT 전체 페이지`와 `CHANGED_AT 전체 페이지`를 각각 독립적으로 전달한다.
 
 - `inqryDiv=1`: 등록일시 기준. 새로 등록된 공고를 수집한다.
 - `inqryDiv=3`: 변경일시 기준. 기존 공고 중 수정된 공고를 수집한다.
@@ -78,6 +81,9 @@ MATE_BACKEND_BASE_URL=http://host.docker.internal:8080
 선택값:
 
 ```env
+NARA_BID_NOTICE_CONSTRUCTION_LIST_URL=https://apis.data.go.kr/1230000/ad/BidPublicInfoService/getBidPblancListInfoCnstwk
+NARA_BID_NOTICE_GOODS_LIST_URL=https://apis.data.go.kr/1230000/ad/BidPublicInfoService/getBidPblancListInfoThng
+NARA_BID_NOTICE_SERVICE_LIST_URL=https://apis.data.go.kr/1230000/ad/BidPublicInfoService/getBidPblancListInfoServc
 NARA_NUM_OF_ROWS=100
 NARA_HTTP_TIMEOUT_SECONDS=10
 MATE_BACKEND_INGESTION_TOKEN=
@@ -216,12 +222,13 @@ Airflow UI에서 `nara_bid_backfill_sync`를 선택하고 수동 실행한다.
 }
 ```
 
-이 DAG는 하나의 30분 window와 Collection Run에 대해 두 전체 페이지 경로를 만든다.
+이 DAG는 하나의 30분 window와 Collection Run에 대해 여섯 전체 페이지 경로를 만든다.
 
 ```text
-등록일시 기준(inqryDiv=1) 전체 page 수집
-변경일시 기준(inqryDiv=3) 전체 page 수집
-두 경로 완료 후 BID_NOTICE_LIST readiness와 complete
+CONSTRUCTION 등록일시(inqryDiv=1) / 변경일시(inqryDiv=3) 전체 page 수집
+GOODS 등록일시(inqryDiv=1) / 변경일시(inqryDiv=3) 전체 page 수집
+SERVICE 등록일시(inqryDiv=1) / 변경일시(inqryDiv=3) 전체 page 수집
+여섯 경로 완료 후 BID_NOTICE_LIST readiness와 complete
 ```
 
 처음 로컬 테스트에서는 DAG를 활성화하기 전에 수동 실행으로 확인하는 편이 안전하다.
@@ -233,8 +240,8 @@ backend가 raw payload를 저장한다면 backend DB에서 다음 기준으로 �
 확인할 값:
 
 - `source`: `NARA`
-- `operation`: `GET_BID_PBLANC_LIST_INFO_CNSTWK`
-- `requestKey`: `NARA:GET_BID_PBLANC_LIST_INFO_CNSTWK:div=...:from=...:to=...:page=...:rows=...`
+- `operation`: `GET_BID_PBLANC_LIST_INFO_CNSTWK`, `GET_BID_PBLANC_LIST_INFO_THNG`, `GET_BID_PBLANC_LIST_INFO_SERVC` 중 하나
+- `requestKey`: `NARA:{operation}:div=...:from=...:to=...:page=...:rows=...`
 - `payloadJson`: 나라장터 원본 JSON
 - `status`: backend 처리 상태
 

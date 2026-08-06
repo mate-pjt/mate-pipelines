@@ -9,7 +9,9 @@ x-airflow-common: &airflow-common
     AIRFLOW__LOGGING__LOGGING_CONFIG_CLASS: log_config.LOGGING_CONFIG
     NARA_SERVICE_KEY: ${NARA_SERVICE_KEY:-}
     MATE_BACKEND_BASE_URL: ${MATE_BACKEND_BASE_URL:-http://host.docker.internal:8080}
-    NARA_BID_NOTICE_LIST_URL: ${NARA_BID_NOTICE_LIST_URL:-https://apis.data.go.kr/1230000/ad/BidPublicInfoService/getBidPblancListInfoCnstwk}
+    NARA_BID_NOTICE_CONSTRUCTION_LIST_URL: ${NARA_BID_NOTICE_CONSTRUCTION_LIST_URL:-https://apis.data.go.kr/1230000/ad/BidPublicInfoService/getBidPblancListInfoCnstwk}
+    NARA_BID_NOTICE_GOODS_LIST_URL: ${NARA_BID_NOTICE_GOODS_LIST_URL:-https://apis.data.go.kr/1230000/ad/BidPublicInfoService/getBidPblancListInfoThng}
+    NARA_BID_NOTICE_SERVICE_LIST_URL: ${NARA_BID_NOTICE_SERVICE_LIST_URL:-https://apis.data.go.kr/1230000/ad/BidPublicInfoService/getBidPblancListInfoServc}
     NARA_NUM_OF_ROWS: ${NARA_NUM_OF_ROWS:-100}
     NARA_HTTP_TIMEOUT_SECONDS: ${NARA_HTTP_TIMEOUT_SECONDS:-10}
     NARA_INDUSTRY_MASTER_URL: ${NARA_INDUSTRY_MASTER_URL:-https://apis.data.go.kr/1230000/ao/IndstrytyBaseLawrgltInfoService/getIndstrytyBaseLawrgltInfoList}

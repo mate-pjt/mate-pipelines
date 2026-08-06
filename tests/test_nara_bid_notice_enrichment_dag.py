@@ -26,6 +26,29 @@ READINESS_PAYLOAD = {
     "readyToComplete": False,
 }
 
+BUSINESS_GROUP_IDS = (
+    "collect_construction_bid_notices",
+    "collect_goods_bid_notices",
+    "collect_service_bid_notices",
+)
+BUSINESS_TASK_SUFFIXES = (
+    "build_registered_first_page_plan",
+    "sync_registered_first_page",
+    "build_registered_remaining_page_plans",
+    "sync_registered_remaining_page",
+    "registered_pages_delivered",
+    "build_changed_first_page_plan",
+    "sync_changed_first_page",
+    "build_changed_remaining_page_plans",
+    "sync_changed_remaining_page",
+    "changed_pages_delivered",
+    "business_pages_delivered",
+)
+
+
+def grouped_task_id(group_id, task_suffix):
+    return f"{group_id}.{task_suffix}"
+
 
 class NaraBidNoticeEnrichmentDagTests(unittest.TestCase):
     @classmethod
@@ -71,47 +94,46 @@ class NaraBidNoticeEnrichmentDagTests(unittest.TestCase):
                 self.assertEqual(sensor.poke_interval, 60)
                 self.assertEqual(sensor.timeout, 30 * 60)
                 self.assertFalse(sensor.soft_fail)
-                self.assertEqual(
-                    sensor.trigger_rule.value,
-                    "none_failed_min_one_success",
+                expected_trigger_rule = (
+                    "all_success"
+                    if task_id == "wait_for_bid_notice_list_readiness"
+                    else "none_failed_min_one_success"
                 )
+                self.assertEqual(sensor.trigger_rule.value, expected_trigger_rule)
 
     def test_enrichment_dag_has_expected_tasks(self):
-        self.assertEqual(
-            set(self.dag.task_dict),
-            {
-                "build_collection_window",
-                "create_collection_run",
-                "build_registered_bid_notice_first_page_plan",
-                "sync_registered_bid_notice_first_page",
-                "build_registered_bid_notice_remaining_page_plans",
-                "sync_registered_bid_notice_remaining_page",
-                "build_changed_bid_notice_first_page_plan",
-                "sync_changed_bid_notice_first_page",
-                "build_changed_bid_notice_remaining_page_plans",
-                "sync_changed_bid_notice_remaining_page",
-                "wait_for_bid_notice_list_readiness",
-                "complete_bid_notice_list_operation",
-                "choose_license_limit_collection_path",
-                "skip_license_limit_collection",
-                "build_first_license_limit_page_plan",
-                "sync_first_license_limit_page",
-                "build_remaining_license_limit_page_plans",
-                "sync_remaining_license_limit_page",
-                "join_license_limit_collection",
-                "wait_for_license_limit_readiness",
-                "complete_license_limit_operation",
-                "choose_participation_region_collection_path",
-                "skip_participation_region_collection",
-                "build_first_participation_region_page_plan",
-                "sync_first_participation_region_page",
-                "build_remaining_participation_region_page_plans",
-                "sync_remaining_participation_region_page",
-                "join_participation_region_collection",
-                "wait_for_participation_region_readiness",
-                "complete_participation_region_operation",
-            },
+        expected_tasks = {
+            "build_collection_window",
+            "create_collection_run",
+            "all_bid_notice_pages_delivered",
+            "wait_for_bid_notice_list_readiness",
+            "complete_bid_notice_list_operation",
+            "choose_license_limit_collection_path",
+            "skip_license_limit_collection",
+            "build_first_license_limit_page_plan",
+            "sync_first_license_limit_page",
+            "build_remaining_license_limit_page_plans",
+            "sync_remaining_license_limit_page",
+            "join_license_limit_collection",
+            "wait_for_license_limit_readiness",
+            "complete_license_limit_operation",
+            "choose_participation_region_collection_path",
+            "skip_participation_region_collection",
+            "build_first_participation_region_page_plan",
+            "sync_first_participation_region_page",
+            "build_remaining_participation_region_page_plans",
+            "sync_remaining_participation_region_page",
+            "join_participation_region_collection",
+            "wait_for_participation_region_readiness",
+            "complete_participation_region_operation",
+        }
+        expected_tasks.update(
+            grouped_task_id(group_id, suffix)
+            for group_id in BUSINESS_GROUP_IDS
+            for suffix in BUSINESS_TASK_SUFFIXES
         )
+
+        self.assertEqual(set(self.dag.task_dict), expected_tasks)
 
     def test_enrichment_dag_key_dependencies(self):
         tasks = self.dag.task_dict
@@ -120,43 +142,62 @@ class NaraBidNoticeEnrichmentDagTests(unittest.TestCase):
             "create_collection_run",
             tasks["build_collection_window"].downstream_task_ids,
         )
-        for query_type in ("registered", "changed"):
-            with self.subTest(query_type=query_type):
-                first_plan = tasks[
-                    f"build_{query_type}_bid_notice_first_page_plan"
-                ]
-                first_sync_id = f"sync_{query_type}_bid_notice_first_page"
-                remaining_plan_id = (
-                    f"build_{query_type}_bid_notice_remaining_page_plans"
-                )
-                remaining_sync_id = f"sync_{query_type}_bid_notice_remaining_page"
+        for group_id in BUSINESS_GROUP_IDS:
+            for query_type in ("registered", "changed"):
+                with self.subTest(group_id=group_id, query_type=query_type):
+                    first_plan_id = grouped_task_id(
+                        group_id, f"build_{query_type}_first_page_plan"
+                    )
+                    first_sync_id = grouped_task_id(
+                        group_id, f"sync_{query_type}_first_page"
+                    )
+                    remaining_plan_id = grouped_task_id(
+                        group_id, f"build_{query_type}_remaining_page_plans"
+                    )
+                    remaining_sync_id = grouped_task_id(
+                        group_id, f"sync_{query_type}_remaining_page"
+                    )
+                    query_join_id = grouped_task_id(
+                        group_id, f"{query_type}_pages_delivered"
+                    )
 
-                self.assertIn(first_sync_id, first_plan.downstream_task_ids)
-                self.assertIn(
-                    remaining_plan_id,
-                    tasks[first_sync_id].downstream_task_ids,
-                )
-                self.assertIn(
-                    remaining_sync_id,
-                    tasks[remaining_plan_id].downstream_task_ids,
-                )
-                self.assertIn(
-                    "wait_for_bid_notice_list_readiness",
-                    tasks[first_sync_id].downstream_task_ids,
-                )
-                self.assertIn(
-                    "wait_for_bid_notice_list_readiness",
-                    tasks[remaining_sync_id].downstream_task_ids,
-                )
+                    self.assertIn(first_sync_id, tasks[first_plan_id].downstream_task_ids)
+                    self.assertIn(
+                        remaining_plan_id,
+                        tasks[first_sync_id].downstream_task_ids,
+                    )
+                    self.assertIn(
+                        remaining_sync_id,
+                        tasks[remaining_plan_id].downstream_task_ids,
+                    )
+                    self.assertEqual(
+                        tasks[query_join_id].upstream_task_ids,
+                        {first_sync_id, remaining_sync_id},
+                    )
+                    self.assertEqual(
+                        tasks[query_join_id].trigger_rule.value,
+                        "none_failed_min_one_success",
+                    )
+
+            business_join_id = grouped_task_id(group_id, "business_pages_delivered")
+            self.assertEqual(
+                tasks[business_join_id].upstream_task_ids,
+                {
+                    grouped_task_id(group_id, "registered_pages_delivered"),
+                    grouped_task_id(group_id, "changed_pages_delivered"),
+                },
+            )
+            self.assertEqual(tasks[business_join_id].trigger_rule.value, "all_success")
+        self.assertEqual(
+            tasks["all_bid_notice_pages_delivered"].upstream_task_ids,
+            {
+                grouped_task_id(group_id, "business_pages_delivered")
+                for group_id in BUSINESS_GROUP_IDS
+            },
+        )
         self.assertEqual(
             tasks["wait_for_bid_notice_list_readiness"].upstream_task_ids,
-            {
-                "create_collection_run",
-                "sync_registered_bid_notice_first_page",
-                "sync_registered_bid_notice_remaining_page",
-                "sync_changed_bid_notice_first_page",
-                "sync_changed_bid_notice_remaining_page",
-            },
+            {"create_collection_run", "all_bid_notice_pages_delivered"},
         )
         self.assertEqual(
             tasks["wait_for_bid_notice_list_readiness"].downstream_task_ids,
@@ -287,11 +328,14 @@ class NaraBidNoticeEnrichmentDagTests(unittest.TestCase):
         }
 
         self.assertTrue(removed_task_ids.isdisjoint(self.dag.task_dict))
-        for task_id in (
-            "sync_registered_bid_notice_remaining_page",
-            "sync_changed_bid_notice_remaining_page",
-        ):
-            self.assertFalse(self.dag.task_dict[task_id].partial_kwargs["do_xcom_push"])
+        for group_id in BUSINESS_GROUP_IDS:
+            for query_type in ("registered", "changed"):
+                task_id = grouped_task_id(
+                    group_id, f"sync_{query_type}_remaining_page"
+                )
+                self.assertFalse(
+                    self.dag.task_dict[task_id].partial_kwargs["do_xcom_push"]
+                )
         self.assertFalse(
             self.dag.task_dict["sync_remaining_license_limit_page"]
             .partial_kwargs["do_xcom_push"]
@@ -312,10 +356,12 @@ class NaraBidNoticeEnrichmentDagTests(unittest.TestCase):
         self.assertEqual(
             pooled_task_ids,
             {
-                "sync_registered_bid_notice_first_page",
-                "sync_registered_bid_notice_remaining_page",
-                "sync_changed_bid_notice_first_page",
-                "sync_changed_bid_notice_remaining_page",
+                *{
+                    grouped_task_id(group_id, f"sync_{query_type}_{page_kind}_page")
+                    for group_id in BUSINESS_GROUP_IDS
+                    for query_type in ("registered", "changed")
+                    for page_kind in ("first", "remaining")
+                },
                 "sync_first_license_limit_page",
                 "sync_remaining_license_limit_page",
                 "sync_first_participation_region_page",
@@ -325,10 +371,10 @@ class NaraBidNoticeEnrichmentDagTests(unittest.TestCase):
 
     def test_bid_notice_page_tasks_keep_shared_retry_policy(self):
         for task_id in (
-            "sync_registered_bid_notice_first_page",
-            "sync_registered_bid_notice_remaining_page",
-            "sync_changed_bid_notice_first_page",
-            "sync_changed_bid_notice_remaining_page",
+            grouped_task_id(group_id, f"sync_{query_type}_{page_kind}_page")
+            for group_id in BUSINESS_GROUP_IDS
+            for query_type in ("registered", "changed")
+            for page_kind in ("first", "remaining")
         ):
             with self.subTest(task_id=task_id):
                 task = self.dag.task_dict[task_id]
@@ -456,69 +502,110 @@ class NaraBidNoticeEnrichmentTaskCallableTests(unittest.TestCase):
             ["BID_NOTICE_LIST", "LICENSE_LIMIT", "PARTICIPATION_REGION"],
         )
 
-    def test_bid_notice_first_page_plans_share_run_and_preserve_query_type(self):
+    def test_six_first_page_plans_share_run_and_preserve_business_and_query(self):
         collection_context = {
             "queryWindow": {"collectionMode": "INCREMENTAL"},
             "bidNoticeNumOfRows": 500,
             "collectionRunId": 101,
         }
+        business_by_group = {
+            "collect_construction_bid_notices": "CONSTRUCTION",
+            "collect_goods_bid_notices": "GOODS",
+            "collect_service_bid_notices": "SERVICE",
+        }
 
-        for task_id, inqry_div in (
-            ("build_registered_bid_notice_first_page_plan", "1"),
-            ("build_changed_bid_notice_first_page_plan", "3"),
-        ):
-            with self.subTest(task_id=task_id):
-                result = self.task_callable(task_id)(collection_context, inqry_div)
+        for group_id, business_type in business_by_group.items():
+            for query_type, inqry_div in (("registered", "1"), ("changed", "3")):
+                task_id = grouped_task_id(
+                    group_id, f"build_{query_type}_first_page_plan"
+                )
+                with self.subTest(task_id=task_id):
+                    result = self.task_callable(task_id)(
+                        collection_context,
+                        business_type,
+                        inqry_div,
+                    )
 
-                self.assertEqual(result["queryWindow"], collection_context["queryWindow"])
-                self.assertEqual(result["inqryDiv"], inqry_div)
-                self.assertEqual(result["pageNo"], 1)
-                self.assertEqual(result["numOfRows"], 500)
-                self.assertEqual(result["collectionRunId"], 101)
-                self.assertEqual(result["collectionOperation"], "BID_NOTICE_LIST")
+                    self.assertEqual(
+                        result["queryWindow"], collection_context["queryWindow"]
+                    )
+                    self.assertEqual(result["businessType"], business_type)
+                    self.assertEqual(result["inqryDiv"], inqry_div)
+                    self.assertEqual(result["pageNo"], 1)
+                    self.assertEqual(result["numOfRows"], 500)
+                    self.assertEqual(result["collectionRunId"], 101)
+                    self.assertEqual(result["collectionOperation"], "BID_NOTICE_LIST")
 
-    def test_dag_wires_only_registered_and_changed_query_types(self):
-        self.assertEqual(
-            self.dag.task_dict[
-                "build_registered_bid_notice_first_page_plan"
-            ].op_args[1],
-            "1",
+    def test_dag_wires_exact_business_and_query_arguments(self):
+        business_by_group = {
+            "collect_construction_bid_notices": "CONSTRUCTION",
+            "collect_goods_bid_notices": "GOODS",
+            "collect_service_bid_notices": "SERVICE",
+        }
+        for group_id, business_type in business_by_group.items():
+            for query_type, inqry_div in (("registered", "1"), ("changed", "3")):
+                task = self.dag.task_dict[
+                    grouped_task_id(group_id, f"build_{query_type}_first_page_plan")
+                ]
+                with self.subTest(group_id=group_id, query_type=query_type):
+                    self.assertEqual(task.op_args[1], business_type)
+                    self.assertEqual(task.op_args[2], inqry_div)
+
+    def test_first_page_plan_rejects_invalid_query_values(self):
+        task_callable = self.task_callable(
+            "collect_construction_bid_notices.build_registered_first_page_plan"
         )
-        self.assertEqual(
-            self.dag.task_dict[
-                "build_changed_bid_notice_first_page_plan"
-            ].op_args[1],
-            "3",
-        )
-
-    def test_registered_and_changed_pagination_are_independent(self):
-        registered_plan = {
+        collection_context = {
             "queryWindow": {"collectionMode": "INCREMENTAL"},
+            "bidNoticeNumOfRows": 100,
+            "collectionRunId": 101,
+        }
+
+        for invalid_value in ("", "9", True, None):
+            with self.subTest(invalid_value=invalid_value):
+                with self.assertRaises((TypeError, ValueError)):
+                    task_callable(
+                        collection_context,
+                        "CONSTRUCTION",
+                        invalid_value,
+                    )
+
+    def test_business_and_query_pagination_are_independent(self):
+        base_plan = {
+            "queryWindow": {"collectionMode": "INCREMENTAL"},
+            "businessType": "CONSTRUCTION",
             "inqryDiv": "1",
             "pageNo": 1,
             "numOfRows": 100,
             "collectionRunId": 101,
             "collectionOperation": "BID_NOTICE_LIST",
         }
-        changed_plan = {**registered_plan, "inqryDiv": "3"}
+        construction_pages = self.task_callable(
+            "collect_construction_bid_notices.build_registered_remaining_page_plans"
+        )(base_plan, {"pageNo": 1, "totalCount": 201})
+        goods_pages = self.task_callable(
+            "collect_goods_bid_notices.build_changed_remaining_page_plans"
+        )(
+            {**base_plan, "businessType": "GOODS", "inqryDiv": "3"},
+            {"pageNo": 1, "totalCount": 0},
+        )
 
-        registered_pages = self.task_callable(
-            "build_registered_bid_notice_remaining_page_plans"
-        )(registered_plan, {"pageNo": 1, "totalCount": 201})
-        changed_pages = self.task_callable(
-            "build_changed_bid_notice_remaining_page_plans"
-        )(changed_plan, {"pageNo": 1, "totalCount": 0})
+        self.assertEqual([plan["pageNo"] for plan in construction_pages], [2, 3])
+        self.assertTrue(
+            all(plan["businessType"] == "CONSTRUCTION" for plan in construction_pages)
+        )
+        self.assertTrue(all(plan["inqryDiv"] == "1" for plan in construction_pages))
+        self.assertEqual(goods_pages, [])
 
-        self.assertEqual([plan["pageNo"] for plan in registered_pages], [2, 3])
-        self.assertTrue(all(plan["inqryDiv"] == "1" for plan in registered_pages))
-        self.assertEqual(changed_pages, [])
-
-    def test_bid_notice_collection_log_context_includes_query_type(self):
-        task_callable = self.task_callable("sync_changed_bid_notice_first_page")
+    def test_bid_notice_collection_log_context_includes_business_and_query(self):
+        task_callable = self.task_callable(
+            "collect_service_bid_notices.sync_changed_first_page"
+        )
         collect_page = task_callable.__globals__["collect_bid_notice_page"]
         execute_remote_call = Mock(return_value=self.source_payload())
         collection_plan = {
             "queryWindow": {"collectionMode": "INCREMENTAL"},
+            "businessType": "SERVICE",
             "inqryDiv": "3",
             "pageNo": 1,
             "numOfRows": 100,
@@ -533,13 +620,73 @@ class NaraBidNoticeEnrichmentTaskCallableTests(unittest.TestCase):
             collect_page(collection_plan)
 
         context = execute_remote_call.call_args.kwargs["context"]
+        self.assertEqual(context.business_type, "SERVICE")
         self.assertEqual(context.query_type, "CHANGED_AT")
         self.assertEqual(context.page_no, 1)
         self.assertNotIn("serviceKey", context.to_log_extra())
         self.assertNotIn("payloadJson", context.to_log_extra())
 
+    def test_each_business_uses_its_own_url_and_source_operation(self):
+        task_callable = self.task_callable(
+            "collect_construction_bid_notices.sync_registered_first_page"
+        )
+        collect_page = task_callable.__globals__["collect_bid_notice_page"]
+        collect_payload = Mock(return_value=self.source_payload())
+        expected = (
+            (
+                "CONSTRUCTION",
+                "NARA_BID_NOTICE_CONSTRUCTION_LIST_URL",
+                "GET_BID_PBLANC_LIST_INFO_CNSTWK",
+            ),
+            (
+                "GOODS",
+                "NARA_BID_NOTICE_GOODS_LIST_URL",
+                "GET_BID_PBLANC_LIST_INFO_THNG",
+            ),
+            (
+                "SERVICE",
+                "NARA_BID_NOTICE_SERVICE_LIST_URL",
+                "GET_BID_PBLANC_LIST_INFO_SERVC",
+            ),
+        )
+
+        for business_type, env_name, source_operation in expected:
+            collection_plan = {
+                "queryWindow": {"collectionMode": "INCREMENTAL"},
+                "businessType": business_type,
+                "inqryDiv": "1",
+                "pageNo": 1,
+                "numOfRows": 100,
+                "collectionRunId": 101,
+                "collectionOperation": "BID_NOTICE_LIST",
+            }
+            get_env = Mock(return_value=f"https://nara.test/{business_type.lower()}")
+            with self.subTest(business_type=business_type), patch.dict(
+                collect_page.__globals__,
+                {
+                    "collect_bid_notice_source_payload": collect_payload,
+                    "execute_remote_call": self.execute_action,
+                    "get_env": get_env,
+                },
+            ):
+                result = collect_page(collection_plan)
+
+            self.assertEqual(result, self.source_payload())
+            self.assertEqual(get_env.call_args.args[0], env_name)
+            self.assertEqual(
+                collect_payload.call_args.kwargs["source_operation"],
+                source_operation,
+            )
+            self.assertEqual(
+                collect_payload.call_args.kwargs["nara_base_url"],
+                f"https://nara.test/{business_type.lower()}",
+            )
+            collect_payload.reset_mock()
+
     def test_backend_payload_log_context_preserves_both_query_types(self):
-        task_callable = self.task_callable("sync_registered_bid_notice_first_page")
+        task_callable = self.task_callable(
+            "collect_construction_bid_notices.sync_registered_first_page"
+        )
         build_context = task_callable.__globals__["_source_payload_log_context"]
 
         for inqry_div, expected_query_type in (("1", "REGISTERED_AT"), ("3", "CHANGED_AT")):
@@ -552,8 +699,10 @@ class NaraBidNoticeEnrichmentTaskCallableTests(unittest.TestCase):
                     },
                     operation="BID_NOTICE_LIST",
                     remote_system="MATE_BACKEND",
+                    business_type="CONSTRUCTION",
                 )
 
+                self.assertEqual(context.business_type, "CONSTRUCTION")
                 self.assertEqual(context.query_type, expected_query_type)
                 self.assertEqual(context.page_no, 2)
 
@@ -572,16 +721,23 @@ class NaraBidNoticeEnrichmentTaskCallableTests(unittest.TestCase):
             },
         }
 
+    @staticmethod
+    def page_plan(task_id, page_no=1):
+        plan = {"pageNo": page_no}
+        if task_id.startswith("collect_"):
+            plan["businessType"] = "CONSTRUCTION"
+        return plan
+
     def test_first_page_syncs_return_only_small_pagination_control_data(self):
         cases = (
             (
-                "sync_registered_bid_notice_first_page",
+                "collect_construction_bid_notices.sync_registered_first_page",
                 "collect_bid_notice_page",
                 "/internal/v1/nara/source-payloads",
                 "BID_NOTICE_LIST",
             ),
             (
-                "sync_changed_bid_notice_first_page",
+                "collect_construction_bid_notices.sync_changed_first_page",
                 "collect_bid_notice_page",
                 "/internal/v1/nara/source-payloads",
                 "BID_NOTICE_LIST",
@@ -599,8 +755,6 @@ class NaraBidNoticeEnrichmentTaskCallableTests(unittest.TestCase):
                 "PARTICIPATION_REGION",
             ),
         )
-        collection_plan = {"pageNo": 1}
-
         for task_id, collect_name, endpoint_path, operation in cases:
             with self.subTest(task_id=task_id):
                 task_callable = self.task_callable(task_id)
@@ -615,6 +769,7 @@ class NaraBidNoticeEnrichmentTaskCallableTests(unittest.TestCase):
                         "_post_source_payload": post_payload,
                     },
                 ):
+                    collection_plan = self.page_plan(task_id)
                     result = task_callable(collection_plan)
 
                 self.assertEqual(result, {"pageNo": 1, "totalCount": 201})
@@ -622,16 +777,28 @@ class NaraBidNoticeEnrichmentTaskCallableTests(unittest.TestCase):
                     {"payloadJson", "requestParams", "requestKey"}.isdisjoint(result)
                 )
                 collect_page.assert_called_once_with(collection_plan)
+                expected_post_kwargs = (
+                    {"business_type": "CONSTRUCTION"}
+                    if task_id.startswith("collect_")
+                    else {}
+                )
                 post_payload.assert_called_once_with(
                     endpoint_path,
                     source_payload,
                     operation,
+                    **expected_post_kwargs,
                 )
 
     def test_official_no_data_payload_is_posted_before_zero_count_is_returned(self):
         cases = (
-            ("sync_registered_bid_notice_first_page", "collect_bid_notice_page"),
-            ("sync_changed_bid_notice_first_page", "collect_bid_notice_page"),
+            (
+                "collect_construction_bid_notices.sync_registered_first_page",
+                "collect_bid_notice_page",
+            ),
+            (
+                "collect_construction_bid_notices.sync_changed_first_page",
+                "collect_bid_notice_page",
+            ),
             ("sync_first_license_limit_page", "collect_license_limit_window_page"),
             (
                 "sync_first_participation_region_page",
@@ -657,15 +824,59 @@ class NaraBidNoticeEnrichmentTaskCallableTests(unittest.TestCase):
                         "_post_source_payload": post_payload,
                     },
                 ):
-                    result = task_callable({"pageNo": 1})
+                    result = task_callable(self.page_plan(task_id))
 
                 self.assertEqual(result, {"pageNo": 1, "totalCount": 0})
                 post_payload.assert_called_once()
 
+    def test_all_six_zero_count_queries_are_posted_and_return_small_control_data(self):
+        no_data_payload = self.source_payload(total_count=0)
+        business_by_group = {
+            "collect_construction_bid_notices": "CONSTRUCTION",
+            "collect_goods_bid_notices": "GOODS",
+            "collect_service_bid_notices": "SERVICE",
+        }
+
+        for group_id, business_type in business_by_group.items():
+            for query_type, inqry_div in (("registered", "1"), ("changed", "3")):
+                task_id = grouped_task_id(group_id, f"sync_{query_type}_first_page")
+                task_callable = self.task_callable(task_id)
+                post_payload = Mock(return_value={"accepted": True})
+                collection_plan = {
+                    "businessType": business_type,
+                    "inqryDiv": inqry_div,
+                    "pageNo": 1,
+                }
+
+                with self.subTest(task_id=task_id), patch.dict(
+                    task_callable.__globals__,
+                    {
+                        "collect_bid_notice_page": Mock(
+                            return_value=no_data_payload
+                        ),
+                        "_post_source_payload": post_payload,
+                    },
+                ):
+                    result = task_callable(collection_plan)
+
+                self.assertEqual(result, {"pageNo": 1, "totalCount": 0})
+                post_payload.assert_called_once_with(
+                    "/internal/v1/nara/source-payloads",
+                    no_data_payload,
+                    "BID_NOTICE_LIST",
+                    business_type=business_type,
+                )
+
     def test_collection_failure_never_calls_backend(self):
         cases = (
-            ("sync_registered_bid_notice_first_page", "collect_bid_notice_page"),
-            ("sync_changed_bid_notice_first_page", "collect_bid_notice_page"),
+            (
+                "collect_construction_bid_notices.sync_registered_first_page",
+                "collect_bid_notice_page",
+            ),
+            (
+                "collect_construction_bid_notices.sync_changed_first_page",
+                "collect_bid_notice_page",
+            ),
             ("sync_first_license_limit_page", "collect_license_limit_window_page"),
             (
                 "sync_first_participation_region_page",
@@ -685,14 +896,20 @@ class NaraBidNoticeEnrichmentTaskCallableTests(unittest.TestCase):
                     },
                 ):
                     with self.assertRaisesRegex(RuntimeError, "nara unavailable"):
-                        task_callable({"pageNo": 1})
+                        task_callable(self.page_plan(task_id))
 
                 post_payload.assert_not_called()
 
     def test_non_object_payload_json_never_calls_backend(self):
         cases = (
-            ("sync_registered_bid_notice_first_page", "collect_bid_notice_page"),
-            ("sync_changed_bid_notice_first_page", "collect_bid_notice_page"),
+            (
+                "collect_construction_bid_notices.sync_registered_first_page",
+                "collect_bid_notice_page",
+            ),
+            (
+                "collect_construction_bid_notices.sync_changed_first_page",
+                "collect_bid_notice_page",
+            ),
             ("sync_first_license_limit_page", "collect_license_limit_window_page"),
             (
                 "sync_first_participation_region_page",
@@ -713,20 +930,20 @@ class NaraBidNoticeEnrichmentTaskCallableTests(unittest.TestCase):
                         },
                     ):
                         with self.assertRaises(AirflowFailException):
-                            task_callable({"pageNo": 1})
+                            task_callable(self.page_plan(task_id))
 
                     post_payload.assert_not_called()
 
     def test_invalid_payload_envelope_is_preserved_before_task_fails(self):
         cases = (
             (
-                "sync_registered_bid_notice_first_page",
+                "collect_construction_bid_notices.sync_registered_first_page",
                 "collect_bid_notice_page",
                 "/internal/v1/nara/source-payloads",
                 "BID_NOTICE_LIST",
             ),
             (
-                "sync_changed_bid_notice_first_page",
+                "collect_construction_bid_notices.sync_changed_first_page",
                 "collect_bid_notice_page",
                 "/internal/v1/nara/source-payloads",
                 "BID_NOTICE_LIST",
@@ -758,18 +975,30 @@ class NaraBidNoticeEnrichmentTaskCallableTests(unittest.TestCase):
                     },
                 ):
                     with self.assertRaises(AirflowFailException):
-                        task_callable({"pageNo": 1})
+                        task_callable(self.page_plan(task_id))
 
+                expected_post_kwargs = (
+                    {"business_type": "CONSTRUCTION"}
+                    if task_id.startswith("collect_")
+                    else {}
+                )
                 post_payload.assert_called_once_with(
                     endpoint_path,
                     source_payload,
                     operation,
+                    **expected_post_kwargs,
                 )
 
     def test_backend_failure_prevents_control_result_for_both_operations(self):
         cases = (
-            ("sync_registered_bid_notice_first_page", "collect_bid_notice_page"),
-            ("sync_changed_bid_notice_first_page", "collect_bid_notice_page"),
+            (
+                "collect_construction_bid_notices.sync_registered_first_page",
+                "collect_bid_notice_page",
+            ),
+            (
+                "collect_construction_bid_notices.sync_changed_first_page",
+                "collect_bid_notice_page",
+            ),
             ("sync_first_license_limit_page", "collect_license_limit_window_page"),
             (
                 "sync_first_participation_region_page",
@@ -790,12 +1019,18 @@ class NaraBidNoticeEnrichmentTaskCallableTests(unittest.TestCase):
                     },
                 ):
                     with self.assertRaisesRegex(RuntimeError, "backend unavailable"):
-                        task_callable({"pageNo": 1})
+                        task_callable(self.page_plan(task_id))
 
     def test_invalid_total_count_fails_after_backend_preserves_source_payload(self):
         cases = (
-            ("sync_registered_bid_notice_first_page", "collect_bid_notice_page"),
-            ("sync_changed_bid_notice_first_page", "collect_bid_notice_page"),
+            (
+                "collect_construction_bid_notices.sync_registered_first_page",
+                "collect_bid_notice_page",
+            ),
+            (
+                "collect_construction_bid_notices.sync_changed_first_page",
+                "collect_bid_notice_page",
+            ),
             ("sync_first_license_limit_page", "collect_license_limit_window_page"),
             (
                 "sync_first_participation_region_page",
@@ -820,14 +1055,20 @@ class NaraBidNoticeEnrichmentTaskCallableTests(unittest.TestCase):
                         },
                     ):
                         with self.assertRaises(AirflowFailException):
-                            task_callable({"pageNo": 1})
+                            task_callable(self.page_plan(task_id))
 
                     post_payload.assert_called_once()
 
     def test_backend_acceptance_is_confirmed_before_total_count_validation(self):
         cases = (
-            ("sync_registered_bid_notice_first_page", "collect_bid_notice_page"),
-            ("sync_changed_bid_notice_first_page", "collect_bid_notice_page"),
+            (
+                "collect_construction_bid_notices.sync_registered_first_page",
+                "collect_bid_notice_page",
+            ),
+            (
+                "collect_construction_bid_notices.sync_changed_first_page",
+                "collect_bid_notice_page",
+            ),
             ("sync_first_license_limit_page", "collect_license_limit_window_page"),
             (
                 "sync_first_participation_region_page",
@@ -847,12 +1088,18 @@ class NaraBidNoticeEnrichmentTaskCallableTests(unittest.TestCase):
                     },
                 ):
                     with self.assertRaisesRegex(RuntimeError, "backend unavailable"):
-                        task_callable({"pageNo": 1})
+                        task_callable(self.page_plan(task_id))
 
     def test_backend_failure_retries_collection_with_the_same_request_key(self):
         cases = (
-            ("sync_registered_bid_notice_first_page", "collect_bid_notice_page"),
-            ("sync_changed_bid_notice_first_page", "collect_bid_notice_page"),
+            (
+                "collect_construction_bid_notices.sync_registered_first_page",
+                "collect_bid_notice_page",
+            ),
+            (
+                "collect_construction_bid_notices.sync_changed_first_page",
+                "collect_bid_notice_page",
+            ),
             (
                 "sync_first_participation_region_page",
                 "collect_participation_region_window_page",
@@ -879,8 +1126,8 @@ class NaraBidNoticeEnrichmentTaskCallableTests(unittest.TestCase):
                     },
                 ):
                     with self.assertRaisesRegex(RuntimeError, "response lost"):
-                        task_callable({"pageNo": 1})
-                    result = task_callable({"pageNo": 1})
+                        task_callable(self.page_plan(task_id))
+                    result = task_callable(self.page_plan(task_id))
 
                 self.assertEqual(result, {"pageNo": 1, "totalCount": 201})
                 self.assertEqual(collect_page.call_count, 2)
@@ -892,19 +1139,24 @@ class NaraBidNoticeEnrichmentTaskCallableTests(unittest.TestCase):
 
     def test_remaining_page_syncs_return_none_and_disable_xcom_push(self):
         cases = (
-            ("sync_registered_bid_notice_remaining_page", "sync_bid_notice_page"),
-            ("sync_changed_bid_notice_remaining_page", "sync_bid_notice_page"),
+            (
+                "collect_construction_bid_notices.sync_registered_remaining_page",
+                "sync_bid_notice_page",
+            ),
+            (
+                "collect_construction_bid_notices.sync_changed_remaining_page",
+                "sync_bid_notice_page",
+            ),
             ("sync_remaining_license_limit_page", "sync_license_limit_window_page"),
             (
                 "sync_remaining_participation_region_page",
                 "sync_participation_region_window_page",
             ),
         )
-        collection_plan = {"pageNo": 2}
-
         for task_id, sync_name in cases:
             with self.subTest(task_id=task_id):
                 task = self.dag.task_dict[task_id]
+                collection_plan = self.page_plan(task_id, page_no=2)
                 sync_page = Mock(return_value={"pageNo": 2, "totalCount": 201})
                 with patch.dict(task.python_callable.__globals__, {sync_name: sync_page}):
                     result = task.python_callable(collection_plan)

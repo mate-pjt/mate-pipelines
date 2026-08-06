@@ -3,10 +3,10 @@ import pendulum
 from airflow.sdk import DAG, get_current_context, task
 from mate_pipelines.backend.client import post_source_payload_to_backend
 from mate_pipelines.nara.airflow_config import build_nara_http_task_kwargs
+from mate_pipelines.nara.bid_notice_sources import CONSTRUCTION_BID_NOTICE_SOURCE
 from mate_pipelines.nara.client import InqryDiv
 from mate_pipelines.nara.payloads import (
     BID_NOTICE_LIST_ENDPOINT_PATH,
-    DEFAULT_BID_NOTICE_LIST_URL,
     collect_bid_notice_source_payload,
 )
 from mate_pipelines.nara.window import build_daily_windows
@@ -92,13 +92,17 @@ with DAG(
         params = context["params"]
 
         return collect_bid_notice_source_payload(
-            nara_base_url=get_env("NARA_BID_NOTICE_LIST_URL", DEFAULT_BID_NOTICE_LIST_URL),
+            nara_base_url=get_env(
+                CONSTRUCTION_BID_NOTICE_SOURCE.url_env_name,
+                CONSTRUCTION_BID_NOTICE_SOURCE.default_url,
+            ),
             service_key=get_required_env("NARA_SERVICE_KEY"),
             query_window=query_window,
             page_no=int(params["page_no"]),
             num_of_rows=get_env_int("NARA_NUM_OF_ROWS", DEFAULT_NUM_OF_ROWS),
             inqry_div=InqryDiv(params["inqry_div"]),
             timeout_seconds=get_env_int("NARA_HTTP_TIMEOUT_SECONDS", DEFAULT_TIMEOUT_SECONDS),
+            source_operation=CONSTRUCTION_BID_NOTICE_SOURCE.source_operation,
         )
 
     @task(task_id="post_source_payload_to_backend")
