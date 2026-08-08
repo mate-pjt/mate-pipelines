@@ -13,10 +13,11 @@ NARA_HTTP_WEIGHT_RULE = "absolute"
 def build_nara_http_task_kwargs(
     *,
     priority_weight: int = 1,
+    execution_timeout: timedelta | None = None,
 ) -> dict[str, object]:
     """Return the common Airflow policy for a task that calls Nara OpenAPI."""
 
-    return {
+    task_kwargs: dict[str, object] = {
         "pool": NARA_API_POOL,
         "priority_weight": priority_weight,
         "weight_rule": NARA_HTTP_WEIGHT_RULE,
@@ -25,3 +26,6 @@ def build_nara_http_task_kwargs(
         "retry_exponential_backoff": True,
         "max_retry_delay": NARA_HTTP_MAX_RETRY_DELAY,
     }
+    if execution_timeout is not None:
+        task_kwargs["execution_timeout"] = execution_timeout
+    return task_kwargs

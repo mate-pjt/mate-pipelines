@@ -30,9 +30,13 @@ class PipelineEventCode(StrEnum):
     COLLECTION_OPERATION_FAILED = "COLLECTION_OPERATION_FAILED"
     MANUAL_REQUESTS_RESOLVED = "MANUAL_REQUESTS_RESOLVED"
     MANUAL_REQUEST_CLAIMED = "MANUAL_REQUEST_CLAIMED"
+    MANUAL_REQUEST_OWNERSHIP_LOST = "MANUAL_REQUEST_OWNERSHIP_LOST"
     MANUAL_NARA_FAILURE_REPORTED = "MANUAL_NARA_FAILURE_REPORTED"
     BASE_AMOUNT_RECHECK_RUN_CREATED = "BASE_AMOUNT_RECHECK_RUN_CREATED"
     BASE_AMOUNT_RECHECK_TARGET_RECORDED = "BASE_AMOUNT_RECHECK_TARGET_RECORDED"
+    PURCHASE_ITEM_TARGETS_SNAPSHOTTED = "PURCHASE_ITEM_TARGETS_SNAPSHOTTED"
+    PURCHASE_ITEM_UNRESOLVED_FETCHED = "PURCHASE_ITEM_UNRESOLVED_FETCHED"
+    PURCHASE_ITEM_TARGET_FAILED = "PURCHASE_ITEM_TARGET_FAILED"
     REMOTE_REQUEST_FAILED = "REMOTE_REQUEST_FAILED"
 
 
@@ -43,6 +47,7 @@ PIPELINE_LOG_FIELD_NAMES: Final = MappingProxyType(
         "remote_system": "remoteSystem",
         "collection_run_id": "collectionRunId",
         "request_key": "requestKey",
+        "target_id": "targetId",
         "business_type": "businessType",
         "query_type": "queryType",
         "manual_request_id": "manualRequestId",
@@ -81,6 +86,7 @@ class PipelineLogContext:
     remote_system: str | None = None
     collection_run_id: int | None = None
     request_key: str | None = None
+    target_id: int | None = None
     business_type: str | None = None
     query_type: str | None = None
     manual_request_id: int | None = None

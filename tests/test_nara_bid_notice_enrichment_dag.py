@@ -69,9 +69,17 @@ class NaraBidNoticeEnrichmentDagTests(unittest.TestCase):
         self.assertEqual(self.dag.params["window_minutes"], 30)
         self.assertEqual(self.dag.params["collection_mode"], "INCREMENTAL")
         self.assertEqual(self.dag.params["participation_region_num_of_rows"], "")
+        self.assertEqual(self.dag.params["purchase_item_num_of_rows"], "")
         self.assertEqual(
             self.dag.tags,
-            {"mate", "nara", "bid-notice", "enrichment", "participation-region"},
+            {
+                "mate",
+                "nara",
+                "bid-notice",
+                "enrichment",
+                "participation-region",
+                "purchase-item",
+            },
         )
         self.assertIn("*/30 * * * *", repr(self.dag.timetable))
 
@@ -126,11 +134,38 @@ class NaraBidNoticeEnrichmentDagTests(unittest.TestCase):
             "join_participation_region_collection",
             "wait_for_participation_region_readiness",
             "complete_participation_region_operation",
+            "create_purchase_item_target_snapshot",
+            "join_purchase_item_windows",
+            "wait_for_purchase_item_window_processing",
+            "fetch_unresolved_purchase_item_targets",
+            "sync_unresolved_purchase_item_target",
+            "wait_for_purchase_item_final_readiness",
+            "complete_purchase_item_operation",
+            "assert_purchase_item_terminal_status",
+            "choose_purchase_item_finalization_path",
+            "skip_purchase_item_failure",
+            "fail_purchase_item_operation",
         }
         expected_tasks.update(
             grouped_task_id(group_id, suffix)
             for group_id in BUSINESS_GROUP_IDS
             for suffix in BUSINESS_TASK_SUFFIXES
+        )
+        expected_tasks.update(
+            grouped_task_id(group_id, suffix)
+            for group_id in (
+                "collect_goods_purchase_items",
+                "collect_service_purchase_items",
+            )
+            for suffix in (
+                "choose_window_path",
+                "skip_window",
+                "build_first_window_page_plan",
+                "sync_first_window_page",
+                "build_remaining_window_page_plans",
+                "sync_remaining_window_page",
+                "window_delivered",
+            )
         )
 
         self.assertEqual(set(self.dag.task_dict), expected_tasks)
@@ -208,6 +243,7 @@ class NaraBidNoticeEnrichmentDagTests(unittest.TestCase):
             {
                 "choose_license_limit_collection_path",
                 "choose_participation_region_collection_path",
+                "create_purchase_item_target_snapshot",
             },
         )
         self.assertEqual(
@@ -366,6 +402,11 @@ class NaraBidNoticeEnrichmentDagTests(unittest.TestCase):
                 "sync_remaining_license_limit_page",
                 "sync_first_participation_region_page",
                 "sync_remaining_participation_region_page",
+                "collect_goods_purchase_items.sync_first_window_page",
+                "collect_goods_purchase_items.sync_remaining_window_page",
+                "collect_service_purchase_items.sync_first_window_page",
+                "collect_service_purchase_items.sync_remaining_window_page",
+                "sync_unresolved_purchase_item_target",
             },
         )
 
@@ -499,7 +540,12 @@ class NaraBidNoticeEnrichmentTaskCallableTests(unittest.TestCase):
         create_run.assert_called_once()
         self.assertEqual(
             create_run.call_args.kwargs["operations"],
-            ["BID_NOTICE_LIST", "LICENSE_LIMIT", "PARTICIPATION_REGION"],
+            [
+                "BID_NOTICE_LIST",
+                "LICENSE_LIMIT",
+                "PARTICIPATION_REGION",
+                "PURCHASE_ITEM",
+            ],
         )
 
     def test_six_first_page_plans_share_run_and_preserve_business_and_query(self):
