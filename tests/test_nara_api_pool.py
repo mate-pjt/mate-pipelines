@@ -33,6 +33,14 @@ EXPECTED_POOLED_TASKS = {
         "sync_remaining_license_limit_page",
         "sync_first_participation_region_page",
         "sync_remaining_participation_region_page",
+        "collect_goods_purchase_items.sync_first_window_page",
+        "collect_goods_purchase_items.sync_remaining_window_page",
+        "collect_service_purchase_items.sync_first_window_page",
+        "collect_service_purchase_items.sync_remaining_window_page",
+        "sync_unresolved_purchase_item_target",
+    },
+    "nara_bid_notice_purchase_item_manual": {
+        "collect_and_post_direct_pages",
     },
     "nara_bid_notice_license_limit_target_sync": {
         "collect_first_license_limit_source_payload",

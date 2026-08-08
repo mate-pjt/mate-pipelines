@@ -261,6 +261,26 @@ def fetch_bid_notice_list_page(
     return _fetch_nara_json(base_url, params, timeout_seconds)
 
 
+def fetch_purchase_item_window_page(
+    base_url: str,
+    service_key: str,
+    query_window: dict[str, str],
+    page_no: int,
+    num_of_rows: int = 999,
+    timeout_seconds: int = 10,
+) -> dict[str, object]:
+    """Fetch one registered-at page from a purchase-item source operation."""
+
+    params = build_bid_notice_list_params(
+        service_key=service_key,
+        query_window=query_window,
+        page_no=page_no,
+        num_of_rows=num_of_rows,
+        inqry_div=InqryDiv.REGISTERED_AT,
+    )
+    return _fetch_nara_json(base_url, params, timeout_seconds)
+
+
 def build_industry_master_params(
     service_key: str,
     page_no: int,
@@ -394,6 +414,25 @@ def build_bid_notice_detail_params(
         "numOfRows": num_of_rows,
         "type": response_type,
     }
+
+
+def fetch_purchase_item_bid_notice_page(
+    base_url: str,
+    service_key: str,
+    bid_ntce_no: str,
+    page_no: int = 1,
+    num_of_rows: int = 999,
+    timeout_seconds: int = 10,
+) -> dict[str, object]:
+    """Fetch one direct purchase-item page for a bid notice number."""
+
+    params = build_bid_notice_detail_params(
+        service_key=service_key,
+        bid_ntce_no=bid_ntce_no,
+        page_no=page_no,
+        num_of_rows=num_of_rows,
+    )
+    return _fetch_nara_json(base_url, params, timeout_seconds)
 
 
 def fetch_license_limit_page(

@@ -61,6 +61,10 @@ build_collection_window
 
 Backend가 선정한 공고 target별로 나라장터 면허제한 단건 API를 호출하고 원문을 Backend에 전달한다. schedule과 params는 기존 target 수집 동작을 유지한다.
 
+### `nara_bid_notice_purchase_item_manual`
+
+Backend가 접수한 관리자 재수집 요청을 즉시 처리하는 schedule 없는 DAG다. Backend가 전달한 `requestId`와 `triggerGeneration`으로 요청을 선점한 뒤, 해당 물품·용역 공고의 구매품목 원문을 수집하고 성공 또는 최종 실패 결과를 Backend에 확정한다.
+
 ## 3. 로컬 설정 파일
 
 처음 세팅할 때는 예시 파일을 복사한다.
@@ -173,6 +177,7 @@ docker compose --env-file .env exec airflow-scheduler airflow dags list
 nara_bid_backfill_sync
 nara_bid_notice_enrichment_sync
 nara_bid_notice_license_limit_target_sync
+nara_bid_notice_purchase_item_manual
 ```
 
 제거된 `daily_nara_bid_sync`, `nara_bid_incremental_sync` 또는 이름이 변경된 `nara_bid_notice_license_limit_sync`가 UI나 CLI 목록에 잠깐 남을 수 있다. 실제 파일은 제거되었고, Airflow metadata DB의 serialized DAG 기록이 늦게 정리되는 경우다.
