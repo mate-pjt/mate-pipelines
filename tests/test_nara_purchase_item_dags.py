@@ -6,11 +6,34 @@ from unittest.mock import Mock, patch
 from airflow.dag_processing.dagbag import DagBag
 from airflow.sdk.exceptions import AirflowFailException
 from airflow.utils.state import TaskInstanceState
+from mate_pipelines.purchase_item import manual_runtime
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 DAG_FOLDER = Path(os.environ.get("MATE_PIPELINES_DAG_FOLDER", PROJECT_ROOT / "dags"))
 TOKEN = "11111111-2222-3333-4444-555555555555"
+
+MANUAL_TASK_UPSTREAMS = {
+    "resolve_request_id": set(),
+    "claim_manual_request": {"resolve_request_id"},
+    "collect_and_post_direct_pages": {"claim_manual_request"},
+    "wait_for_purchase_item_readiness": {
+        "claim_manual_request",
+        "collect_and_post_direct_pages",
+    },
+    "complete_manual_request": {
+        "claim_manual_request",
+        "wait_for_purchase_item_readiness",
+    },
+    "assert_manual_terminal_status": {"complete_manual_request"},
+    "finalize_manual_orchestration_failure": {
+        "claim_manual_request",
+        "collect_and_post_direct_pages",
+        "wait_for_purchase_item_readiness",
+        "complete_manual_request",
+        "assert_manual_terminal_status",
+    },
+}
 
 
 def load_dag(filename, dag_id):
@@ -42,6 +65,31 @@ class PurchaseItemDagShapeTests(unittest.TestCase):
         self.assertIsNone(self.manual.schedule)
         self.assertFalse(self.manual.catchup)
         self.assertEqual(self.manual.max_active_runs, 4)
+
+    def test_manual_task_graph_is_preserved_exactly(self):
+        self.assertEqual(set(self.manual.task_dict), set(MANUAL_TASK_UPSTREAMS))
+        for task_id, expected_upstreams in MANUAL_TASK_UPSTREAMS.items():
+            with self.subTest(task_id=task_id):
+                self.assertEqual(
+                    self.manual.task_dict[task_id].upstream_task_ids,
+                    expected_upstreams,
+                )
+
+    def test_manual_sensor_and_terminal_task_settings_are_preserved(self):
+        readiness = self.manual.task_dict["wait_for_purchase_item_readiness"]
+        self.assertEqual(task_setting(readiness, "mode"), "reschedule")
+        self.assertEqual(task_setting(readiness, "poke_interval"), 60)
+        self.assertEqual(task_setting(readiness, "timeout"), 1800)
+        self.assertFalse(task_setting(readiness, "soft_fail"))
+
+        for task_id in (
+            "assert_manual_terminal_status",
+            "finalize_manual_orchestration_failure",
+        ):
+            with self.subTest(task_id=task_id):
+                task = self.manual.task_dict[task_id]
+                self.assertEqual(task_setting(task, "retries"), 0)
+                self.assertFalse(task_setting(task, "do_xcom_push"))
 
     def test_purchase_item_branch_starts_after_bid_notice_complete_and_not_other_enrichments(self):
         tasks = self.main.task_dict
@@ -155,6 +203,141 @@ class PurchaseItemDagCallableTests(unittest.TestCase):
             "nara_bid_notice_purchase_item_manual.py",
             "nara_bid_notice_purchase_item_manual",
         )[1]
+
+    @staticmethod
+    def manual_claim(**overrides):
+        claim = {
+            "requestId": 7,
+            "claimed": True,
+            "collectionRunId": 101,
+            "collectionMode": "MANUAL_REPAIR",
+            "collectionTargetId": 9,
+            "bidNoticeId": 55,
+            "bidNtceNo": "20260807001",
+            "bidNtceOrd": "00",
+            "businessType": "GOODS",
+            "sourceOperation": "getBidPblancListInfoThngPurchsObjPrdct",
+            "directRequestKey": "backend-seed",
+            "processingToken": TOKEN,
+            "triggerGeneration": 3,
+        }
+        claim.update(overrides)
+        return claim
+
+    def test_manual_conf_rejects_missing_non_integer_boolean_and_non_positive_ids(self):
+        invalid_confs = (
+            None,
+            {},
+            {"requestId": 7},
+            {"requestId": True, "triggerGeneration": 3},
+            {"requestId": 7, "triggerGeneration": False},
+            {"requestId": 0, "triggerGeneration": 3},
+            {"requestId": 7, "triggerGeneration": -1},
+            {"requestId": "7", "triggerGeneration": 3},
+        )
+        for conf in invalid_confs:
+            with self.subTest(conf=conf), self.assertRaises(AirflowFailException):
+                manual_runtime.resolve_manual_request_conf(conf)
+
+        self.assertEqual(
+            manual_runtime.resolve_manual_request_conf(
+                {"requestId": 7, "triggerGeneration": 3}
+            ),
+            {"requestId": 7, "triggerGeneration": 3},
+        )
+
+    def test_manual_unclaimed_request_is_a_no_op_through_runtime_boundaries(self):
+        claim = {"requestId": 7, "claimed": False, "triggerGeneration": 3}
+        sync = Mock()
+        readiness = Mock()
+        failure = Mock()
+        with patch.object(
+            manual_runtime,
+            "sync_unresolved_purchase_item_target",
+            sync,
+        ), patch.object(
+            manual_runtime,
+            "fetch_purchase_item_readiness",
+            readiness,
+        ), patch.object(
+            manual_runtime,
+            "fail_purchase_item_manual_request",
+            failure,
+        ):
+            manual_runtime.collect_and_post_direct_pages(claim)
+            self.assertTrue(manual_runtime.is_purchase_item_ready(claim))
+            self.assertEqual(
+                manual_runtime.complete_manual_request(claim),
+                {"requestId": 7, "status": "NOT_CLAIMED"},
+            )
+            manual_runtime.finalize_manual_orchestration_failure(
+                required_tasks_succeeded=False,
+                claim_context=claim,
+                terminal_result=None,
+            )
+
+        sync.assert_not_called()
+        readiness.assert_not_called()
+        failure.assert_not_called()
+
+    def test_manual_claim_rejects_source_operation_mismatch_before_collection(self):
+        mismatched = self.manual_claim(sourceOperation="unexpectedOperation")
+        with patch.object(
+            manual_runtime,
+            "claim_purchase_item_manual_request",
+            Mock(return_value=mismatched),
+        ), patch.object(
+            manual_runtime,
+            "execute_remote_call",
+            lambda **kwargs: kwargs["action"](),
+        ):
+            with self.assertRaises(AirflowFailException):
+                manual_runtime.claim_manual_request(
+                    {"requestId": 7, "triggerGeneration": 3}
+                )
+
+    def test_manual_readiness_distinguishes_wait_ready_and_terminal_failures(self):
+        claim = self.manual_claim()
+        base = {
+            "pendingPayloadCount": 0,
+            "failedPayloadCount": 0,
+            "readyToComplete": False,
+            "targetSummary": {"missingTargetCount": 0},
+        }
+
+        def invoke(payload):
+            with patch.object(
+                manual_runtime,
+                "fetch_purchase_item_readiness",
+                Mock(return_value=payload),
+            ), patch.object(
+                manual_runtime,
+                "execute_remote_call",
+                lambda **kwargs: kwargs["action"](),
+            ):
+                return manual_runtime.is_purchase_item_ready(claim)
+
+        self.assertFalse(invoke({**base, "pendingPayloadCount": 1}))
+        self.assertTrue(invoke({**base, "readyToComplete": True}))
+        for payload in (
+            {**base, "failedPayloadCount": 1},
+            {**base, "targetSummary": {"missingTargetCount": 1}},
+            base,
+        ):
+            with self.subTest(payload=payload), self.assertRaises(
+                AirflowFailException
+            ):
+                invoke(payload)
+
+    def test_manual_terminal_status_accepts_only_noop_or_success_contracts(self):
+        for status in ("NOT_CLAIMED", "SUCCEEDED", "NO_DATA"):
+            with self.subTest(status=status):
+                manual_runtime.assert_manual_terminal_status({"status": status})
+        for status in ("FAILED", "PROCESSING", None):
+            with self.subTest(status=status), self.assertRaises(
+                AirflowFailException
+            ):
+                manual_runtime.assert_manual_terminal_status({"status": status})
 
     def test_window_and_final_readiness_apply_distinct_contracts(self):
         window = self.main.task_dict[
@@ -272,36 +455,27 @@ class PurchaseItemDagCallableTests(unittest.TestCase):
         collect_callable = self.manual.task_dict[
             "collect_and_post_direct_pages"
         ].python_callable
-        complete_callable = self.manual.task_dict["complete_manual_request"].python_callable
-        claim = {
-            "requestId": 7,
-            "claimed": True,
-            "collectionRunId": 101,
-            "collectionMode": "MANUAL_REPAIR",
-            "collectionTargetId": 9,
-            "bidNoticeId": 55,
-            "bidNtceNo": "20260807001",
-            "bidNtceOrd": "00",
-            "businessType": "GOODS",
-            "sourceOperation": "getBidPblancListInfoThngPurchsObjPrdct",
-            "directRequestKey": "backend-seed",
-            "processingToken": TOKEN,
-            "triggerGeneration": 3,
-        }
-        with patch.dict(
-            claim_callable.__globals__,
-            {
-                "claim_purchase_item_manual_request": Mock(return_value=claim),
-                "execute_remote_call": lambda **kwargs: kwargs["action"](),
-            },
+        complete_callable = self.manual.task_dict[
+            "complete_manual_request"
+        ].python_callable
+        claim = self.manual_claim()
+        with patch.object(
+            manual_runtime,
+            "claim_purchase_item_manual_request",
+            Mock(return_value=claim),
+        ), patch.object(
+            manual_runtime,
+            "execute_remote_call",
+            lambda **kwargs: kwargs["action"](),
         ):
             claimed = claim_callable({"requestId": 7, "triggerGeneration": 3})
         self.assertEqual(claimed["processingToken"], TOKEN)
 
         sync = Mock()
-        with patch.dict(
-            collect_callable.__globals__,
-            {"sync_unresolved_purchase_item_target": sync},
+        with patch.object(
+            manual_runtime,
+            "sync_unresolved_purchase_item_target",
+            sync,
         ):
             collect_callable(claimed)
         self.assertEqual(sync.call_args.kwargs["manual_processing_token"], TOKEN)
@@ -309,12 +483,14 @@ class PurchaseItemDagCallableTests(unittest.TestCase):
         backend_complete = Mock(
             return_value={"status": "SUCCEEDED", "operationStatus": "COMPLETED"}
         )
-        with patch.dict(
-            complete_callable.__globals__,
-            {
-                "complete_purchase_item_manual_request": backend_complete,
-                "execute_remote_call": lambda **kwargs: kwargs["action"](),
-            },
+        with patch.object(
+            manual_runtime,
+            "complete_purchase_item_manual_request",
+            backend_complete,
+        ), patch.object(
+            manual_runtime,
+            "execute_remote_call",
+            lambda **kwargs: kwargs["action"](),
         ):
             complete_callable(claimed)
         self.assertEqual(
@@ -349,10 +525,18 @@ class PurchaseItemDagCallableTests(unittest.TestCase):
         with patch.dict(
             callable_.__globals__,
             {
-                "get_current_context": Mock(return_value={"task_instance": task_instance}),
-                "fail_purchase_item_manual_request": backend_fail,
-                "execute_remote_call": lambda **kwargs: kwargs["action"](),
+                "get_current_context": Mock(
+                    return_value={"task_instance": task_instance}
+                )
             },
+        ), patch.object(
+            manual_runtime,
+            "fail_purchase_item_manual_request",
+            backend_fail,
+        ), patch.object(
+            manual_runtime,
+            "execute_remote_call",
+            lambda **kwargs: kwargs["action"](),
         ):
             callable_()
         self.assertEqual(
@@ -363,14 +547,99 @@ class PurchaseItemDagCallableTests(unittest.TestCase):
         with patch.dict(
             callable_.__globals__,
             {
-                "get_current_context": Mock(return_value={"task_instance": task_instance}),
-                "execute_remote_call": Mock(side_effect=unexpected),
-                "is_purchase_item_manual_ownership_conflict": Mock(return_value=False),
+                "get_current_context": Mock(
+                    return_value={"task_instance": task_instance}
+                )
             },
+        ), patch.object(
+            manual_runtime,
+            "execute_remote_call",
+            Mock(side_effect=unexpected),
+        ), patch.object(
+            manual_runtime,
+            "is_purchase_item_manual_ownership_conflict",
+            Mock(return_value=False),
         ):
             with self.assertRaises(RuntimeError) as raised:
                 callable_()
         self.assertIs(raised.exception, unexpected)
+
+        with patch.dict(
+            callable_.__globals__,
+            {
+                "get_current_context": Mock(
+                    return_value={"task_instance": task_instance}
+                )
+            },
+        ), patch.object(
+            manual_runtime,
+            "execute_remote_call",
+            Mock(side_effect=unexpected),
+        ), patch.object(
+            manual_runtime,
+            "is_purchase_item_manual_ownership_conflict",
+            Mock(return_value=True),
+        ), patch.object(
+            manual_runtime,
+            "log_pipeline_event",
+        ) as ownership_log:
+            callable_()
+        ownership_log.assert_called_once()
+
+    def test_manual_flow_finalizer_passes_exact_task_state_authority_to_runtime(self):
+        callable_ = self.manual.task_dict[
+            "finalize_manual_orchestration_failure"
+        ].python_callable
+        terminal_ids = {
+            "wait_for_purchase_item_readiness",
+            "complete_manual_request",
+            "assert_manual_terminal_status",
+        }
+        for states, expected_succeeded in (
+            (
+                {task_id: TaskInstanceState.SUCCESS for task_id in terminal_ids},
+                True,
+            ),
+            (
+                {
+                    "wait_for_purchase_item_readiness": TaskInstanceState.SUCCESS,
+                    "complete_manual_request": TaskInstanceState.SUCCESS,
+                },
+                False,
+            ),
+            (
+                {
+                    **{
+                        task_id: TaskInstanceState.SUCCESS
+                        for task_id in terminal_ids
+                    },
+                    "assert_manual_terminal_status": TaskInstanceState.FAILED,
+                },
+                False,
+            ),
+        ):
+            task_instance = Mock(dag_id=self.manual.dag_id, run_id="run-1")
+            task_instance.get_task_states.return_value = {"run-1": states}
+            task_instance.xcom_pull.side_effect = lambda task_ids: (
+                self.manual_claim()
+                if task_ids == "claim_manual_request"
+                else None
+            )
+            runtime_finalizer = Mock()
+            with self.subTest(states=states), patch.dict(
+                callable_.__globals__,
+                {
+                    "get_current_context": Mock(
+                        return_value={"task_instance": task_instance}
+                    ),
+                    "finalize_manual_orchestration_failure": runtime_finalizer,
+                },
+            ):
+                callable_()
+            self.assertEqual(
+                runtime_finalizer.call_args.kwargs["required_tasks_succeeded"],
+                expected_succeeded,
+            )
 
 
 if __name__ == "__main__":
