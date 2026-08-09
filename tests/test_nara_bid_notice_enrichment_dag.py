@@ -1,3 +1,4 @@
+import ast
 import os
 from datetime import timedelta
 from pathlib import Path
@@ -8,6 +9,14 @@ import pendulum
 from airflow.dag_processing.dagbag import DagBag
 from airflow.sdk.exceptions import AirflowFailException
 from mate_pipelines.backend.client import BackendCollectionRunError
+from mate_pipelines.bid_notice_enrichment import (
+    bid_notice_runtime,
+    license_limit_runtime,
+    participation_region_runtime,
+)
+from mate_pipelines.bid_notice_enrichment.source_payload_runtime import (
+    source_payload_log_context,
+)
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
@@ -50,6 +59,43 @@ def grouped_task_id(group_id, task_suffix):
     return f"{group_id}.{task_suffix}"
 
 
+def imported_modules(path):
+    tree = ast.parse(path.read_text())
+    modules = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom) and node.module:
+            modules.add(node.module)
+        elif isinstance(node, ast.Import):
+            modules.update(alias.name for alias in node.names)
+    return modules
+
+
+def dag_structure_signature(dag):
+    operator_attributes = (
+        "trigger_rule",
+        "pool",
+        "retries",
+        "retry_delay",
+        "retry_exponential_backoff",
+        "max_retry_delay",
+        "priority_weight",
+        "execution_timeout",
+        "do_xcom_push",
+    )
+    return {
+        task_id: {
+            "operator_type": type(task).__name__,
+            "upstream": sorted(task.upstream_task_ids),
+            "downstream": sorted(task.downstream_task_ids),
+            "settings": {
+                attribute: repr(getattr(task, attribute, None))
+                for attribute in operator_attributes
+            },
+        }
+        for task_id, task in sorted(dag.task_dict.items())
+    }
+
+
 class NaraBidNoticeEnrichmentDagTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -62,6 +108,55 @@ class NaraBidNoticeEnrichmentDagTests(unittest.TestCase):
     def test_enrichment_dag_imports_without_errors(self):
         self.assertEqual(self.dagbag.import_errors, {})
         self.assertIsNotNone(self.dag)
+
+    def test_repeated_parse_produces_the_same_dag_structure(self):
+        dag_path = DAG_FOLDER / "nara_bid_notice_enrichment_sync.py"
+        first_bag = DagBag(dag_folder=str(dag_path), include_examples=False)
+        second_bag = DagBag(dag_folder=str(dag_path), include_examples=False)
+
+        self.assertEqual(first_bag.import_errors, {})
+        self.assertEqual(second_bag.import_errors, {})
+        self.assertEqual(
+            dag_structure_signature(
+                first_bag.get_dag("nara_bid_notice_enrichment_sync")
+            ),
+            dag_structure_signature(
+                second_bag.get_dag("nara_bid_notice_enrichment_sync")
+            ),
+        )
+
+    def test_dag_and_page_lifecycle_keep_the_approved_import_boundaries(self):
+        dag_imports = imported_modules(
+            DAG_FOLDER / "nara_bid_notice_enrichment_sync.py"
+        )
+        direct_mate_imports = {
+            module for module in dag_imports if module.startswith("mate_pipelines.")
+        }
+        self.assertTrue(
+            all(
+                module.startswith("mate_pipelines.bid_notice_enrichment.")
+                for module in direct_mate_imports
+            )
+        )
+
+        page_lifecycle_imports = imported_modules(
+            PROJECT_ROOT
+            / "plugins"
+            / "mate_pipelines"
+            / "bid_notice_enrichment"
+            / "page_lifecycle.py"
+        )
+        airflow_imports = {
+            module
+            for module in page_lifecycle_imports
+            if module == "airflow" or module.startswith("airflow.")
+        }
+        self.assertTrue(
+            all(
+                module == "airflow.sdk" or module.startswith("airflow.sdk.")
+                for module in airflow_imports
+            )
+        )
 
     def test_enrichment_dag_metadata(self):
         self.assertEqual(self.dag.dag_id, "nara_bid_notice_enrichment_sync")
@@ -644,10 +739,7 @@ class NaraBidNoticeEnrichmentTaskCallableTests(unittest.TestCase):
         self.assertEqual(goods_pages, [])
 
     def test_bid_notice_collection_log_context_includes_business_and_query(self):
-        task_callable = self.task_callable(
-            "collect_service_bid_notices.sync_changed_first_page"
-        )
-        collect_page = task_callable.__globals__["collect_bid_notice_page"]
+        collect_page = bid_notice_runtime.collect_bid_notice_page
         execute_remote_call = Mock(return_value=self.source_payload())
         collection_plan = {
             "queryWindow": {"collectionMode": "INCREMENTAL"},
@@ -673,10 +765,6 @@ class NaraBidNoticeEnrichmentTaskCallableTests(unittest.TestCase):
         self.assertNotIn("payloadJson", context.to_log_extra())
 
     def test_each_business_uses_its_own_url_and_source_operation(self):
-        task_callable = self.task_callable(
-            "collect_construction_bid_notices.sync_registered_first_page"
-        )
-        collect_page = task_callable.__globals__["collect_bid_notice_page"]
         collect_payload = Mock(return_value=self.source_payload())
         expected = (
             (
@@ -707,22 +795,31 @@ class NaraBidNoticeEnrichmentTaskCallableTests(unittest.TestCase):
                 "collectionOperation": "BID_NOTICE_LIST",
             }
             get_env = Mock(return_value=f"https://nara.test/{business_type.lower()}")
-            with self.subTest(business_type=business_type), patch.dict(
-                collect_page.__globals__,
-                {
-                    "collect_bid_notice_source_payload": collect_payload,
-                    "execute_remote_call": self.execute_action,
-                    "get_env": get_env,
-                },
+            with (
+                self.subTest(business_type=business_type),
+                patch.object(
+                    bid_notice_runtime,
+                    "collect_bid_notice_page_source_payload",
+                    collect_payload,
+                ),
+                patch.object(
+                    bid_notice_runtime,
+                    "execute_remote_call",
+                    side_effect=self.execute_action,
+                ),
+                patch.object(bid_notice_runtime, "get_env", get_env),
+                patch.object(
+                    bid_notice_runtime,
+                    "get_required_env",
+                    return_value="service-key",
+                ),
             ):
-                result = collect_page(collection_plan)
+                result = bid_notice_runtime.collect_bid_notice_page(collection_plan)
 
             self.assertEqual(result, self.source_payload())
             self.assertEqual(get_env.call_args.args[0], env_name)
-            self.assertEqual(
-                collect_payload.call_args.kwargs["source_operation"],
-                source_operation,
-            )
+            source_config = collect_payload.call_args.kwargs["source_config"]
+            self.assertEqual(source_config.source_operation, source_operation)
             self.assertEqual(
                 collect_payload.call_args.kwargs["nara_base_url"],
                 f"https://nara.test/{business_type.lower()}",
@@ -730,14 +827,9 @@ class NaraBidNoticeEnrichmentTaskCallableTests(unittest.TestCase):
             collect_payload.reset_mock()
 
     def test_backend_payload_log_context_preserves_both_query_types(self):
-        task_callable = self.task_callable(
-            "collect_construction_bid_notices.sync_registered_first_page"
-        )
-        build_context = task_callable.__globals__["_source_payload_log_context"]
-
         for inqry_div, expected_query_type in (("1", "REGISTERED_AT"), ("3", "CHANGED_AT")):
             with self.subTest(inqry_div=inqry_div):
-                context = build_context(
+                context = source_payload_log_context(
                     {
                         "collectionRunId": 101,
                         "requestKey": f"request-{inqry_div}",
@@ -774,6 +866,14 @@ class NaraBidNoticeEnrichmentTaskCallableTests(unittest.TestCase):
             plan["businessType"] = "CONSTRUCTION"
         return plan
 
+    @staticmethod
+    def page_runtime_globals(task_id):
+        if task_id.startswith("collect_"):
+            return bid_notice_runtime.__dict__
+        if "license_limit" in task_id:
+            return license_limit_runtime.__dict__
+        return participation_region_runtime.__dict__
+
     def test_first_page_syncs_return_only_small_pagination_control_data(self):
         cases = (
             (
@@ -809,7 +909,7 @@ class NaraBidNoticeEnrichmentTaskCallableTests(unittest.TestCase):
                 post_payload = Mock(return_value={"accepted": True, "duplicate": False})
 
                 with patch.dict(
-                    task_callable.__globals__,
+                    self.page_runtime_globals(task_id),
                     {
                         collect_name: collect_page,
                         "_post_source_payload": post_payload,
@@ -864,7 +964,7 @@ class NaraBidNoticeEnrichmentTaskCallableTests(unittest.TestCase):
                 post_payload = Mock(return_value={"accepted": True})
 
                 with patch.dict(
-                    task_callable.__globals__,
+                    self.page_runtime_globals(task_id),
                     {
                         collect_name: Mock(return_value=source_payload),
                         "_post_source_payload": post_payload,
@@ -895,7 +995,7 @@ class NaraBidNoticeEnrichmentTaskCallableTests(unittest.TestCase):
                 }
 
                 with self.subTest(task_id=task_id), patch.dict(
-                    task_callable.__globals__,
+                    self.page_runtime_globals(task_id),
                     {
                         "collect_bid_notice_page": Mock(
                             return_value=no_data_payload
@@ -935,7 +1035,7 @@ class NaraBidNoticeEnrichmentTaskCallableTests(unittest.TestCase):
                 task_callable = self.task_callable(task_id)
                 post_payload = Mock()
                 with patch.dict(
-                    task_callable.__globals__,
+                    self.page_runtime_globals(task_id),
                     {
                         collect_name: Mock(side_effect=RuntimeError("nara unavailable")),
                         "_post_source_payload": post_payload,
@@ -969,7 +1069,7 @@ class NaraBidNoticeEnrichmentTaskCallableTests(unittest.TestCase):
                     task_callable = self.task_callable(task_id)
                     post_payload = Mock()
                     with patch.dict(
-                        task_callable.__globals__,
+                        self.page_runtime_globals(task_id),
                         {
                             collect_name: Mock(return_value=payload),
                             "_post_source_payload": post_payload,
@@ -1014,7 +1114,7 @@ class NaraBidNoticeEnrichmentTaskCallableTests(unittest.TestCase):
                 source_payload = {"payloadJson": {"unexpected": {}}}
                 post_payload = Mock(return_value={"accepted": True})
                 with patch.dict(
-                    task_callable.__globals__,
+                    self.page_runtime_globals(task_id),
                     {
                         collect_name: Mock(return_value=source_payload),
                         "_post_source_payload": post_payload,
@@ -1056,7 +1156,7 @@ class NaraBidNoticeEnrichmentTaskCallableTests(unittest.TestCase):
             with self.subTest(task_id=task_id):
                 task_callable = self.task_callable(task_id)
                 with patch.dict(
-                    task_callable.__globals__,
+                    self.page_runtime_globals(task_id),
                     {
                         collect_name: Mock(return_value=self.source_payload()),
                         "_post_source_payload": Mock(
@@ -1094,7 +1194,7 @@ class NaraBidNoticeEnrichmentTaskCallableTests(unittest.TestCase):
                     source_payload = self.source_payload(invalid_total_count)
                     post_payload = Mock(return_value={"accepted": True})
                     with patch.dict(
-                        task_callable.__globals__,
+                        self.page_runtime_globals(task_id),
                         {
                             collect_name: Mock(return_value=source_payload),
                             "_post_source_payload": post_payload,
@@ -1127,7 +1227,7 @@ class NaraBidNoticeEnrichmentTaskCallableTests(unittest.TestCase):
                 task_callable = self.task_callable(task_id)
                 backend_error = RuntimeError("backend unavailable")
                 with patch.dict(
-                    task_callable.__globals__,
+                    self.page_runtime_globals(task_id),
                     {
                         collect_name: Mock(return_value=self.source_payload(None)),
                         "_post_source_payload": Mock(side_effect=backend_error),
@@ -1165,7 +1265,7 @@ class NaraBidNoticeEnrichmentTaskCallableTests(unittest.TestCase):
                 )
 
                 with patch.dict(
-                    task_callable.__globals__,
+                    self.page_runtime_globals(task_id),
                     {
                         collect_name: collect_page,
                         "_post_source_payload": post_payload,
@@ -1485,8 +1585,9 @@ class NaraBidNoticeEnrichmentTaskCallableTests(unittest.TestCase):
         clear=True,
     )
     def test_collect_participation_region_page_uses_runtime_config(self):
-        task_callable = self.task_callable("sync_first_participation_region_page")
-        collect_page = task_callable.__globals__["collect_participation_region_window_page"]
+        collect_page = (
+            participation_region_runtime.collect_participation_region_window_page
+        )
         collect_payload = Mock(return_value=self.source_payload())
         collection_plan = {
             "queryWindow": {"inqryBgnDt": "202607180000", "inqryEndDt": "202607180029"},
@@ -1596,7 +1697,7 @@ class NaraBidNoticeEnrichmentTaskCallableTests(unittest.TestCase):
         complete_operation = Mock(return_value={"operation": "PARTICIPATION_REGION"})
 
         with patch.dict(
-            task_callable.__globals__,
+            participation_region_runtime.__dict__,
             {
                 "complete_collection_operation": complete_operation,
                 "execute_remote_call": self.execute_action,
@@ -1620,7 +1721,10 @@ class NaraBidNoticeEnrichmentTaskCallableTests(unittest.TestCase):
         task_callable = self.task_callable("complete_bid_notice_list_operation")
         complete_operation = Mock(return_value={"operation": "BID_NOTICE_LIST"})
 
-        with patch.dict(task_callable.__globals__, {"complete_collection_operation": complete_operation}):
+        with patch.dict(
+            bid_notice_runtime.__dict__,
+            {"complete_collection_operation": complete_operation},
+        ):
             result = task_callable({"collectionRunId": 101})
 
         self.assertEqual(result, {"operation": "BID_NOTICE_LIST"})
