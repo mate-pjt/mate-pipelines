@@ -1,468 +1,440 @@
-# MAT-82 면허제한 대상 DAG 구조 리팩토링
+# MAT-84 업종 마스터 DAG 구조 리팩토링
 
 ```yaml
-active_track: MAT-82-license-limit-target-dag-refactor
-linear_issue: MAT-82
+active_track: MAT-84-industry-master-dag-refactor
+linear_issue: MAT-84
 repository: mate-pipelines
 workflow: design
 status: approved
 readiness: ready
 approved_scope:
-  - license-limit-target-dag-entry
-  - license-limit-target-flow
-  - license-limit-target-runtime
+  - industry-master-dag-entry
+  - industry-master-sync-flow
+  - industry-master-sync-runtime
 ```
 
 ## 0. 승인된 결정
 
-`nara_bid_notice_license_limit_target_sync`의 실행 동작은 바꾸지 않고, 현재 하나의
-307줄 DAG 파일에 섞여 있는 다음 책임을 면허제한 기능 패키지로 재배치한다.
+`nara_industry_master_sync`의 수집 동작과 외부 계약은 바꾸지 않고, 현재 243줄
+DAG 파일에 함께 들어 있는 다음 책임을 업종 마스터 기능 패키지로 재배치한다.
 
 ```text
 DAG metadata와 최상위 graph 조립
 Airflow task와 dynamic task mapping
-DAG Run params 해석
-환경 설정과 Backend 대상 조회
-나라장터 면허제한 단건 page 수집
-Backend 원문 전달과 결과 로그
-공고별 remaining page 계산
+DAG Run params 및 logical date 해석
+나라장터 업종 마스터 page 수집
+Backend 원문 전달
+환경 설정 조회와 안전한 결과 로그
 ```
 
-이 DAG는 Backend가 이미 저장한 공고 중 보충이 필요한 대상을 조회한 뒤, 공고별
-면허제한 API를 호출하는 scheduled target 수집이다. `requestId + triggerGeneration`
-claim과 `processingToken` fencing을 사용하는 정식 repair 요청 처리기는 아니다.
-따라서 MAT-28/MAT-29에서 다룰 claim/token 기반 repair 계약을 이번 구조
-리팩토링에 섞지 않는다.
+이 작업은 동작 보존형 구조 리팩토링이다. 사용자가 보존할 계약과 비목표를
+명시적으로 확정했고, 현재 코드와 관련 테스트 및 MAT-19를 대조한 결과 별도의
+정책 결정이 필요한 충돌은 없다. 따라서 추가 인터뷰 없이 이 계획을 승인 및 구현
+준비 상태로 확정한다.
 
-MAT-79의 `bid_notice_enrichment` 구조는 DAG entry, flow, runtime의 책임 경계를
-판단하는 참고 사례로 사용한다. 다만 MAT-79는 `collectionRun`과 Window page
-생명주기를 소유하고, 이번 target DAG는 Backend가 선택한 여러 공고를 동적
-매핑한다. 서로 다른 수명주기를 범용 factory나 공통 page lifecycle로 강제 통합하지
-않는다.
-
-사용자는 동작 보존형 구조 리팩토링의 세부 판단을 설계 에이전트에게 위임했다.
-현재 코드와 관련 테스트를 대조한 결과 정책 변경이 필요한 충돌은 없으므로 이
-계획을 승인·구현 준비 상태로 확정한다.
+현재 DAG는 이미 매일 한 번 업종 마스터 snapshot page를 수집한다. 그러나
+MAT-19가 요구하는 전체 수집 성공 확인, 신규·변경 감지, 누락 업종 비활성화와 결과
+요약 정책까지 구현한 것은 아니다. 이번 리팩토링은 현재 일일 수집을 그대로 옮길
+뿐이며 MAT-19를 완료하거나 그 정책을 선반영하지 않는다.
 
 ## 1. 목적과 비목표
 
 ### 1.1 목적
 
-- `dags/nara_bid_notice_license_limit_target_sync.py`에는 DAG ID, 설명, 시작일,
-  schedule, catchup, default args, params, tags와 최상위 flow 호출만 남긴다.
+- `dags/nara_industry_master_sync.py`에는 DAG ID, 설명, 시작일, schedule,
+  catchup, default args, params, tags와 최상위 flow 호출만 남긴다.
 - Airflow `@task`, dynamic mapping과 dependency는
-  `license_limit/target_flow.py`가 소유한다.
-- DAG Run params 검증, 환경 설정 조회, URL 조립, Backend 대상 조회, 나라장터
-  호출, Backend 원문 전달과 결과 로그는 `license_limit/target_runtime.py`가
-  소유한다.
-- 나라장터 request/response와 원문 envelope 계약은 기존
-  `nara/license_limit_payloads.py`에 유지한다.
+  `industry_master/sync_flow.py`가 소유한다.
+- params 정규화, logical date 처리, 환경 설정 조회, 나라장터 호출, Backend 원문
+  전달과 결과 로그는 `industry_master/sync_runtime.py`가 소유한다.
+- 나라장터 request/response 및 원문 envelope 계약은 기존
+  `nara/industry_payloads.py`에 유지한다.
 - Backend HTTP request/response 검증은 기존 `backend/client.py`에 유지한다.
-- 기존 DAG metadata, 8개 Task ID, 8개 dependency edge, 동적 매핑 단위,
-  XCom shape, retry, pool, priority와 실패 전파 계약을 보존한다.
-- DAG parse 시 network, DB, 파일 다운로드, secret 조회나 입력값 기반 외부 작업을
+- 기존 DAG metadata, 6개 Task ID, 6개 dependency, mapping 단위, XCom shape,
+  retry, pool, priority, 빈 pagination과 실패 전파 계약을 보존한다.
+- DAG parse 시 network, DB, 파일 다운로드, secret 조회 또는 runtime 환경값 검증을
   수행하지 않는다.
 
 ### 1.2 비목표
 
+- MAT-19의 변경 감지, 비활성화, 전체 snapshot 확정 및 결과 요약 정책 구현
 - Backend API, DB schema, request/response body 또는 상태 전이 변경
-- `collectionRun`, readiness Sensor 또는 operation complete 도입
-- MAT-28/MAT-29의 repair request claim, generation, processing token fencing 구현
-- 관리자 즉시 재수집 또는 수동 trigger 전용 DAG로 변경
-- schedule, catchup, 동시 실행 수, params, timeout, retry, pool 또는 priority 변경
-- target 선정 조건, 공고별 pagination 또는 나라장터 endpoint 변경
-- XCom에서 원문 JSON 제거 또는 fetch와 Backend 전달을 하나의 Task로 통합
-- 구조화 로그 event code나 공통 `execute_remote_call()` 경계 도입
-- MAT-79 Window 흐름, 구매품목, 기초금액과 범용 registry/factory로 통합
-- 신규 기능, 성능 정책, 운영 알림, backfill 또는 문서 정책 변경
+- 나라장터 endpoint, page 계산, snapshot date 의미 또는 request key 변경
+- schedule, catchup, params, retry, timeout, pool, priority 또는 concurrency 변경
+- readiness Sensor, collection complete API, Collection Run 또는 별도 finalizer 도입
+- 원문 JSON의 XCom 제거 또는 수집과 Backend 전달 Task 통합
+- 기존 일반 logger를 구조화 logging helper로 교체하거나 오류 분류를 변경
+- 다른 수집 기능과 공통 registry, 설정 객체 또는 범용 flow factory 도입
+- 신규 기능, 성능 정책, 운영 알림, 실질적인 과거 시점 backfill 구현
 
-## 2. 현재 구조와 실행 계약
+## 2. 현재 실행 계약
 
 ### 2.1 현재 책임 혼합
 
-현재 `dags/nara_bid_notice_license_limit_target_sync.py`는 다음을 모두 직접
-소유한다.
+현재 `dags/nara_industry_master_sync.py`는 다음을 모두 직접 소유한다.
 
 - DAG metadata와 params
-- 문자열, boolean, 양의 정수 param 변환
-- Backend target endpoint와 ingest endpoint 조립
-- Backend 대상 조회
-- target별 첫 page plan 생성
-- 나라장터 공고번호별 면허제한 page 수집
-- Backend 원문 전달과 결과 로그
-- 첫 page 결과를 기반으로 remaining page plan 생성
-- 두 단계 dynamic task mapping과 dependency
+- snapshot date, page number와 page size 정규화
+- 첫 page 및 remaining page Task 정의
+- 첫 page 결과를 이용한 remaining page 계획 생성
+- 나라장터 URL, service key와 timeout 환경 설정 조회
+- Backend ingest endpoint, 인증 token과 timeout 환경 설정 조회
+- Backend 전달 결과의 page/item/status/duplicate 로그
+- dynamic mapping과 dependency 조립
 
 저수준 외부 계약은 이미 다음 파일에 분리되어 있다.
 
 ```text
 backend/client.py
-nara/license_limit_payloads.py
+nara/client.py
+nara/industry_payloads.py
+nara/keys.py
 nara/airflow_config.py
 runtime_config.py
 ```
 
-이번 작업은 이 코드를 복제하지 않고 DAG에 남은 orchestration과 runtime 책임만
+이번 작업은 이 책임을 복제하지 않고 DAG에 남은 orchestration과 task runtime만
 이동한다.
 
 ### 2.2 현재 topology
 
 ```text
-build_license_limit_collection_plan
-  -> fetch_license_limit_collection_targets
-  -> build_license_limit_target_plans
+build_industry_collection_plan
+  -> collect_first_industry_master_page
+  -> build_remaining_industry_page_plans
 
-fetch_license_limit_collection_targets
-  -> build_license_limit_target_plans
+collect_first_industry_master_page
+  -> post_first_industry_source_payload_to_backend
+  -> build_remaining_industry_page_plans
 
-build_license_limit_target_plans
-  -> collect_first_license_limit_source_payload.expand(target_plan)
-
-collect_first_license_limit_source_payload
-  -> post_first_license_limit_source_payload_to_backend.expand(source_payload)
-  -> build_remaining_license_limit_page_plans
-
-build_remaining_license_limit_page_plans
-  -> collect_remaining_license_limit_source_payload.expand(target_plan)
-      -> post_remaining_license_limit_source_payload_to_backend.expand(source_payload)
+build_remaining_industry_page_plans
+  -> collect_remaining_industry_master_page.expand(collection_plan)
+      -> post_remaining_industry_source_payload_to_backend.expand(source_payload)
 ```
 
-Task 수는 8개이고 dependency edge는 8개다. TaskGroup과 Sensor는 없다.
+Task 수는 6개이고 dependency edge는 6개다. TaskGroup, Sensor, branch와 explicit
+join은 없다.
 
-첫 page Backend 전달과 remaining page plan 생성은 서로를 기다리지 않고 같은 첫
-page 수집 결과에서 갈라진다. 따라서 첫 page 전달 실패가 remaining page 계획을
-직접 차단하지는 않지만 DagRun 전체는 실패한다. 이번 리팩토링에서 이 dependency를
-직렬화하거나 합치지 않는다.
+`build_remaining_industry_page_plans`는 collection plan과 첫 page 원문을 모두
+입력으로 받기 때문에 두 upstream dependency를 가진다. 첫 page Backend 전달과
+remaining page 계획 생성은 같은 첫 page 원문에서 갈라져 서로를 기다리지 않는다.
+따라서 첫 page Backend 전달 실패가 remaining page 수집을 직접 차단하지는 않지만
+DagRun 전체는 실패한다. 이번 리팩토링에서 이를 직렬화하거나 합치지 않는다.
 
-### 2.3 빈 대상과 실패 전파
+### 2.3 빈 pagination
 
-Backend가 빈 target 목록을 반환하면 첫 page mapped Task가 0개로 확장되고,
-remaining page 목록도 비어 후속 mapped Task가 생성되지 않는다. 이 실행은 수집할
-대상이 없는 정상 실행으로 종료된다. 별도 skip/branch Task를 추가하지 않는다.
+첫 page의 `totalCount`가 0이거나 현재 시작 page 뒤에 남은 page가 없으면 remaining
+page plan은 빈 목록이다. Airflow dynamic mapping은 mapped Task instance를 만들지
+않고 정상적으로 종료한다. 이를 별도 branch, skip 또는 dummy Task로 바꾸지 않는다.
+
+### 2.4 실패 전파
 
 모든 dependency는 현재 기본 `all_success` 의미를 유지한다.
 
-- plan 또는 target 조회 실패: 이후 target 수집이 시작되지 않음
-- 특정 mapped 나라장터 호출 실패: 해당 mapped 인스턴스와 DagRun 실패
-- Backend 원문 전달 실패: 해당 mapped 인스턴스와 DagRun 실패
-- 나머지 page 계산 실패: remaining page 경로 실패
-- 성공한 다른 mapped 인스턴스의 원문은 Backend 멱등 계약에 따라 보존됨
+- collection plan 생성 실패: 나라장터 수집과 page 계획이 시작되지 않음
+- 첫 page 수집 실패: 첫 page 전달과 remaining page 계획이 모두 시작되지 않음
+- first page Backend 전달 실패: 해당 Task와 DagRun 실패, 별도 remaining 경로는 실행 가능
+- remaining page 계획 실패: remaining mapped 경로 실패
+- 특정 mapped 나라장터 호출 실패: 해당 mapped instance와 DagRun 실패
+- 특정 mapped Backend 전달 실패: 해당 mapped instance와 DagRun 실패
 
-Airflow Task retry가 재실행되면 동일한 공고번호, 공고차수, page와 page size로
-동일한 request key가 만들어진다. Backend ingest의 중복 처리는 기존 request key
-계약에 맡긴다.
+성공한 다른 page 원문은 Backend에 남는다. 재실행 시 snapshot date, page number와
+page size로 만든 기존 deterministic request key를 사용하며, 중복 판단은 Backend
+ingest 계약에 맡긴다.
 
 ## 3. 제안 구조
 
 ```text
 dags/
-  nara_bid_notice_license_limit_target_sync.py
+  nara_industry_master_sync.py
 
 plugins/mate_pipelines/
-  license_limit/
+  industry_master/
     __init__.py
-    target_flow.py
-    target_runtime.py
+    sync_flow.py
+    sync_runtime.py
 
   backend/
-    client.py                         # 기존 저수준 Backend 계약 유지
+    client.py                    # 기존 Backend HTTP 계약 유지
 
   nara/
-    airflow_config.py                 # 기존 Nara pool/retry 정책 유지
-    license_limit_payloads.py         # 기존 Nara/원문/pagination 계약 유지
+    airflow_config.py            # 기존 Nara pool/retry 정책 유지
+    client.py                    # 기존 나라장터 HTTP 계약 유지
+    industry_payloads.py         # 기존 원문/pagination 계약 유지
+    keys.py                      # 기존 request key 계약 유지
 ```
 
 의존 방향은 다음으로 고정한다.
 
 ```text
 DAG entry
-  -> license_limit.target_flow
-       -> license_limit.target_runtime
+  -> industry_master.sync_flow
+       -> industry_master.sync_runtime
             -> backend.client
-            -> nara.license_limit_payloads
+            -> nara.industry_payloads
             -> runtime_config
 ```
 
 금지할 역방향은 다음과 같다.
 
 - runtime이 flow 또는 DAG entry를 import
-- Backend/Nara client가 license_limit flow/runtime을 import
-- module global에서 params, target 목록 또는 source payload를 계산
-- runtime이 Airflow dependency나 dynamic mapping을 생성
-- flow가 HTTP endpoint, auth header 또는 나라장터 payload JSON을 직접 해석
+- Backend/Nara 계층이 industry master flow/runtime을 import
+- module global에서 params, 환경 변수, source payload 또는 page plan을 계산
+- runtime이 Airflow decorator, dependency 또는 dynamic mapping을 생성
+- flow가 endpoint URL, auth token, 나라장터 payload JSON 또는 로그 field를 직접 조립
 
 ## 4. 파일별 책임
 
 ### 4.1 DAG entry
 
-`dags/nara_bid_notice_license_limit_target_sync.py`에는 다음만 둔다.
+`dags/nara_industry_master_sync.py`에는 다음만 둔다.
 
 - `DAG` 선언
 - DAG metadata와 params
-- DAG context 안의 `build_target_flow()` 호출
+- DAG context 안의 `build_industry_master_flow()` 호출
 
 보존할 metadata는 다음과 같다.
 
 | 항목 | 현재 값 |
 |---|---|
-| DAG ID | `nara_bid_notice_license_limit_target_sync` |
-| schedule | `40 3 * * *` |
+| DAG ID | `nara_industry_master_sync` |
+| description | `Collect Nara industry master raw pages and send them to mate-backend.` |
 | start date | `2026-01-01`, `Asia/Seoul` |
+| schedule | `20 3 * * *` |
 | catchup | `False` |
-| default owner | `mate-pipelines` |
-| default retries | `1` |
-| params | `mode`, `business_type`, `limit`, `include_failed`, `only_open`, `from_bid_notice_date`, `to_bid_notice_date`, `num_of_rows` |
-| tags | `mate`, `nara`, `bid-notice`, `license-limit` |
+| owner | `mate-pipelines` |
+| DAG default retries | `1` |
+| params | `snapshot_date=""`, `page_no=1`, `num_of_rows=""` |
+| tags | `mate`, `nara`, `industry-master` |
 
-현재 명시하지 않은 `max_active_runs`, DAG-level timeout과 concurrency 값도 새로
-추가하지 않는다. Airflow 기본값을 계속 사용한다.
+현재 명시하지 않은 `max_active_runs`, DAG timeout과 concurrency 값은 새로 추가하지
+않는다.
 
-### 4.2 Target flow
+### 4.2 Industry master flow
 
-`license_limit/target_flow.py`는 Airflow orchestration만 소유한다.
+`industry_master/sync_flow.py`는 Airflow orchestration만 소유한다.
 
-- 8개 `@task` 선언과 기존 Task ID
-- `get_current_context()`에서 params snapshot 획득
-- 첫 page와 remaining page의 dynamic task mapping
-- 기존 dependency 조립
-- 기존 `build_nara_http_task_kwargs()` 적용
+- 6개 `@task` 선언과 기존 Task ID
+- `get_current_context()`에서 params와 logical date snapshot 획득
+- remaining page 수집·전달의 dynamic task mapping
+- 기존 6개 dependency 조립
+- 나라장터 호출 Task에 기존 `build_nara_http_task_kwargs()` 적용
 
-Task wrapper는 params나 Task 입력을 runtime 함수에 전달하고 결과를 그대로
-반환한다. endpoint URL, auth token, timeout 환경 변수, 나라장터 request body와
-Backend 로그 field를 직접 조립하지 않는다.
+Task wrapper는 Airflow context 또는 Task 입력을 runtime 함수에 전달하고 결과를
+그대로 반환한다. HTTP endpoint, environment variable, service key, auth token,
+payload body와 결과 로그를 직접 조립하지 않는다.
 
-기존 topology가 평평하므로 TaskGroup을 새로 만들지 않는다. TaskGroup prefix는
-Task ID와 Airflow UI/운영 이력을 바꾸기 때문이다.
+현재 topology가 작고 단일 생명주기이므로 TaskGroup을 새로 만들지 않는다.
+TaskGroup prefix가 붙으면 Task ID와 Airflow 운영 이력이 달라지기 때문이다.
 
-### 4.3 Target runtime
+### 4.3 Industry master runtime
 
-`license_limit/target_runtime.py`는 Task 실행 시점의 정책 해석과 외부 경계를
+`industry_master/sync_runtime.py`는 Task 실행 시점의 입력 해석과 외부 실행 경계를
 소유한다.
 
-- collection params 정규화와 현재 입력 허용 범위 유지
-- `num_of_rows`의 환경 변수 fallback
-- Backend target endpoint와 source ingest endpoint 조립
-- Backend 대상 목록 조회
-- target별 첫 page plan 생성
-- target plan의 공고번호·차수 검증
-- 나라장터 면허제한 source payload 수집 호출
-- Backend source payload 전달
-- 현재 형식의 안전한 결과 로그
+- params와 logical date로 collection plan 생성
+- snapshot date, page number와 page size의 현재 validation 유지
+- `num_of_rows`가 빈 문자열일 때 환경 변수 fallback 유지
+- 나라장터 URL, service key와 timeout 조회
+- 기존 `collect_industry_master_source_payload()` 호출
+- 기존 remaining page 계획 helper 호출
+- Backend ingest URL, timeout과 optional auth token 조회
+- 기존 `post_source_payload_to_backend()` 호출
+- item count 계산과 현재 결과 로그 field 유지
 
-현재 입력 변환에는 Python 숫자 변환의 관대한 동작이 일부 포함되어 있다. 예를
-들어 양의 정수 param은 `int(value)`로 변환되고 boolean param은 현재 허용 token을
-사용한다. 이번 리팩토링에서 validation을 강화하거나 오류 유형을 변경하지 않는다.
-입력 계약 개선은 별도 기능 변경으로 다룬다.
+runtime은 Task가 호출할 때만 환경 변수와 secret을 읽는다. import 시점에는 logger와
+상수 정의 외의 runtime 작업을 수행하지 않는다.
 
-runtime은 `get_current_context()`, Airflow decorator, dependency 연산과 dynamic
-mapping을 사용하지 않는다. Airflow-specific exception으로 새 분류를 만들지 않고
-기존 client와 payload helper의 예외를 그대로 전파한다.
+현재 숫자 params는 `int(value)` 변환을 사용하므로 Python의 `True == 1` 특성처럼
+관대한 입력이 일부 허용될 수 있다. snapshot date도 현재 `pendulum.parse()`가
+수용하는 문자열을 KST 날짜로 정규화한다. 이번 구조 리팩토링에서는 validation을
+강화하거나 예외 종류와 메시지를 바꾸지 않는다.
 
 ### 4.4 기존 저수준 코드
 
 다음 책임은 이동하거나 복제하지 않는다.
 
-- `backend.client.fetch_license_limit_collection_targets`: target API 호출과 응답 목록 검증
-- `backend.client.post_source_payload_to_backend`: ingest 호출, CommonResponse와 request key 검증
-- `nara.license_limit_payloads.collect_license_limit_source_payload`: 나라장터 단건 호출과 원문 envelope 생성
-- `nara.license_limit_payloads.build_remaining_license_limit_page_plans`: 공고별 remaining page 계산
-- `nara.airflow_config.build_nara_http_task_kwargs`: Nara pool, retry와 priority 정책
+- `nara.client.fetch_industry_master_page`: 나라장터 HTTP 요청과 오류 분류
+- `nara.industry_payloads.collect_industry_master_source_payload`: 한 page 수집과 원문 envelope 생성
+- `nara.industry_payloads.build_remaining_industry_master_page_plans`: `totalCount` 기반 page 계산
+- `nara.keys.build_industry_master_request_key`: deterministic request key 생성
+- `backend.client.post_source_payload_to_backend`: ingest 호출과 Backend 응답 검증
+- `nara.airflow_config.build_nara_http_task_kwargs`: 공용 Nara pool과 retry 정책
 - `runtime_config`: 환경 변수와 URL 조립
-
-`bid_notice_enrichment/license_limit_*`는 Window/Collection Run 흐름 전용이므로 이번
-target DAG의 flow/runtime을 그 패키지에 넣지 않는다.
 
 ## 5. Task 입력·출력·저장 계약
 
 | Task ID | 입력 | 출력/XCom | 외부 저장 |
 |---|---|---|---|
-| `build_license_limit_collection_plan` | DagRun params | 정규화된 plan dict | 없음 |
-| `fetch_license_limit_collection_targets` | plan | Backend target dict 목록 | 없음 |
-| `build_license_limit_target_plans` | target 목록, plan | 공고별 첫 page plan 목록 | 없음 |
-| `collect_first_license_limit_source_payload` | mapped target plan | 원문 envelope dict | 없음 |
-| `post_first_license_limit_source_payload_to_backend` | mapped 원문 envelope | Backend ingest result dict | Backend 원문/Job |
-| `build_remaining_license_limit_page_plans` | 첫 page 원문 envelope 목록 | remaining page plan 목록 | 없음 |
-| `collect_remaining_license_limit_source_payload` | mapped remaining plan | 원문 envelope dict | 없음 |
-| `post_remaining_license_limit_source_payload_to_backend` | mapped 원문 envelope | Backend ingest result dict | Backend 원문/Job |
+| `build_industry_collection_plan` | DagRun params, logical date | collection plan dict | 없음 |
+| `collect_first_industry_master_page` | collection plan | 원문 envelope dict | 없음 |
+| `post_first_industry_source_payload_to_backend` | 첫 page 원문 envelope | Backend ingest result dict | Backend 원문/처리 상태 |
+| `build_remaining_industry_page_plans` | collection plan, 첫 page 원문 | remaining page plan 목록 | 없음 |
+| `collect_remaining_industry_master_page` | mapped page plan | 원문 envelope dict | 없음 |
+| `post_remaining_industry_source_payload_to_backend` | mapped 원문 envelope | Backend ingest result dict | Backend 원문/처리 상태 |
 
-현재 첫 page와 remaining page의 원문 envelope에는 `payloadJson`이 포함되고 XCom을
-통과한다. 이는 MAT-79의 최신 Window 흐름과 다른 오래된 계약이지만, 제거하려면
-Task 결합과 pagination 입력 계약이 바뀐다. 이번 리팩토링에서는 그대로 보존하고
-운영 위험으로 명시한다.
+현재 수집 Task의 원문 envelope에는 전체 `payloadJson`이 포함되고 XCom을 통과한다.
+Backend 전달 Task도 응답 dict를 XCom에 남긴다. 이는 metadata DB 크기 관점에서 개선
+후보지만 Task 결합과 page 계획 입력 계약을 바꾸는 동작 변경이다. MAT-84에서는
+그대로 보존한다.
 
-## 6. Backend와 나라장터 계약
+모든 Task의 `do_xcom_push` 기본값, trigger rule과 output shape도 변경하지 않는다.
 
-### 6.1 Backend target 조회
+## 6. 외부 계약과 설정
 
-```http
-GET /internal/v1/nara/bid-notices/license-limit-collection-targets
+### 6.1 나라장터
+
+기존 `getIndstrytyBaseLawrgltInfoList` endpoint를 사용한다.
+
+```text
+NARA_INDUSTRY_MASTER_URL
+NARA_SERVICE_KEY
+NARA_INDUSTRY_MASTER_HTTP_TIMEOUT_SECONDS
+NARA_INDUSTRY_MASTER_NUM_OF_ROWS
 ```
 
-전달 query:
+나라장터 호출 Task에는 현재 공용 설정을 그대로 적용한다.
 
-- `mode`
-- `includeFailed`
-- `limit`
-- 선택적 `businessType`
-- 선택적 `onlyOpen`
-- 선택적 `fromBidNoticeDate`
-- 선택적 `toBidNoticeDate`
+- pool: `nara_api`
+- priority weight: `1`
+- weight rule: `absolute`
+- retries: `2`
+- retry delay: 1분
+- exponential backoff: 사용
+- max retry delay: 2분
+- execution timeout: 별도 지정 없음
 
-응답은 CommonResponse의 `data.items` 목록이며 각 target의 `bidNtceNo`와
-`bidNtceOrd`를 첫 page plan에 전달한다. target 선정, 상태 변경과 실패 이력 판단은
-Backend 책임이다.
+Task-level 나라장터 retry 값이 DAG default retry 1회를 덮어쓴다.
 
-### 6.2 나라장터 면허제한 호출
-
-기존 `getBidPblancListInfoLicenseLimit` 단건 조회를 사용한다.
-
-- 공고번호 `bidNtceNo`
-- 공고차수 `bidNtceOrd`
-- `pageNo`
-- `numOfRows`
-- 서비스 키와 timeout
-
-Airflow는 응답을 해석해 도메인 테이블에 쓰지 않고, 추적 metadata와 원문 JSON을
-Backend ingest body로 감싼다.
-
-### 6.3 Backend 원문 ingest
+### 6.2 Backend
 
 ```http
-POST /internal/v1/nara/bid-notice-license-limits/source-payloads/ingest
+POST /internal/v1/nara/industry-master/source-payloads/ingest
 ```
 
-동일 공고번호·차수·page·page size는 기존 deterministic request key를 사용한다.
-Backend가 원문 저장, 공통 Job 생성, 정규화와 멱등 처리를 담당한다. Airflow는
-응답의 status와 duplicate 값을 현재 로그 형식으로 남긴다.
+설정은 다음을 사용한다.
 
-## 7. 설정, retry와 운영 동작
+```text
+MATE_BACKEND_BASE_URL
+MATE_BACKEND_HTTP_TIMEOUT_SECONDS
+MATE_BACKEND_INGESTION_TOKEN       # optional
+```
 
-### 7.1 환경 변수
+Backend 전달 Task에는 별도 retry override가 없으므로 DAG default인 retry 1회를
+유지한다. 원문 envelope, endpoint와 응답 검증은 변경하지 않는다.
 
-기존 이름과 기본값을 유지한다.
+### 6.3 로그
 
-| 이름 | 용도 |
-|---|---|
-| `MATE_BACKEND_BASE_URL` | Backend endpoint base URL, 필수 |
-| `MATE_BACKEND_INGESTION_TOKEN` | Backend 인증 token, 선택 |
-| `MATE_BACKEND_HTTP_TIMEOUT_SECONDS` | target/ingest timeout, 기본 10초 |
-| `NARA_SERVICE_KEY` | 나라장터 인증 key, 필수 |
-| `NARA_LICENSE_LIMIT_URL` | 면허제한 endpoint override |
-| `NARA_LICENSE_LIMIT_HTTP_TIMEOUT_SECONDS` | 나라장터 timeout, 기본 10초 |
-| `NARA_LICENSE_LIMIT_NUM_OF_ROWS` | params가 비어 있을 때 page size, 기본 100 |
+현재 Backend 전달 성공 로그의 의미와 field를 유지한다.
 
-환경 변수와 secret은 DAG import가 아니라 각 Task 실행 시점에 읽는다. 서비스 키와
-인증 token은 XCom과 로그에 넣지 않는다.
+```text
+message: industry_source_payload_posted
+request_key
+operation
+page_no
+item_count
+backend_status
+backend_duplicate
+```
 
-### 7.2 retry, pool과 priority
+service key, Backend token과 전체 원문 JSON은 로그에 남기지 않는다. 이번 작업에서
+logger 종류나 event code를 새로 도입하지 않는다.
 
-- 일반 Task: DAG default `retries=1`
-- 나라장터 수집 Task 2개: `nara_api` pool
-- 나라장터 수집 Task 2개: retry 2회, 1분 delay, exponential backoff,
-  최대 delay 2분
-- 나라장터 수집 Task 2개: 현재 기본 priority weight 1, absolute weight rule
-- execution timeout은 새로 추가하지 않음
+## 7. Schedule, 재실행과 backfill 의미
 
-Backend client와 나라장터 client의 현재 오류 분류를 바꾸지 않는다. 재시도 가능
-여부를 공통 실행기로 재분류하는 변경도 이번 범위에 포함하지 않는다.
+기본 실행은 매일 KST 03:20이며 `catchup=False`다. 스케줄러가 놓친 과거 날짜를
+자동 생성하지 않는다.
 
-### 7.3 schedule과 backfill
+수동 실행에서 `snapshot_date`를 지정할 수 있지만, 현재 나라장터 요청 자체에는
+날짜 filter가 전달되지 않는다. 이 값은 Backend 추적 metadata와 request key의
+snapshot 구분에 사용된다. 따라서 과거 날짜를 지정한다고 그 날짜 당시의 업종
+목록을 조회하는 역사적 backfill이 되는 것은 아니다. 이번 리팩토링에서 이 의미를
+바꾸거나 실제 backfill 기능을 추가하지 않는다.
 
-이 DAG는 매일 `03:40 KST`에 실행되고 `catchup=False`다. 과거 schedule interval을
-자동 생성하지 않는다. 기간 재수집은 현재 params의 mode와 날짜 범위를 사용한
-수동 trigger 동작을 유지한다. 별도 Backfill DAG나 claim/token repair 흐름으로
-변환하지 않는다.
+같은 snapshot date, page와 page size를 재실행하면 동일한 request key가 생성된다.
+Backend의 멱등 접수 계약이 중복 원문 저장과 처리를 방어한다.
 
-## 8. 단일 구현 Slice
+## 8. 구현 Slice
 
-### Slice: `mat-82-license-limit-target-flow-runtime`
+### 단일 Slice: `mat-84-industry-master-dag-structure`
 
-하나의 실행 가능한 수직 Slice로 다음을 함께 완료한다.
+이 작업은 하나의 실행 가능한 수직 Slice로 구현한다.
 
-1. `license_limit` 기능 패키지와 `__init__.py` 추가
-2. Task, mapping, dependency를 `target_flow.py`로 이동
-3. params, 환경 설정, 외부 호출과 로그를 `target_runtime.py`로 이동
-4. 기존 DAG entry를 metadata와 `build_target_flow()` 호출로 축소
-5. 구조 이동으로 깨지는 기존 test patch 경계만 실제 새 호출 위치에 맞게 정리
+```text
+industry master runtime 추출
+-> industry master flow 추출
+-> DAG entry 축소
+-> 이동한 import/patch 경계 최소 정리
+-> 전체 실행 가능성 검증
+```
 
-중간 상태에서 DAG entry가 존재하지 않는 함수나 module을 import하도록 Slice를
-나누지 않는다. 이 Slice가 끝나면 scheduler가 DAG를 import하고 기존 8개 Task를
-실행할 수 있어야 한다.
+중간 Slice로 나누면 기존 DAG 함수와 새 모듈이 동시에 runtime 책임을 소유하거나,
+얇은 entry가 아직 존재하지 않는 flow를 참조하게 된다. 6개 Task의 단일 생명주기인
+현재 규모에서는 한 번에 완결하는 편이 더 작고 안전하다.
 
-## 9. 기본 구현 검증
+예상 production 변경 파일은 다음과 같다.
 
-구현 workflow는 구체적인 신규 test matrix를 선결하지 않는다. 구현 후에는 다음
-기본 실행 가능성과 기존 계약 회귀를 확인한다.
+```text
+dags/nara_industry_master_sync.py
+plugins/mate_pipelines/industry_master/__init__.py
+plugins/mate_pipelines/industry_master/sync_flow.py
+plugins/mate_pipelines/industry_master/sync_runtime.py
+```
+
+기존 테스트가 DAG 내부 함수의 global namespace를 patch하고 있으므로 구현 후 실제
+호출 경계에 맞춘 최소 fixture 정리가 필요할 수 있다. 구체적인 테스트 시나리오와
+테스트 매트릭스는 이 설계에 미리 지정하지 않는다.
+
+## 9. 구현 검증 경계
+
+Implement workflow에서는 신규 테스트 범위를 미리 확정하지 않고 다음 실행 가능성만
+확인한다.
 
 - Python source compile
-- Airflow 3.2.1 DAG import
-- 기존 저장소 test suite
-- Docker Compose config 해석
+- Airflow 3.2.1에서 전체 DAG import
+- 기존 관련 회귀와 전체 회귀 실행
+- Docker Compose 설정 해석
 - `git diff --check`
 - `.agents/bin/workflow check`
 
-기존 기대값이 승인된 동작 보존 계약과 충돌하면 구현에 맞춰 임의로 약화하지 않고
-충돌을 보고한다. 새로운 반례와 테스트 범위 선정은 test workflow가 실제 코드와
-diff를 보고 독립적으로 수행한다.
+Test workflow는 승인 계약, 실제 production code, 기존 테스트와 diff를 독립적으로
+분석해 필요한 검증을 결정한다.
 
-## 10. 로컬 실행과 운영 확인
+## 10. 위험과 후속 작업
 
-로컬 Airflow는 기존 runbook대로 `.env`를 준비하고 Docker Compose를 사용한다.
-DAG ID와 params가 바뀌지 않으므로 기존 trigger 절차를 유지한다.
+### 10.1 보존되는 현재 위험
 
-```text
-nara_bid_notice_license_limit_target_sync
-```
+- 원문 JSON이 XCom을 통과하므로 page 크기에 따라 Airflow metadata DB가 커질 수 있다.
+- 나라장터 Task에 execution timeout이 별도로 없어 HTTP client timeout에 의존한다.
+- first page Backend 전달과 remaining page 수집이 병렬이어서 일부 page만 Backend에
+  남은 실패 실행이 가능하다.
+- params의 관대한 숫자 변환과 snapshot date 파싱 규칙을 그대로 유지한다.
+- 실제 나라장터와 Backend 통합 실행은 로컬 mock 회귀만으로 완전히 증명되지 않는다.
 
-운영 전 확인할 항목은 다음과 같다.
+이 항목들은 MAT-84에서 조용히 수정하지 않는다.
 
-- 기존 schedule이 동일한 시각으로 로드되는지
-- `nara_api` pool이 두 나라장터 mapped Task에 유지되는지
-- 빈 target 실행이 정상 종료되는지
-- 외부 오류가 기존 Task와 DagRun 실패 상태로 전파되는지
-- 로그에 서비스 키, 인증 token, 원문 JSON이 노출되지 않는지
+### 10.2 MAT-19에 남기는 범위
 
-## 11. 위험과 후속 범위
+- 모든 page 수집 성공을 기준으로 한 snapshot 완료 확정
+- 신규·변경 업종 감지와 결과 요약
+- 일부 page 실패 시 누락 업종 비활성화 방지
+- 전체 snapshot 성공 후 missing/inactive 판단
+- 운영 알림과 재수집 정책
 
-### 11.1 원문 XCom
+## 11. Wiki Update Check
 
-현재 구조는 나라장터 원문 envelope를 collect Task에서 post Task로 전달하므로 큰
-원문 JSON이 Airflow metadata DB의 XCom에 저장될 수 있다. 제거하려면 수집과 전달
-Task를 합치고 remaining page 계산용 작은 결과를 별도로 정의해야 한다. 이는
-topology와 retry 단위 변경이므로 MAT-82에서 수행하지 않는다.
+이번 작업은 기존 topology와 계약을 보존하는 코드 배치 변경이다. 장기 도메인 정책,
+Backend 계약, 운영 장애 대응 또는 재사용 원칙을 새로 확정하지 않으므로 ADR,
+architecture, domain, lesson 문서를 수정하지 않는다. MAT-84 Linear scope와 이 승인
+계획으로 추적한다.
 
-### 11.2 정식 repair fencing 부재
+## 12. 완료 조건
 
-이 DAG는 Backend target 목록을 조회하지만 대상 snapshot, claim generation 또는
-processing token으로 실행 소유권을 선점하지 않는다. 같은 target이 겹치는 실행에
-포함될 수 있으며 최종 결과 확정도 별도 repair 요청 상태로 fencing되지 않는다.
-이는 기존 기능의 한계이며 MAT-28/MAT-29에서 별도 설계한다.
-
-### 11.3 로그와 외부 오류 경계
-
-현재 Backend 전달 성공 로그는 일반 logger 문자열 형식을 사용하고, 외부 호출은
-MAT-79의 공통 task execution 경계를 사용하지 않는다. 구조 리팩토링 중 이를 함께
-바꾸면 retry와 관측 계약이 달라질 수 있으므로 그대로 둔다.
-
-### 11.4 실제 외부 통신
-
-로컬 compile, DAG import와 mock 기반 회귀만으로 실제 나라장터/Backend 네트워크,
-인증과 운영 metadata DB 상태까지 증명할 수 없다. 운영 배포 전 실제 설정을 사용한
-제한적 smoke run이 남는다.
-
-## 12. Wiki Update Check
-
-이번 작업은 기존 동작의 코드 배치만 바꾸며 새 도메인 정책, Backend 계약, 운영
-결정이나 반복 가능한 장애 교훈을 만들지 않는다. 따라서 mate-docs의 ADR, domain,
-architecture, lesson 문서는 수정하지 않는다. 코드와 현재 구현 계획만 갱신한다.
-
-## 13. 완료 조건
-
-- DAG entry가 metadata와 최상위 flow 호출만 소유한다.
-- flow가 기존 Task, mapping과 dependency를 동일한 ID로 생성한다.
-- runtime이 params, 환경 설정, 외부 호출과 결과 로그를 소유한다.
-- 기존 schedule, retries, pool, priority, XCom과 빈 target 동작이 유지된다.
-- MAT-28/MAT-29 기능이나 범용 factory가 추가되지 않는다.
-- DAG import 시 외부 side effect가 없다.
-- Backend/Nara 저수준 client 계약이 중복 구현되지 않는다.
-- 구현 기본 검증과 독립 test/review workflow를 진행할 수 있는 상태다.
+- DAG entry가 metadata와 `build_industry_master_flow()` 호출만 소유한다.
+- flow와 runtime의 의존 방향이 계획과 일치한다.
+- 6개 Task ID와 6개 dependency가 유지된다.
+- schedule, params, retries, `nara_api` pool, priority, XCom과 실패 전파가 유지된다.
+- 빈 remaining page mapping이 정상 종료된다.
+- DAG import 시 외부 호출, secret 조회와 환경 설정 검증이 발생하지 않는다.
+- Backend, 나라장터 저수준 계약과 MAT-19 정책은 변경하지 않는다.
+- 사용자 소유 `.agents/bin/workflow`, `.agents/workflows/implement.md` 변경을 건드리지 않는다.
