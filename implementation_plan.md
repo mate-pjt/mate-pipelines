@@ -1,605 +1,687 @@
-# MAT-80 기초금액 DAG 3종 구조 리팩토링
+# MAT-81 구매품목 Manual DAG 구조 리팩토링
 
 ```yaml
-active_track: MAT-80-base-amount-dag-refactor
-linear_issue: MAT-80
+active_track: MAT-81-purchase-item-manual-dag-refactor
+linear_issue: MAT-81
 repository: mate-pipelines
 workflow: design
 status: approved
 readiness: ready
 approved_scope:
-  - base-amount-window-dag
-  - base-amount-recheck-dag
-  - base-amount-manual-dag
+  - purchase-item-manual-dag-entry
+  - purchase-item-manual-flow
+  - purchase-item-manual-runtime
 ```
 
 ## 0. 승인된 결정
 
-기초금액 Window, Recheck, Manual DAG의 기존 실행 동작과 서로 다른 topology를
-그대로 유지하면서, 세 거대 DAG 파일에 섞여 있는 다음 책임을 feature-first
-패키지로 재배치한다.
+`nara_bid_notice_purchase_item_manual`의 실행 동작은 바꾸지 않고, 현재 하나의
+421줄 DAG 파일에 섞여 있는 다음 책임을 구매품목 기능 패키지로 재배치한다.
 
 ```text
 DAG metadata와 최상위 graph 조립
-Airflow task/task group/sensor/branch 정의
-외부 API 호출과 환경 설정 조회
-구조화 로그 context와 오류 변환
+Airflow task와 sensor 정의 및 dependency
+환경 설정과 Backend·나라장터 호출
+processingToken fencing
+readiness·terminal 상태 판단
+구조화 로그와 실패 보고
 ```
 
-세 DAG를 설정값과 플래그로 구동하는 하나의 범용 DAG factory로 합치지 않는다.
-하나의 `base_amount` 기능 패키지 안에 Window, Recheck, Manual flow와 runtime을
-각각 명시적으로 두고, 실제 변경 이유와 실행 수명주기가 같은 작은 요소만 공유한다.
+현재 Manual DAG는 하나의 관리자 요청을 처리하는 trigger-only DAG이며 TaskGroup이나
+dynamic task mapping을 사용하지 않는다. 따라서 이번 리팩토링에서도 새 TaskGroup이나
+mapping을 만들지 않는다. 새 group prefix는 기존 Task ID를 변경하고 운영 이력과
+관측 계약을 깨뜨리므로 도입하지 않는다.
 
-사용자는 세부 구조 판단과 진행을 설계 에이전트에게 위임했다. 기존 동작 변경이
-필요한 충돌은 현재 코드에서 발견되지 않았으므로, 이 계획은 동작 보존형 구조
-리팩토링으로 확정한다.
+MAT-79의 자동 구매품목 흐름과 MAT-80의 기초금액 flow/runtime 구조는 책임 경계를
+판단하는 참고 사례로만 사용한다. 구매품목 Manual은 Backend가 생성한 단일 요청을
+`requestId + triggerGeneration`으로 선점하고 `processingToken`으로 결과를 확정하는
+별도 수명주기를 갖는다. 이를 자동 Window 흐름이나 기초금액 흐름과 플래그 기반
+factory로 합치지 않는다.
+
+사용자는 동작 보존형 구조 리팩토링의 세부 판단을 설계 에이전트에게 위임했다.
+현재 코드와 Linear MAT-81을 대조한 결과 정책 변경이 필요한 충돌은 없으므로 이
+계획을 승인·구현 준비 상태로 확정한다.
 
 ## 1. 목적과 비목표
 
 ### 1.1 목적
 
-- `dags/*.py`에는 DAG ID, schedule, params, tags, default args와 최상위 flow 호출만
-  남긴다.
-- 각 실행 방식의 Airflow task, task group, sensor, branch와 dependency는
-  `base_amount/*_flow.py`가 소유한다.
-- 외부 호출, runtime 환경 설정, 구조화 로그와 외부 오류 변환은
-  `base_amount/*_runtime.py`가 소유한다.
-- 나라장터·Backend 저수준 client와 payload 계약은 Airflow orchestration과 독립된
-  현재 패키지에 유지한다.
-- 기존 Task ID, graph, XCom shape, schedule, retry, pool, priority, trigger rule,
-  sensor와 failure finalizer 계약을 보존한다.
-- 각 구현 단계가 다음 단계 없이도 import되고 실행 가능한 상태로 끝나게 한다.
-- DAG parse 시 network, DB, 파일 다운로드, secret 조회와 입력 의존 graph 생성을
+- `dags/nara_bid_notice_purchase_item_manual.py`에는 DAG ID, 설명, 시작일,
+  schedule, catchup, max active runs, default args, tags와 최상위 flow 호출만 남긴다.
+- Airflow `@task`, `@task.sensor`, current context 해석과 dependency는
+  `purchase_item/manual_flow.py`가 소유한다.
+- 환경 설정 조회, URL 조립, Backend claim/readiness/complete/failure 호출,
+  나라장터 단건 수집 실행, 구조화 로그와 오류 변환은
+  `purchase_item/manual_runtime.py`가 소유한다.
+- 나라장터·Backend 저수준 request/response 검증은 기존
+  `nara.purchase_item_payloads`, `backend.purchase_item_client`에 유지한다.
+- 자동·수동 흐름이 실제로 공유하는 공고번호별 페이지 수집과 원문 전달은 기존
+  `purchase_item_automatic.sync_unresolved_purchase_item_target()`를 재사용한다.
+- 기존 DAG metadata, task graph, Task ID, XCom shape, retry, pool, priority,
+  sensor, terminal 처리와 processing token fencing 계약을 보존한다.
+- DAG parse 시 network, DB, 파일 다운로드, secret 조회와 입력값 기반 graph 생성을
   하지 않는다.
 
 ### 1.2 비목표
 
-- Backend API, DB schema, request/response body와 상태 전이 변경
-- 나라장터 endpoint, 조회 조건, pagination 또는 대상 선정 정책 변경
-- 수집 주기, retry 횟수, backoff, pool slot과 priority 변경
-- 새로운 공통 Job, operation 또는 실패 복구 정책 추가
-- 세 DAG를 YAML, registry, feature flag 기반 단일 템플릿으로 통합
-- MAT-79의 `bid_notice_enrichment` 구조를 그대로 복제
-- Backfill DAG 리팩토링
-- 신규 기능 또는 성능 정책 추가
-- 테스트 workflow가 독립적으로 판단해야 할 구체 테스트 시나리오 선결
+- Backend API, DB schema, request/response body 또는 상태 전이 변경
+- 나라장터 endpoint, 조회 조건, pagination 또는 실패 분류 변경
+- schedule, 동시 실행 수, timeout, retry 횟수, backoff, pool 또는 priority 변경
+- MAT-79의 자동 Window·보완 대상 흐름 재구성
+- Manual DAG에 TaskGroup, dynamic mapping 또는 pending-request batch 처리 추가
+- 기초금액·면허제한 Manual 흐름과 범용 YAML/registry/feature-flag factory 통합
+- `purchase_item_automatic.py`의 이름 변경이나 자동 흐름까지 포함한 패키지 재편
+- Backfill 또는 관리자 화면 변경
+- 신규 기능, 성능 정책 또는 운영 알림 추가
+- test workflow가 독립적으로 판단해야 할 구체 테스트 시나리오 선결
 
-## 2. 현재 코드와 실행 Topology
+## 2. 현재 구조
 
-현재 세 DAG 파일은 총 1,877줄이다.
+### 2.1 파일 책임 혼합
 
-```text
-nara_bid_notice_base_amount_window_sync.py   679줄
-nara_bid_notice_base_amount_recheck.py       638줄
-nara_bid_notice_base_amount_manual.py        560줄
-```
+현재 `dags/nara_bid_notice_purchase_item_manual.py`는 421줄이며 다음을 모두 직접
+소유한다.
 
-각 파일이 DAG metadata, task 정의, Backend·나라장터 호출, 환경 변수 조회, 로그
-context, 오류 분류와 dependency를 함께 소유한다. 저수준 API 계약은 이미
-`mate_pipelines.backend.base_amount_client`와
-`mate_pipelines.nara.base_amount_payloads`로 분리되어 있으므로 새로 복제하지 않는다.
+- DAG metadata와 task graph
+- DAG Run conf 검증
+- Backend URL과 readiness URL 조립
+- Backend claim, complete, failure 호출
+- 나라장터 공고번호별 구매품목 수집 실행
+- 환경 변수와 timeout 해석
+- readiness 상태 판단
+- terminal 응답 판단
+- Airflow metadata DB의 task state와 XCom 조회
+- orchestration failure 보고와 ownership conflict 처리
+- 구조화 로그 context 생성
 
-### 2.1 Window DAG
-
-현재 topology는 다음과 같다.
-
-```text
-build_collection_window
--> create_collection_run
--> build_first_base_amount_page_plan
--> sync_first_base_amount_page
--> build_remaining_base_amount_page_plans
--> sync_remaining_base_amount_page.expand(...)
-
-sync_first_base_amount_page -------------------+
-sync_remaining_base_amount_page.expand(...) ---+
-                                                v
-                              wait_for_base_amount_readiness
-                                                |
-                                                v
-                              complete_base_amount_operation
-
-모든 필수 실행 node
--> choose_base_amount_finalization_path(all_done)
-   -> skip_base_amount_failure
-   -> fail_base_amount_operation
-```
-
-보존할 의미는 다음과 같다.
-
-- 5분 schedule과 수동 window parameter를 모두 지원한다.
-- 먼저 Collection Run을 만들고 첫 page 결과로 remaining page plan을 계산한다.
-- first page는 `{pageNo, totalCount}`만 반환한다.
-- remaining page는 dynamic task mapping이며 XCom을 만들지 않는다.
-- 원문은 page task 실행 메모리에서 Backend로 전달한 뒤 `totalCount`를 검증한다.
-- zero-length mapped task는 정상 성공 경로로 취급한다.
-- readiness가 성공한 뒤에만 complete를 호출한다.
-- 필수 실행 task 실패는 `all_done` finalization branch가 Backend operation failure로
-  확정한다.
-
-### 2.2 Recheck DAG
-
-현재 topology는 다음과 같다.
+저수준 HTTP 계약과 원문 envelope 생성은 이미 다음 파일에 분리되어 있다.
 
 ```text
-build_recheck_window
--> create_recheck_run
--> sync_recheck_target.expand(...)
--> wait_for_recheck_readiness(all_done, reschedule)
--> complete_recheck_operation
--> assert_recheck_complete_status
-
-모든 실행 node
--> choose_recheck_finalization_path(all_done)
-   -> skip_recheck_failure
-   -> fail_recheck_operation
+backend/purchase_item_client.py
+nara/purchase_item_payloads.py
+purchase_item_automatic.py
+task_execution.py
+pipeline_logging.py
+runtime_config.py
 ```
 
-보존할 의미는 다음과 같다.
+이번 작업은 이 기존 계약을 복제하지 않고 DAG에 남은 orchestration과 runtime
+책임만 분리한다.
 
-- Backend가 snapshot 대상 0~100건과 Collection Run을 확정한다.
-- 대상이 0건이면 mapped task, Backend readiness와 complete 외부 호출을 실질적으로
-  건너뛰고 `EMPTY` 결과로 정상 종료한다.
-- 대상별 나라장터 최종 실패는 mapped task 자체를 즉시 실패시키지 않고 Backend에
-  대상 실패 결과로 기록한다.
-- readiness는 source payload Job뿐 아니라 `targetSummary`의 선택·수신·외부 실패·누락
-  건수를 함께 검증한다.
-- mapped task state가 아니라 Backend target summary와 readiness/complete task가
-  operation 최종 상태의 권위다.
-- complete 응답의 `COMPLETED`, `PARTIALLY_FAILED`, `FAILED`, `EMPTY` 의미를 현재처럼
-  구분한다.
-- generic failure finalizer는 readiness 또는 complete가 정상 종결하지 못한 Run만
-  Backend operation failure로 확정한다.
-
-### 2.3 Manual DAG
-
-현재 topology는 다음과 같다.
+### 2.2 현재 실행 topology
 
 ```text
-resolve_manual_request_ids
--> process_manual_request.expand(request_id=...)
+resolve_request_id
+  -> claim_manual_request
+      -> collect_and_post_direct_pages
+          -> wait_for_purchase_item_readiness
+              -> complete_manual_request
+                  -> assert_manual_terminal_status
 
-process_manual_request TaskGroup 내부:
-claim
--> collect_and_post_source
--> report_nara_failure_if_needed
--> wait_for_readiness(reschedule)
--> complete_operation
--> assert_final_outcome
+resolve_request_id ------------------------------+
+claim_manual_request ----------------------------+
+collect_and_post_direct_pages -------------------+
+wait_for_purchase_item_readiness ----------------+--> finalize_manual_orchestration_failure
+complete_manual_request -------------------------+    trigger_rule=all_done
+assert_manual_terminal_status -------------------+
 ```
 
-보존할 의미는 다음과 같다.
+`finalize_manual_orchestration_failure`는 정상 성공 경로의 마지막 task가 아니라,
+필수 task 중 하나가 실패했을 때 Backend의 Manual 요청을 terminal failure로
+확정하기 위한 관측·복구 경계다. 모든 필수 task가 성공했거나 Backend가 이미
+terminal 결과를 반환했다면 중복 failure를 보고하지 않는다.
 
-- `dag_run.conf.manualRequestId`가 있으면 해당 요청을 우선하고, 없으면 Backend의
-  pending 요청을 최대 50건 조회한다.
-- 각 요청은 mapped TaskGroup으로 독립 실행한다.
-- Backend claim과 processing token이 요청 처리 소유권을 결정한다.
-- claim 실패는 나라장터를 호출하지 않고 정상 no-op 경로로 끝난다.
-- 나라장터 최종 실패는 같은 token으로 Backend에 보고한 뒤 최종 assertion에서 해당
-  mapped 요청을 실패로 표시한다.
-- source payload를 접수한 요청만 Backend readiness를 기다리고 operation complete를
-  호출한다.
-- Manual에는 Window/Recheck와 같은 DAG 전체 generic failure finalizer가 없다. 요청별
-  claim/token과 Backend 상태가 복구·중복 방지의 권위이므로 새 finalizer를 추가하지
-  않는다.
-
-## 3. 목표 패키지와 파일 책임
+## 3. 제안 구조
 
 ```text
 dags/
-  nara_bid_notice_base_amount_window_sync.py
-  nara_bid_notice_base_amount_recheck.py
-  nara_bid_notice_base_amount_manual.py
+  nara_bid_notice_purchase_item_manual.py
 
-plugins/mate_pipelines/base_amount/
-  __init__.py
-  shared_runtime.py
-  window_flow.py
-  window_runtime.py
-  recheck_flow.py
-  recheck_runtime.py
-  manual_flow.py
-  manual_runtime.py
+plugins/mate_pipelines/
+  purchase_item/
+    __init__.py
+    manual_flow.py
+    manual_runtime.py
 
-plugins/mate_pipelines/backend/
-  base_amount_client.py
-  client.py
+  backend/
+    purchase_item_client.py        # 기존 저수준 Backend 계약 유지
 
-plugins/mate_pipelines/nara/
-  base_amount_payloads.py
-  airflow_config.py
-  client.py
+  nara/
+    purchase_item_payloads.py      # 기존 나라장터·원문 계약 유지
+
+  purchase_item_automatic.py       # 기존 자동·수동 공고번호별 수집 helper 유지
 ```
 
-### 3.1 세 DAG 파일
-
-각 DAG 파일은 다음만 소유한다.
-
-- DAG ID, description, start date, schedule와 catchup
-- `max_active_runs`, `default_args`, params와 tags
-- 대응하는 `build_*_flow()` 호출
-
-DAG 파일은 task 함수 본문, 외부 API 호출, 환경 변수 조회, 로그 context 생성과
-실패 분류를 소유하지 않는다.
-
-### 3.2 Flow 모듈
-
-`window_flow.py`, `recheck_flow.py`, `manual_flow.py`는 Airflow orchestration을
-소유한다.
-
-- `@task`, `@task.sensor`, `@task.branch`, `@task_group` 정의
-- 기존 Task ID의 명시적 부여
-- task 입력과 작은 XCom 결과 연결
-- dynamic task mapping
-- trigger rule과 sensor mode 설정
-- dependency와 failure finalization graph 조립
-- `get_current_context()`를 이용한 Airflow context 해석
-- TaskInstance state와 XCom을 사용하는 finalization 판단
-
-flow는 저수준 HTTP request 형식이나 응답 parsing을 직접 구현하지 않고 runtime
-함수를 호출한다.
-
-### 3.3 Runtime 모듈
-
-각 `*_runtime.py`는 해당 실행 방식의 외부 경계를 소유한다.
-
-- runtime 환경 변수와 timeout 해석
-- 나라장터 client/payload helper 호출
-- Backend client 호출
-- `execute_remote_call`과 final failure outcome 연결
-- 구조화 로그 event/message/context 구성
-- 외부 응답을 flow가 판단할 작은 결과로 변환
-- 현재 `AirflowFailException` 변환 위치와 메시지 의미 보존
-
-runtime 모듈에는 Airflow task decorator, TaskGroup 생성과 dependency 연산을 두지
-않는다. 함수 호출 전까지 environment나 secret을 읽지 않는다.
-
-### 3.4 Shared runtime
-
-`shared_runtime.py`에는 세 흐름 중 실제로 같은 책임만 둔다.
-
-- Backend base URL과 Collection Run operation URL 조립
-- 양의 runtime integer 설정 검증
-- 공통 Backend 상태 로그 context
-- 공통 나라장터 수집 건수 로그 context
-- Window/Manual이 공유하는 source Job readiness 로그 context
-
-Recheck readiness는 `targetSummary`까지 해석하므로 전용 runtime에 둔다. 작은 코드
-중복을 없애기 위해 서로 다른 상태 계약을 하나의 optional flag 함수로 합치지 않는다.
-
-### 3.5 기존 저수준 모듈
-
-다음 모듈의 책임과 public 함수는 유지한다.
-
-- `backend/base_amount_client.py`: 기초금액 Backend API request/response 검증
-- `backend/client.py`: 공통 Collection Run, readiness, ingest와 failure API
-- `nara/base_amount_payloads.py`: request metadata, source payload envelope,
-  `totalCount`, pagination과 수동/자동 원문 수집 계약
-- `nara/airflow_config.py`: 나라장터 HTTP task의 pool/retry 설정
-- `task_execution.py`: 외부 호출 retry 전달과 최종 실패 outcome
-- `pipeline_logging.py`: 공통 event와 구조화 로그 형식
-
-MAT-80에서는 이 모듈을 mode별로 다시 쪼개거나 API를 재설계하지 않는다. 필요한
-변경은 새 runtime에서의 import와 기존 함수를 호출하기 위한 최소 정리로 제한한다.
-
-## 4. Import와 Parse-time 경계
-
-허용하는 의존 방향은 다음과 같다.
+의존 방향은 다음으로 고정한다.
 
 ```text
-dags/*.py
--> mate_pipelines.base_amount.*_flow
--> mate_pipelines.base_amount.*_runtime
--> mate_pipelines.nara / mate_pipelines.backend
--> mate_pipelines.task_execution / pipeline_logging / runtime_config
+DAG entry
+  -> purchase_item.manual_flow
+       -> purchase_item.manual_runtime
+            -> purchase_item_automatic
+            -> backend.purchase_item_client
+            -> nara.purchase_item_payloads
+            -> task_execution / pipeline_logging / runtime_config
 ```
 
-금지하는 방향은 다음과 같다.
+금지할 역방향은 다음과 같다.
 
 - runtime이 flow 또는 DAG를 import
-- `nara`와 `backend`가 `base_amount` flow/runtime을 import
-- shared runtime이 mode별 flow/runtime을 import
-- DAG 사이의 직접 import
+- Backend/Nara client가 purchase_item flow/runtime을 import
+- `purchase_item_automatic`이 Manual request claim이나 Airflow task state를 소유
+- module global에 claim context 또는 processing token 저장
 
-DAG parse 시 허용되는 것은 상수 정의, 함수·decorator 정의와 고정 graph 조립뿐이다.
-다음 작업은 task 실행 시점으로 유지한다.
+## 4. 파일별 책임
 
-- environment와 secret 조회
-- 나라장터 또는 Backend HTTP 호출
-- DAG Run params/conf와 logical date 해석
-- Backend readiness와 TaskInstance 상태 조회
-- source payload 생성과 응답 parsing
+### 4.1 DAG entry
 
-flow builder는 DAG context 안에서 한 번 호출되어 항상 같은 Task ID와 dependency를
-생성한다. runtime XCom 값이나 API 응답 건수로 parse-time task graph를 생성하거나
-제거하지 않는다.
+`dags/nara_bid_notice_purchase_item_manual.py`에는 다음만 둔다.
 
-## 5. 공유하는 것과 공유하지 않는 것
+- `DAG` 선언
+- `dag_id`, description, start date, schedule, catchup, max active runs
+- default args와 tags
+- DAG context 안의 `build_manual_flow()` 호출
 
-### 5.1 공유하는 것
+보존할 metadata는 다음과 같다.
 
-다음 조건을 모두 만족하는 코드만 공유한다.
+| 항목 | 값 |
+|---|---|
+| DAG ID | `nara_bid_notice_purchase_item_manual` |
+| schedule | `None` |
+| catchup | `False` |
+| max active runs | `4` |
+| start date timezone | `Asia/Seoul` |
+| default retries | `1` |
+| tags | `mate`, `nara`, `bid-notice`, `purchase-item`, `manual` |
 
-- 세 mode 중 둘 이상에서 입력과 출력 의미가 같다.
-- 실패 의미와 로그 필드가 같다.
-- 한 mode의 정책 변경이 다른 mode에도 동시에 적용되어야 한다.
-- 공유 함수가 mode 이름이나 optional feature flag로 분기하지 않는다.
+DAG import 시 `build_manual_flow()`는 task 객체와 정적 dependency만 생성한다.
+환경 변수, DAG Run conf, Backend, 나라장터와 Airflow metadata DB는 task 실행
+시점에만 읽는다.
 
-현재 코드에서는 URL 조립, runtime 양의 정수 설정, 공통 Backend 상태 로그,
-수집 item count 로그와 source Job readiness 로그가 이 기준을 만족한다.
+### 4.2 Manual flow
 
-### 5.2 공유하지 않는 것
+`purchase_item/manual_flow.py`는 Airflow orchestration만 소유한다.
 
-다음은 모양이 비슷해도 실행 수명주기가 달라 mode별로 유지한다.
+- `@task`와 `@task.sensor` 선언
+- task ID와 task-level Airflow 설정
+- `get_current_context()`로 DAG Run conf와 TaskInstance 획득
+- finalizer가 관찰할 task state와 XCom 획득
+- task dependency 구성
+- runtime 결과를 `PokeReturnValue`로 변환
 
-- Window의 first/remaining page pagination
-- Recheck의 snapshot 대상과 target summary
-- Manual의 request claim과 processing token
-- Recheck의 즉시 대상 실패 보고와 Manual의 단계별 실패 outcome
-- Window/Recheck의 서로 다른 generic failure finalizer 판단
-- Manual의 per-request terminal assertion
-- 0건 처리 방식
-- complete 응답 해석과 terminal status 판단
+flow는 Backend endpoint, HTTP body, 환경 변수 이름, 구조화 로그 field 조합과
+나라장터 payload 생성 규칙을 직접 알지 않는다. 각 task wrapper는 필요한 Airflow
+context만 추출하고 runtime 함수에 명시적인 인자로 전달한다.
 
-공통화를 위해 `mode`, `is_manual`, `require_target_summary`, `has_finalizer` 같은 플래그를
-여러 개 받는 함수가 필요해지면 별도 mode runtime/flow로 되돌린다.
+현재 topology에는 TaskGroup과 mapping이 없으므로 `build_manual_flow()`도 평평한
+Task ID를 그대로 생성한다. 향후 여러 수동 요청을 한 DagRun에서 처리하는 정책이
+별도로 승인되기 전에는 mapped TaskGroup으로 바꾸지 않는다.
 
-## 6. Airflow 계약 보존
+### 4.3 Manual runtime
 
-### 6.1 DAG metadata
+`purchase_item/manual_runtime.py`는 Manual 실행의 외부 경계와 정책 해석을 소유한다.
 
-| DAG | schedule | max_active_runs | catchup |
-|---|---|---:|---|
-| `mate-base-amount-window` | `*/5 * * * *` | 1 | `False` |
-| `mate-base-amount-recheck` | `2-59/5 * * * *` | 1 | `False` |
-| `mate-base-amount-manual` | `4-59/5 * * * *` | 4 | `False` |
+- DAG Run conf의 `requestId`, `triggerGeneration` 값 검증
+- Backend base URL과 request/readiness endpoint 조립
+- Backend timeout과 ingestion token 조회
+- claim API 호출과 source operation 정합성 확인
+- claim context에서 단건 target과 collection context 생성
+- `sync_unresolved_purchase_item_target()` 실행
+- readiness API 호출과 pending/failed/missing/ready 상태 판단
+- complete API 호출과 terminal 결과 반환
+- terminal status 검증
+- orchestration failure API 호출
+- ownership conflict만 멱등 종료하고 다른 오류는 전파
+- Manual 구조화 로그 context 생성
 
-세 DAG의 start date, description, params, tags와 `owner=mate-pipelines`도 유지한다.
-
-### 6.2 Task ID
-
-Task ID는 새 모듈의 함수명으로 자동 결정하지 않고 decorator에 현재 값을 명시한다.
-
-Window:
-
-```text
-build_collection_window
-create_collection_run
-build_first_base_amount_page_plan
-sync_first_base_amount_page
-build_remaining_base_amount_page_plans
-sync_remaining_base_amount_page
-wait_for_base_amount_readiness
-complete_base_amount_operation
-choose_base_amount_finalization_path
-skip_base_amount_failure
-fail_base_amount_operation
-```
-
-Recheck:
-
-```text
-build_recheck_window
-create_recheck_run
-sync_recheck_target
-wait_for_recheck_readiness
-complete_recheck_operation
-assert_recheck_complete_status
-choose_recheck_finalization_path
-skip_recheck_failure
-fail_recheck_operation
-```
-
-Manual:
-
-```text
-resolve_manual_request_ids
-process_manual_request.claim
-process_manual_request.collect_and_post_source
-process_manual_request.report_nara_failure_if_needed
-process_manual_request.wait_for_readiness
-process_manual_request.complete_operation
-process_manual_request.assert_final_outcome
-```
-
-Manual TaskGroup의 `group_id=process_manual_request`와 mapped TaskGroup identity도
-유지한다. Branch가 반환하거나 finalizer가 조회·XCom pull하는 문자열도 바꾸지 않는다.
-
-### 6.3 Retry, pool과 priority
-
-- DAG default args의 `retries=1`을 유지한다.
-- 나라장터 HTTP task는 `build_nara_http_task_kwargs()`의 현재 retry, exponential
-  backoff, timeout과 `nara_api` pool을 그대로 사용한다.
-- Window 나라장터 task priority weight `50` 유지
-- Recheck 나라장터 task priority weight `10` 유지
-- Manual 나라장터 task priority weight `100` 유지
-- Recheck terminal assertion과 Manual final outcome assertion의 `retries=0` 유지
-- 외부 호출 함수 내부에 새 반복문이나 `sleep()`을 추가하지 않는다.
-
-### 6.4 Sensor와 trigger rule
-
-- 모든 readiness sensor는 `mode=reschedule`, poke interval 60초, timeout 30분,
-  `soft_fail=False`를 유지한다.
-- Window readiness의 `none_failed_min_one_success` 유지
-- Recheck readiness의 `all_done` 유지
-- Manual readiness의 현재 기본 upstream 성공 계약 유지
-- Window/Recheck finalization branch의 `all_done` 유지
-- remaining mapped task 0건일 때의 현재 skip/success 의미 유지
-- readiness 이전과 complete 이후의 dependency를 추가하거나 제거하지 않는다.
-
-### 6.5 Failure finalizer
-
-Window finalizer는 현재 필수 Task ID 집합과 mapped task state key 해석을 그대로
-사용한다. Recheck finalizer는 Backend terminal 권위인 readiness와 complete task만
-성공 여부 판단 대상으로 유지한다. Manual에는 generic finalizer를 추가하지 않는다.
-
-failure 보고 API가 성공한 뒤 Airflow task를 실패시키는 현재 관측 계약도 유지한다.
-
-## 7. XCom과 저장 경계
-
-### 7.1 Window
-
-- collection window/context와 first page plan의 현재 작은 dict shape 유지
-- first page 결과는 `{pageNo, totalCount}` 유지
-- remaining page plan 목록 유지
-- remaining page task는 `do_xcom_push=False` 유지
-- source payload와 원문 JSON을 XCom에 넣지 않음
-- complete task는 `do_xcom_push=False` 유지
-
-### 7.2 Recheck
-
-- create task는 Collection Run ID가 포함된 target 목록 또는 빈 목록을 반환
-- target mapped task는 `do_xcom_push=False` 유지
-- complete task의 operation status 결과 shape 유지
-- terminal assertion과 failure/skip task는 XCom을 만들지 않음
-
-### 7.3 Manual
-
-- resolve task는 request ID 목록 반환
-- claim task는 Backend claim context와 processing token을 반환
-- collect/report task는 현재 상태 문자열을 가진 작은 outcome dict 반환
-- 원문 JSON은 XCom에 넣지 않고 같은 task 실행에서 Backend로 전달
-- complete와 final assertion은 `do_xcom_push=False` 유지
-
-Airflow metadata DB는 orchestration에 필요한 작은 제어 데이터만 보관한다. 원문,
-Job 상태, snapshot과 domain 저장의 권위는 계속 Backend가 소유한다.
-
-## 8. 파일 이동과 의존 방향
-
-### 8.1 Window 이동
-
-`nara_bid_notice_base_amount_window_sync.py`에서 다음을 이동한다.
-
-- task와 dependency: `base_amount/window_flow.py`
-- Backend/Nara 호출, 설정, 로그와 오류 변환: `base_amount/window_runtime.py`
-- 실제 공통 helper: `base_amount/shared_runtime.py`
-
-Window의 pagination helper와 source payload 계약은 기존
-`nara/base_amount_payloads.py`에서 import한다. 새 flow/runtime에 복사하지 않는다.
-
-### 8.2 Recheck 이동
-
-`nara_bid_notice_base_amount_recheck.py`에서 다음을 이동한다.
-
-- task, dynamic mapping, sensor, assertion, finalizer graph:
-  `base_amount/recheck_flow.py`
-- recheck Run 생성, 대상 수집/실패 보고, target-summary readiness, complete/failure:
-  `base_amount/recheck_runtime.py`
-
-snapshot 대상 선정과 response 검증은 기존 Backend client를 그대로 사용한다.
-
-### 8.3 Manual 이동
-
-`nara_bid_notice_base_amount_manual.py`에서 다음을 이동한다.
-
-- request resolve, mapped TaskGroup과 내부 dependency:
-  `base_amount/manual_flow.py`
-- pending 조회, claim, 단건 수집/접수, 최종 나라장터 실패 보고, readiness/complete:
-  `base_amount/manual_runtime.py`
-
-claim token은 runtime 호출 인자로 명시적으로 전달하고, 모듈 전역 상태에 저장하지
+runtime은 Airflow decorator, DAG 생성, dependency 연산과 TaskGroup을 만들지 않는다.
+Airflow의 명시적 비재시도 실패가 필요한 계약 오류는 기존과 동일하게
+`AirflowFailException`으로 변환할 수 있으나, task state와 XCom을 직접 조회하지
 않는다.
 
-## 9. 구현 단계
+### 4.4 기존 공용 코드
 
-### Slice 1: `base-amount-window-flow-runtime`
+다음 책임은 이번 작업에서 이동하거나 복제하지 않는다.
 
-- `base_amount` 패키지와 검증된 최소 `shared_runtime.py` 도입
-- Window 전용 flow/runtime 분리
-- Window DAG 파일을 metadata와 `build_window_flow()` 호출 중심으로 축소
-- Recheck와 Manual DAG는 기존 코드로 계속 동작
+- `backend.purchase_item_client`: Backend HTTP 요청·응답 body와 UUID/status 검증
+- `nara.purchase_item_payloads`: 업무 유형별 endpoint와 원문 envelope 계약
+- `purchase_item_automatic`: 공고번호별 첫 page, remaining page, 원문 전달과
+  나라장터 최종 실패 결과 보고
+- `nara.airflow_config`: `nara_api` pool과 공통 나라장터 retry 정책
+- `task_execution`: retryable/non-retryable 외부 오류 처리와 공통 로그 실행 경계
+- `pipeline_logging`: event code와 허용된 구조화 로그 field
 
-완료 시점에는 Window DAG와 나머지 두 기존 DAG가 모두 import되고 실행 가능해야
-한다. 공통 helper는 이후 mode가 사용하기 전이라도 실제 Window 책임에 필요한
-구현만 포함한다.
+Manual runtime은 기존 helper를 조합하며 같은 HTTP 계약을 다시 구현하지 않는다.
 
-### Slice 2: `base-amount-recheck-flow-runtime`
+## 5. Task 계약
 
-- Recheck 전용 flow/runtime 분리
-- snapshot, dynamic target, final remote failure outcome, target-summary readiness와
-  generic finalizer를 그대로 이동
-- Recheck DAG 파일을 metadata와 `build_recheck_flow()` 호출 중심으로 축소
-- Slice 1의 shared helper 중 의미가 완전히 같은 부분만 재사용
+### 5.1 `resolve_request_id`
 
-완료 시점에는 Window와 Recheck가 새 구조로, Manual은 기존 구조로 모두 import되고
-실행 가능해야 한다.
+입력:
 
-### Slice 3: `base-amount-manual-flow-runtime`
+- `dag_run.conf.requestId`
+- `dag_run.conf.triggerGeneration`
 
-- Manual 전용 flow/runtime 분리
-- mapped TaskGroup, claim/token, no-op, Nara failure report와 per-request assertion 유지
-- Manual DAG 파일을 metadata와 `build_manual_flow()` 호출 중심으로 축소
-- 세 mode 이동 후 실제 사용처가 둘 이상인 helper만 shared runtime에 남기고 이름과
-  책임을 최종 정리
+동작:
 
-완료 시점에는 세 DAG가 모두 새 구조로 동작하며 기존 거대 DAG 안에 task/runtime
-구현이 남지 않아야 한다.
+- conf가 object인지 확인한다.
+- 두 값을 boolean이 아닌 양의 정수로 검증한다.
 
-각 Slice에서 모듈을 절반만 옮겨 다음 Slice가 없으면 import되지 않는 상태를 만들지
-않는다. 저수준 client 계약 변경이 필요하다고 판명되면 구조 이동과 섞어 임의로
-수정하지 않고 설계 충돌로 보고한다.
+출력 XCom:
 
-## 10. 구현 기본 검증 경계
+```json
+{
+  "requestId": 7,
+  "triggerGeneration": 3
+}
+```
 
-설계 문서에서 test workflow의 테스트 목록이나 반례를 미리 정하지 않는다. 구현자는
-각 Slice가 실행 가능한 구조인지 다음 기본 경계로 확인한다.
+저장:
+
+- Airflow metadata DB의 작은 제어 XCom만 사용한다.
+
+### 5.2 `claim_manual_request`
+
+입력:
+
+- `resolve_request_id`의 control XCom
+
+동작:
+
+- Backend claim endpoint에 `triggerGeneration`을 전달한다.
+- `requestId`와 generation echo, `MANUAL_REPAIR`, `PURCHASE_ITEM`, 업무 유형,
+  source operation과 UUID token 계약은 기존 client가 검증한다.
+- claim 성공 시 응답의 업무 유형에 맞는 나라장터 source operation을 한 번 더
+  현재 source config와 대조한다.
+
+출력 XCom:
+
+- 미선점: `requestId`, `triggerGeneration`, `claimed=false`
+- 선점: 위 값과 collection run, target, 공고, 업무 유형, request key,
+  `processingToken`
+
+Backend 저장:
+
+- 요청 claim과 processing token 소유권은 Backend가 확정한다.
+
+### 5.3 `collect_and_post_direct_pages`
+
+입력:
+
+- claim context XCom
+
+동작:
+
+- 미선점이면 외부 호출 없이 종료한다.
+- 선점이면 Backend가 확정한 공고번호, 차수, 업무 유형과 direct request key로
+  물품 또는 용역 구매품목 API를 조회한다.
+- 첫 page의 `totalCount`로 page 수를 계산하고 같은 task 실행 안에서 remaining
+  page를 순차 처리한다.
+- 각 page 원문에는 Manual request ID와 processing token을 포함해 Backend에
+  전달한다.
+- 나라장터 호출이 Airflow retry까지 최종 실패하면 같은 request ID와 token을
+  포함한 target failure 결과를 Backend에 보고한다.
+
+출력:
+
+- `do_xcom_push=False`; 원문 JSON이나 Backend 응답을 Airflow metadata DB에
+  저장하지 않는다.
+
+Airflow 실행 정책:
+
+| 항목 | 값 |
+|---|---|
+| pool | `nara_api` |
+| priority weight | `100` |
+| weight rule | `absolute` |
+| retries | `2` |
+| retry delay | 1분 |
+| exponential backoff | 활성 |
+| max retry delay | 2분 |
+| execution timeout | 30분 |
+
+### 5.4 `wait_for_purchase_item_readiness`
+
+입력:
+
+- claim context XCom
+
+동작:
+
+- 미선점이면 즉시 완료한다.
+- 선점이면 같은 collection run의 `PURCHASE_ITEM` readiness를 조회한다.
+- failed payload가 있으면 즉시 실패한다.
+- pending payload가 있으면 아직 완료되지 않은 sensor 결과를 반환한다.
+- missing target이 있으면 대기로 숨기지 않고 불일치로 실패한다.
+- pending, failed, missing이 없고 `readyToComplete=true`일 때만 완료한다.
+- 나머지 조합은 Backend readiness 계약 모순으로 실패한다.
+
+Sensor 정책:
+
+| 항목 | 값 |
+|---|---|
+| mode | `reschedule` |
+| poke interval | 60초 |
+| timeout | 30분 |
+| soft fail | `False` |
+
+### 5.5 `complete_manual_request`
+
+입력:
+
+- claim context XCom
+
+동작:
+
+- 미선점이면 `NOT_CLAIMED` control result를 반환한다.
+- 선점이면 Manual request ID와 claim에서 받은 동일한 processing token으로
+  Backend complete endpoint를 호출한다.
+
+출력 XCom:
+
+- 미선점 control result 또는 Backend terminal response
+
+### 5.6 `assert_manual_terminal_status`
+
+입력:
+
+- complete 결과 XCom
+
+동작:
+
+- `NOT_CLAIMED`, `SUCCEEDED`, `NO_DATA`는 성공으로 종료한다.
+- `FAILED`는 Backend가 failure를 확정한 정상적인 terminal 응답이지만 Airflow
+  DagRun은 실패해야 하므로 `AirflowFailException`을 발생시킨다.
+- 미지원 status는 계약 오류로 실패한다.
+
+Airflow 실행 정책:
+
+- retries `0`
+- `do_xcom_push=False`
+
+### 5.7 `finalize_manual_orchestration_failure`
+
+입력:
+
+- 직접 task argument는 없다.
+- TaskInstance에서 현재 run의 필수 terminal task state, claim XCom과 complete
+  XCom을 읽는다.
+
+동작:
+
+- readiness, complete, terminal assertion이 모두 성공하면 종료한다.
+- claim이 없거나 미선점이면 종료한다.
+- complete 결과가 이미 `SUCCEEDED`, `NO_DATA`, `FAILED`면 Backend가 terminal
+  authority를 갖고 있으므로 중복 failure를 보고하지 않는다.
+- 그 밖의 orchestration 실패는 claim의 request ID와 동일 processing token으로
+  Backend failure endpoint를 호출한다.
+- Backend가 409 ownership conflict를 반환하면 오래된 worker가 소유권을 잃은
+  정상 fencing 결과로 로그를 남기고 종료한다.
+- ownership conflict 이외 오류는 숨기지 않고 전파한다.
+
+Airflow 실행 정책:
+
+- trigger rule `all_done`
+- retries `0`
+- `do_xcom_push=False`
+- resolve, claim, collect, readiness, complete, terminal assertion 모두를 upstream으로
+  유지한다.
+
+## 6. processingToken fencing 계약
+
+Manual request의 실행 권한은 Backend claim 응답의 `processingToken`이 증명한다.
+
+```text
+requestId + triggerGeneration
+  -> Backend conditional claim
+  -> processingToken 발급
+  -> 각 원문 page에 manualCollectionRequestId + manualProcessingToken 전달
+  -> complete 또는 orchestration failure에도 같은 token 전달
+```
+
+보존 원칙:
+
+- token은 claim context XCom에서 task argument로 명시적으로 전달한다.
+- token을 module global, Airflow Variable, 환경 변수 또는 별도 cache에 저장하지 않는다.
+- 구조화 로그와 오류 메시지에 token을 기록하지 않는다.
+- 이전 generation이나 오래된 worker가 token을 가지고 도착해도 Backend가 conditional
+  update로 결과 반영을 거부할 수 있어야 한다.
+- ownership conflict는 orchestration failure의 늦은 보고에서만 멱등 종료한다.
+  claim, 원문 접수와 complete의 다른 계약 오류를 ownership loss로 넓게 숨기지 않는다.
+
+## 7. Backend와 나라장터 API 계약
+
+### 7.1 Backend
+
+| 목적 | Method / Path | 주요 입력 |
+|---|---|---|
+| Manual claim | `POST /internal/v1/nara/purchase-item-collection-requests/{requestId}/claim` | `triggerGeneration` |
+| 원문 접수 | `POST /internal/v1/nara/bid-notice-purchase-items/source-payloads` | 원문 envelope, target ID, Manual request ID/token |
+| 나라장터 최종 실패 보고 | `POST /internal/v1/nara/bid-notice-purchase-items/collection-failures` | target, request key, safe error, Manual request ID/token |
+| readiness | `GET /internal/v1/nara/collection-runs/{collectionRunId}/operations/PURCHASE_ITEM/readiness` | run ID |
+| Manual complete | `POST /internal/v1/nara/purchase-item-collection-requests/{requestId}/complete` | Manual processing token |
+| orchestration failure | `POST /internal/v1/nara/purchase-item-collection-requests/{requestId}/failure` | token, safe error code/message |
+
+HTTP body와 response 검증은 기존 Backend client가 소유한다. Manual runtime은 endpoint를
+조립하고 `execute_remote_call()`을 통해 호출하며 body validation을 복제하지 않는다.
+
+### 7.2 나라장터
+
+Backend claim의 `businessType`으로 기존 source config를 선택한다.
+
+| businessType | source operation |
+|---|---|
+| `GOODS` | `getBidPblancListInfoThngPurchsObjPrdct` |
+| `SERVICE` | `getBidPblancListInfoServcPurchsObjPrdct` |
+
+공고번호별 `inqryDiv=2` 조회, page 번호, page 크기, request key와 원문 envelope 규칙은
+`nara.purchase_item_payloads`를 그대로 사용한다.
+
+## 8. 설정과 secret
+
+task 실행 시에만 다음 설정을 읽는다.
+
+| 설정 | 성격 |
+|---|---|
+| `MATE_BACKEND_BASE_URL` | 필수 Backend base URL |
+| `MATE_BACKEND_INGESTION_TOKEN` | 선택 Bearer token |
+| `MATE_BACKEND_HTTP_TIMEOUT_SECONDS` | Backend timeout, 기본 10초 |
+| `NARA_SERVICE_KEY` | 필수 나라장터 service key |
+| `NARA_GOODS_PURCHASE_ITEM_URL` | 물품 구매품목 endpoint override |
+| `NARA_SERVICE_PURCHASE_ITEM_URL` | 용역 구매품목 endpoint override |
+| `NARA_PURCHASE_ITEM_NUM_OF_ROWS` | page 크기, 기본 999 |
+| `NARA_PURCHASE_ITEM_TIMEOUT_SECONDS` | 나라장터 timeout, 기본 10초 |
+
+`nara_api` pool 정책은 기존 `nara.airflow_config`를 사용한다. service key, ingestion
+token, 원문 JSON과 processing token은 로그에 남기지 않는다.
+
+## 9. retry, 중복, 장애 복구
+
+### 9.1 retry와 멱등성
+
+- DAG 기본 retry `1`을 유지한다.
+- 나라장터를 호출하는 collect task는 공통 나라장터 정책의 retry `2`와 지수
+  backoff를 유지한다.
+- Backend client와 task execution helper의 retryable/non-retryable 분류를 변경하지
+  않는다.
+- 같은 page는 Backend가 발급한 direct request key에 page 번호를 붙인 결정적
+  request key를 사용한다.
+- Backend 원문 접수와 실패 보고의 멱등성 계약을 유지한다.
+
+### 9.2 Worker 중단과 오래된 실행
+
+- task retry나 DagRun 재실행 시 Backend claim이 동일 request generation의 소유권을
+  판정한다.
+- 미선점 응답은 나라장터 호출과 terminal 변경 없이 정상 종료한다.
+- processing token이 바뀐 뒤 도착한 이전 worker의 결과는 Backend fencing이 거부한다.
+- readiness는 Backend processing Job이 terminal이 될 때까지 reschedule 방식으로
+  worker slot을 반납한다.
+- orchestration failure finalizer는 task failure를 Backend 요청 상태와 연결하되 이미
+  terminal인 요청을 덮어쓰지 않는다.
+
+### 9.3 Backfill
+
+이 DAG는 관리자 단건 복구 전용이며 schedule과 catchup이 없다. 시간 window backfill,
+자동 누락 탐지와 batch pending-request 처리는 이 DAG의 책임이 아니다.
+
+## 10. XCom과 저장 경계
+
+Airflow metadata DB에는 orchestration에 필요한 작은 제어 데이터만 저장한다.
+
+| Task | XCom |
+|---|---|
+| resolve | request ID, trigger generation |
+| claim | claim 여부와 선점된 control context/token |
+| collect | 없음 |
+| readiness | sensor control result |
+| complete | terminal control result |
+| assert | 없음 |
+| finalizer | 없음 |
+
+나라장터 원문 JSON은 task 메모리에서 Backend 원문 API로 전달하며 XCom에 저장하지
+않는다. 도메인 데이터와 Manual request 상태, target 결과, processing Job 상태는
+Backend가 소유한다. Airflow는 application DB에 직접 쓰지 않는다.
+
+## 11. 구현 Slice
+
+### 단일 Slice: `purchase-item-manual-flow-runtime`
+
+하나의 실행 가능한 수직 Slice로 다음을 함께 완료한다.
+
+1. `purchase_item` 패키지와 `manual_flow.py`, `manual_runtime.py`를 추가한다.
+2. DAG의 task/sensor/dependency를 동일 ID와 동일 graph로 flow builder에 이동한다.
+3. 환경 설정, Backend·나라장터 실행, 로그와 상태 판단을 runtime으로 이동한다.
+4. flow finalizer는 Airflow task state와 XCom만 읽고, 실제 failure 보고와 ownership
+   conflict 처리는 runtime에 위임한다.
+5. DAG 파일을 metadata와 `build_manual_flow()` 호출 중심으로 축소한다.
+6. 기존 저수준 client와 shared direct collection helper는 재사용하고 불필요한
+   공통 factory를 만들지 않는다.
+
+이 작업은 파일 이동 순서만 따로 완료할 수 없다. runtime만 옮기면 기존 DAG에 중복
+wrapper가 남고, flow만 옮기면 외부 호출 코드가 다시 flow에 집중된다. 단일 DAG의
+정적 graph이므로 두 책임과 DAG entry를 한 Slice에서 함께 연결해야 각 완료 시점이
+import 가능하고 실행 가능한 상태가 된다.
+
+## 12. 구현 검증 경계
+
+설계 문서에서는 test workflow가 판단할 반례나 테스트 목록을 선결하지 않는다.
+구현 단계는 동작을 새로 증명하는 테스트 설계가 아니라 구조 이동 후 저장소가 실행
+가능한지 확인한다.
 
 - Python source compile 성공
 - Airflow 3.2.1 DagBag import error 없음
-- 세 DAG의 ID, metadata와 parameter 계약 유지
-- 기존 Task ID 집합 유지
-- 기존 upstream/downstream graph signature 유지
-- dynamic mapping과 mapped TaskGroup 구조 유지
-- XCom 생성 여부와 작은 결과 shape 유지
-- 나라장터 task의 pool, retry, backoff와 priority 유지
-- sensor mode, interval, timeout과 trigger rule 유지
-- branch target과 failure finalizer의 권위 task 유지
-- parse 반복 시 동일한 결정적 graph 생성
-- import 방향과 순환 의존 부재 확인
-- 전체 기존 repository validation, style과 workflow check 통과
-- `git diff --check` 통과
+- DAG ID, schedule, task ID, dependency와 task-level 설정 보존
+- parse-time network, DB, download, secret 조회 없음
+- 기존 repository 회귀 실행 결과 확인
+- Docker Compose 설정 해석 성공
+- `git diff --check`와 workflow check 통과
 
-구현 중 기존 동작과 계획이 충돌하면 테스트 기대값을 구조 변경에 맞춰 임의로
-바꾸지 않는다. 먼저 production 계약과 실제 graph를 대조하고 동작 변경이 필요한지
-보고한다.
+동작 기대값과 충돌하는 기존 테스트가 있으면 production 계약을 테스트에 맞춰
+되돌리지 않는다. test workflow가 승인 계획과 실제 diff를 독립적으로 판단한다.
 
-## 11. 설정, Backfill과 운영 계약
+## 13. 로컬 실행
 
-기존 환경 변수와 기본값을 유지한다.
+필수 전제:
 
-- `NARA_SERVICE_KEY`
-- `NARA_CONSTRUCTION_BASE_AMOUNT_URL`
-- `NARA_BID_PRICE_CALCULATION_A_URL`
-- `NARA_BASE_AMOUNT_NUM_OF_ROWS`
-- `NARA_BASE_AMOUNT_TIMEOUT_SECONDS`
-- `MATE_BACKEND_BASE_URL`
-- `MATE_BACKEND_INGESTION_TOKEN`
-- `MATE_BACKEND_HTTP_TIMEOUT_SECONDS`
-- Airflow `nara_api` pool
+```text
+Airflow 3.2.1 환경 실행
+Mate Backend 실행
+NARA_SERVICE_KEY 설정
+MATE_BACKEND_BASE_URL 설정
+nara_api pool 초기화
+Backend에 해당 Manual request 존재
+```
 
-Window의 수동 `window_start/window_end` BACKFILL 동작, Recheck의 5분 anchor와 Manual의
-직접 request ID 실행도 유지한다. deterministic Collection Run key, request key와
-Backend 멱등 계약은 변경하지 않는다.
+Backend의 정상 trigger 경로를 우선 사용한다. DAG를 직접 확인해야 할 때는 Backend가
+발급한 현재 generation과 일치하는 값을 사용한다.
 
-진행 중인 DagRun, task clear와 운영 UI가 같은 DAG/Task ID를 계속 참조할 수 있어야
-한다. 배포를 위해 Backend 또는 DB migration은 필요하지 않다.
+```bash
+airflow dags trigger nara_bid_notice_purchase_item_manual \
+  --conf '{"requestId": 7, "triggerGeneration": 3}'
+```
 
-## 12. Wiki Update Check
+임의 ID나 오래된 generation은 claim되지 않을 수 있으며 이는 정상 fencing 결과다.
+로컬 runbook의 기존 DAG 이름과 실행 전제는 구조 리팩토링으로 바뀌지 않는다.
 
-MAT-80은 Backend ownership, Collection Run, source payload, retry/backfill과 상태 전이
-계약을 변경하지 않는다. 현재는 기존 기능의 내부 책임 배치만 바로잡는 리팩토링이므로
-새 ADR이나 domain 문서는 필요하지 않다.
+## 14. 운영 전환 고려사항
 
-세 DAG 리팩토링 결과가 향후 다른 DAG에도 강제할 안정적인 저장소 규칙으로
-확정되면, 구현·리뷰 후 `mate-docs` architecture 또는 lesson으로 승격할지 다시
-판단한다. 단순 파일 이동 기록은 장기 문서에 남기지 않는다.
+- Airflow UI에서 기존 DAG와 Task ID 이력이 끊기지 않아야 한다.
+- Manual 요청은 schedule이 아니라 Backend trigger로만 시작한다.
+- `max_active_runs=4`와 `nara_api` pool 제한을 함께 유지한다.
+- collect task 하나가 대상의 전체 page를 순차 처리하는 현재 실행 시간을 보존한다.
+- sensor는 `reschedule`로 worker를 장시간 점유하지 않는다.
+- finalizer가 Backend failure 보고에 실패하면 DagRun 실패를 숨기지 않는다.
+- 409 ownership conflict만 오래된 실행의 정상 종료로 취급한다.
+- token, service key, 원문 JSON과 전체 endpoint query는 로그에 노출하지 않는다.
 
-## 13. 변경 보호
+## 15. 예상 변경 파일
 
-현재 사용자가 수정한 다음 파일은 MAT-80 범위가 아니며 모든 Slice에서 보존한다.
+신규:
+
+- `plugins/mate_pipelines/purchase_item/__init__.py`
+- `plugins/mate_pipelines/purchase_item/manual_flow.py`
+- `plugins/mate_pipelines/purchase_item/manual_runtime.py`
+
+수정:
+
+- `dags/nara_bid_notice_purchase_item_manual.py`
+- `implementation_plan.md`
+
+구조 이동에 따른 import 경로 정합성이 필요한 경우에만 기존 테스트의 import/fixture가
+후속 workflow에서 조정될 수 있다. 다음 파일은 동작 계약의 원천이므로 이번
+리팩토링에서 수정하지 않는 것을 기본으로 한다.
+
+- `plugins/mate_pipelines/backend/purchase_item_client.py`
+- `plugins/mate_pipelines/nara/purchase_item_payloads.py`
+- `plugins/mate_pipelines/purchase_item_automatic.py`
+- `README.md`
+- `docs/nara-local-runbook.md`
+- `.env.example`
+- `docker-compose.yaml`
+
+사용자 소유 변경인 다음 파일은 절대 수정하거나 되돌리지 않는다.
 
 - `.agents/bin/workflow`
 - `.agents/workflows/implement.md`
 
-명시적 요청 없이 reset, checkout, revert, format 또는 덮어쓰지 않는다. 커밋과 PR을
-만들 때도 MAT-80 변경에 포함하지 않는다.
+## 16. 남은 위험
+
+### 16.1 Runtime 분리 후 patch 위치 변경
+
+기존 일부 테스트가 task callable의 module global을 직접 patch한다. runtime 분리 후
+patch 대상 모듈이 달라질 수 있다. 이는 production 동작 변화가 아니라 내부 경계가
+명확해진 결과이며, 테스트가 DAG 파일 내부 구현에 과도하게 결합돼 있었는지는 test
+workflow가 독립적으로 판단한다.
+
+### 16.2 Task state 관측
+
+failure finalizer는 Airflow metadata DB의 task state와 XCom에 의존한다. 이 코드를
+runtime으로 숨기면 Airflow orchestration 책임이 섞이므로 state/XCom 획득은 flow에
+남겨야 한다. 반대로 Backend failure HTTP 호출은 runtime에 둬야 한다.
+
+### 16.3 자동·수동 helper 경계
+
+`purchase_item_automatic.py`라는 현재 이름과 달리 공고번호별 direct helper는 자동과
+수동이 함께 사용한다. 이번에 이름까지 바꾸면 MAT-79 자동 흐름의 import와 회귀 범위를
+불필요하게 넓힌다. 이름 정리는 구매품목 전체 패키지 재편이 별도 track으로 승인될
+때 수행한다.
+
+### 16.4 실환경 외부 호출
+
+구조 리팩토링은 실제 나라장터와 Backend의 가용성, 운영 token과 endpoint 설정을
+변경하지 않는다. 저장소 검증이 통과해도 운영 환경의 실제 trigger와 외부 통신은
+별도 배포 확인이 필요하다.
+
+## 17. Wiki Update Check
+
+이번 작업은 기존에 승인·문서화된 Manual 구매품목 수집 계약을 변경하지 않는
+repository 내부 구조 리팩토링이다.
+
+- 새 도메인 규칙 없음
+- 새 Backend/Pipeline 경계 없음
+- 새 운영 정책 없음
+- 반복 가능한 새 장애 교훈 없음
+
+따라서 `mate-docs` ADR, architecture, domain, lesson 문서는 수정하지 않는다.
+Linear MAT-81이 현재 실행 track이며 MAT-62, MAT-79와 related 관계가 이미 연결돼
+있으므로 추가 issue나 blocking 관계도 만들지 않는다.
