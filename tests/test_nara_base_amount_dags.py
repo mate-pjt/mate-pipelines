@@ -1,5 +1,8 @@
 import os
 from pathlib import Path
+import subprocess
+import sys
+import textwrap
 import unittest
 from unittest.mock import Mock, patch
 
@@ -7,6 +10,15 @@ import pendulum
 from airflow.dag_processing.dagbag import DagBag
 from airflow.sdk.exceptions import AirflowFailException
 from airflow.utils.state import TaskInstanceState
+from mate_pipelines.base_amount import (
+    manual_flow,
+    manual_runtime,
+    recheck_flow,
+    recheck_runtime,
+    shared_runtime,
+    window_flow,
+    window_runtime,
+)
 from mate_pipelines.remote_errors import RemoteErrorType
 from mate_pipelines.task_execution import FinalRemoteCallFailure
 
@@ -27,6 +39,90 @@ def task_setting(task, name):
     return getattr(task, "partial_kwargs", {}).get(name)
 
 
+def edge_signature(dag):
+    return {
+        (upstream_task_id, task.task_id)
+        for task in dag.tasks
+        for upstream_task_id in task.upstream_task_ids
+    }
+
+
+def param_values(dag):
+    return {
+        name: getattr(param, "value", param)
+        for name, param in dag.params.items()
+    }
+
+
+WINDOW_EDGES = {
+    ("build_collection_window", "create_collection_run"),
+    ("build_collection_window", "choose_base_amount_finalization_path"),
+    ("create_collection_run", "build_first_base_amount_page_plan"),
+    ("create_collection_run", "wait_for_base_amount_readiness"),
+    ("create_collection_run", "complete_base_amount_operation"),
+    ("create_collection_run", "choose_base_amount_finalization_path"),
+    ("build_first_base_amount_page_plan", "sync_first_base_amount_page"),
+    ("build_first_base_amount_page_plan", "build_remaining_base_amount_page_plans"),
+    ("build_first_base_amount_page_plan", "choose_base_amount_finalization_path"),
+    ("sync_first_base_amount_page", "build_remaining_base_amount_page_plans"),
+    ("sync_first_base_amount_page", "wait_for_base_amount_readiness"),
+    ("sync_first_base_amount_page", "choose_base_amount_finalization_path"),
+    ("build_remaining_base_amount_page_plans", "sync_remaining_base_amount_page"),
+    ("build_remaining_base_amount_page_plans", "choose_base_amount_finalization_path"),
+    ("sync_remaining_base_amount_page", "wait_for_base_amount_readiness"),
+    ("sync_remaining_base_amount_page", "choose_base_amount_finalization_path"),
+    ("wait_for_base_amount_readiness", "complete_base_amount_operation"),
+    ("wait_for_base_amount_readiness", "choose_base_amount_finalization_path"),
+    ("complete_base_amount_operation", "choose_base_amount_finalization_path"),
+    ("choose_base_amount_finalization_path", "fail_base_amount_operation"),
+    ("choose_base_amount_finalization_path", "skip_base_amount_failure"),
+}
+
+RECHECK_EDGES = {
+    ("build_recheck_window", "create_recheck_run"),
+    ("build_recheck_window", "choose_recheck_finalization_path"),
+    ("create_recheck_run", "sync_recheck_target"),
+    ("create_recheck_run", "wait_for_recheck_readiness"),
+    ("create_recheck_run", "complete_recheck_operation"),
+    ("create_recheck_run", "choose_recheck_finalization_path"),
+    ("sync_recheck_target", "wait_for_recheck_readiness"),
+    ("sync_recheck_target", "choose_recheck_finalization_path"),
+    ("wait_for_recheck_readiness", "complete_recheck_operation"),
+    ("wait_for_recheck_readiness", "choose_recheck_finalization_path"),
+    ("complete_recheck_operation", "assert_recheck_complete_status"),
+    ("complete_recheck_operation", "choose_recheck_finalization_path"),
+    ("assert_recheck_complete_status", "choose_recheck_finalization_path"),
+    ("choose_recheck_finalization_path", "fail_recheck_operation"),
+    ("choose_recheck_finalization_path", "skip_recheck_failure"),
+}
+
+MANUAL_EDGES = {
+    ("resolve_manual_request_ids", "process_manual_request.claim"),
+    ("process_manual_request.claim", "process_manual_request.collect_and_post_source"),
+    ("process_manual_request.claim", "process_manual_request.report_nara_failure_if_needed"),
+    ("process_manual_request.claim", "process_manual_request.wait_for_readiness"),
+    ("process_manual_request.claim", "process_manual_request.complete_operation"),
+    (
+        "process_manual_request.collect_and_post_source",
+        "process_manual_request.report_nara_failure_if_needed",
+    ),
+    (
+        "process_manual_request.report_nara_failure_if_needed",
+        "process_manual_request.wait_for_readiness",
+    ),
+    (
+        "process_manual_request.report_nara_failure_if_needed",
+        "process_manual_request.complete_operation",
+    ),
+    (
+        "process_manual_request.report_nara_failure_if_needed",
+        "process_manual_request.assert_final_outcome",
+    ),
+    ("process_manual_request.wait_for_readiness", "process_manual_request.complete_operation"),
+    ("process_manual_request.complete_operation", "process_manual_request.assert_final_outcome"),
+}
+
+
 class BaseAmountDagShapeTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -40,18 +136,91 @@ class BaseAmountDagShapeTests(unittest.TestCase):
             "nara_bid_notice_base_amount_recheck.py", "mate-base-amount-recheck"
         )
 
-    def test_all_three_dags_import_with_expected_schedules(self):
-        for bag in (self.window_bag, self.manual_bag, self.recheck_bag):
-            self.assertEqual(bag.import_errors, {})
-        self.assertIn("*/5 * * * *", repr(self.window.timetable))
-        self.assertIn("4-59/5 * * * *", repr(self.manual.timetable))
-        self.assertIn("2-59/5 * * * *", repr(self.recheck.timetable))
-        self.assertEqual(self.window.max_active_runs, 1)
-        self.assertEqual(self.manual.max_active_runs, 4)
-        self.assertEqual(self.recheck.max_active_runs, 1)
-        self.assertFalse(self.window.catchup)
-        self.assertFalse(self.manual.catchup)
-        self.assertFalse(self.recheck.catchup)
+    def test_all_three_dags_preserve_metadata(self):
+        cases = (
+            (
+                self.window_bag,
+                self.window,
+                "mate-base-amount-window",
+                "*/5 * * * *",
+                1,
+                "Collect construction base amounts from Nara in five-minute windows.",
+                {
+                    "window_minutes": 5,
+                    "overlap_minutes": 5,
+                    "window_start": "",
+                    "window_end": "",
+                    "num_of_rows": "",
+                },
+                {"mate", "nara", "bid-notice", "base-amount"},
+            ),
+            (
+                self.recheck_bag,
+                self.recheck,
+                "mate-base-amount-recheck",
+                "2-59/5 * * * *",
+                1,
+                "Automatically recheck construction base amounts and A-values.",
+                {"limit": 100},
+                {"mate", "nara", "bid-notice", "base-amount", "recheck"},
+            ),
+            (
+                self.manual_bag,
+                self.manual,
+                "mate-base-amount-manual",
+                "4-59/5 * * * *",
+                4,
+                "Process manual base-amount and A-value collection requests.",
+                {},
+                {"mate", "nara", "bid-notice", "base-amount", "manual"},
+            ),
+        )
+
+        for bag, dag, dag_id, schedule, max_active_runs, description, params, tags in cases:
+            with self.subTest(dag_id=dag_id):
+                self.assertEqual(bag.import_errors, {})
+                self.assertEqual(dag.dag_id, dag_id)
+                self.assertIn(schedule, repr(dag.timetable))
+                self.assertEqual(dag.max_active_runs, max_active_runs)
+                self.assertFalse(dag.catchup)
+                self.assertEqual(dag.description, description)
+                self.assertEqual(
+                    dag.start_date,
+                    pendulum.datetime(2026, 1, 1, tz="Asia/Seoul"),
+                )
+                self.assertEqual(dag.default_args, {"owner": "mate-pipelines", "retries": 1})
+                self.assertEqual(param_values(dag), params)
+                self.assertEqual(set(dag.tags), tags)
+
+    def test_all_three_dags_preserve_exact_task_and_dependency_signatures(self):
+        for dag, expected_edges in (
+            (self.window, WINDOW_EDGES),
+            (self.recheck, RECHECK_EDGES),
+            (self.manual, MANUAL_EDGES),
+        ):
+            with self.subTest(dag_id=dag.dag_id):
+                self.assertEqual(edge_signature(dag), expected_edges)
+                expected_task_ids = {
+                    task_id
+                    for edge in expected_edges
+                    for task_id in edge
+                }
+                self.assertEqual(set(dag.task_dict), expected_task_ids)
+
+    def test_dynamic_mapping_and_manual_task_group_identity_are_preserved(self):
+        self.assertEqual(
+            type(self.window.task_dict["sync_remaining_base_amount_page"]).__name__,
+            "DecoratedMappedOperator",
+        )
+        self.assertEqual(
+            type(self.recheck.task_dict["sync_recheck_target"]).__name__,
+            "DecoratedMappedOperator",
+        )
+        manual_group = self.manual.task_group.children["process_manual_request"]
+        self.assertEqual(type(manual_group).__name__, "MappedTaskGroup")
+        self.assertEqual(manual_group.group_id, "process_manual_request")
+        self.assertNotIn("choose_base_amount_finalization_path", self.manual.task_dict)
+        self.assertNotIn("choose_recheck_finalization_path", self.manual.task_dict)
 
     def test_nara_tasks_use_shared_pool_retry_policy_and_priorities(self):
         cases = (
@@ -69,13 +238,37 @@ class BaseAmountDagShapeTests(unittest.TestCase):
                 self.assertEqual(task_setting(task, "retries"), 2)
                 self.assertTrue(task_setting(task, "retry_exponential_backoff"))
 
-    def test_raw_source_tasks_do_not_push_xcom(self):
+    def test_xcom_and_terminal_assertion_contracts_are_preserved(self):
         for dag, task_id in (
             (self.window, "sync_remaining_base_amount_page"),
+            (self.window, "complete_base_amount_operation"),
             (self.recheck, "sync_recheck_target"),
+            (self.recheck, "assert_recheck_complete_status"),
+            (self.recheck, "fail_recheck_operation"),
+            (self.recheck, "skip_recheck_failure"),
+            (self.manual, "process_manual_request.complete_operation"),
+            (self.manual, "process_manual_request.assert_final_outcome"),
         ):
             with self.subTest(task_id=task_id):
                 self.assertFalse(task_setting(dag.task_dict[task_id], "do_xcom_push"))
+
+        self.assertTrue(
+            task_setting(self.window.task_dict["sync_first_base_amount_page"], "do_xcom_push")
+        )
+        self.assertTrue(
+            task_setting(self.recheck.task_dict["complete_recheck_operation"], "do_xcom_push")
+        )
+        self.assertEqual(
+            task_setting(self.recheck.task_dict["assert_recheck_complete_status"], "retries"),
+            0,
+        )
+        self.assertEqual(
+            task_setting(
+                self.manual.task_dict["process_manual_request.assert_final_outcome"],
+                "retries",
+            ),
+            0,
+        )
 
     def test_readiness_is_reschedule_and_precedes_completion(self):
         cases = (
@@ -91,8 +284,25 @@ class BaseAmountDagShapeTests(unittest.TestCase):
             with self.subTest(dag_id=dag.dag_id):
                 sensor = dag.task_dict[sensor_id]
                 self.assertEqual(sensor.mode, "reschedule")
+                self.assertEqual(sensor.poke_interval, 60)
                 self.assertEqual(sensor.timeout, 30 * 60)
+                self.assertFalse(sensor.soft_fail)
                 self.assertIn(complete_id, sensor.downstream_task_ids)
+
+        self.assertEqual(
+            self.window.task_dict["wait_for_base_amount_readiness"].trigger_rule.value,
+            "none_failed_min_one_success",
+        )
+        self.assertEqual(
+            self.recheck.task_dict["wait_for_recheck_readiness"].trigger_rule.value,
+            "all_done",
+        )
+        self.assertEqual(
+            self.manual.task_dict[
+                "process_manual_request.wait_for_readiness"
+            ].trigger_rule.value,
+            "all_success",
+        )
 
     def test_window_failure_finalizer_observes_required_execution(self):
         finalizer = self.window.task_dict["choose_base_amount_finalization_path"]
@@ -114,6 +324,84 @@ class BaseAmountDagShapeTests(unittest.TestCase):
             finalizer.downstream_task_ids,
             {"fail_recheck_operation", "skip_recheck_failure"},
         )
+
+    def test_parse_is_deterministic_and_has_no_runtime_config_or_http_side_effects(self):
+        script = textwrap.dedent(
+            """
+            import os
+            from contextlib import ExitStack
+            from unittest.mock import patch
+
+            from airflow.dag_processing.dagbag import DagBag
+
+            dags = (
+                ("nara_bid_notice_base_amount_window_sync.py", "mate-base-amount-window"),
+                ("nara_bid_notice_base_amount_recheck.py", "mate-base-amount-recheck"),
+                ("nara_bid_notice_base_amount_manual.py", "mate-base-amount-manual"),
+            )
+
+            def load_signatures():
+                signatures = []
+                for filename, dag_id in dags:
+                    bag = DagBag(
+                        dag_folder=os.path.join(os.environ["TEST_DAG_FOLDER"], filename),
+                        include_examples=False,
+                    )
+                    assert bag.import_errors == {}, bag.import_errors
+                    dag = bag.get_dag(dag_id)
+                    signatures.append(
+                        (
+                            dag_id,
+                            repr(dag.timetable),
+                            tuple(
+                                sorted(
+                                    (
+                                        task.task_id,
+                                        tuple(sorted(task.upstream_task_ids)),
+                                        tuple(sorted(task.downstream_task_ids)),
+                                    )
+                                    for task in dag.tasks
+                                )
+                            ),
+                        )
+                    )
+                return signatures
+
+            with ExitStack() as stack:
+                for getter in (
+                    "get_env",
+                    "get_env_int",
+                    "get_optional_env",
+                    "get_required_env",
+                ):
+                    stack.enter_context(
+                        patch(
+                            f"mate_pipelines.runtime_config.{getter}",
+                            side_effect=AssertionError(f"parse-time {getter} call"),
+                        )
+                    )
+                stack.enter_context(
+                    patch(
+                        "requests.sessions.Session.request",
+                        side_effect=AssertionError("parse-time HTTP call"),
+                    )
+                )
+                first = load_signatures()
+                second = load_signatures()
+
+            assert first == second
+            print("PARSE_OK")
+            """
+        )
+        result = subprocess.run(
+            [sys.executable, "-c", script],
+            check=False,
+            capture_output=True,
+            text=True,
+            env={**os.environ, "TEST_DAG_FOLDER": str(DAG_FOLDER)},
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("PARSE_OK", result.stdout)
 
 
 class BaseAmountDagCallableTests(unittest.TestCase):
@@ -142,7 +430,7 @@ class BaseAmountDagCallableTests(unittest.TestCase):
             },
             "logical_date": pendulum.datetime(2026, 8, 5, 9, 5, tz="Asia/Seoul"),
         }
-        with patch.dict(callable_.__globals__, {"get_current_context": Mock(return_value=context)}):
+        with patch.object(window_flow, "get_current_context", return_value=context):
             first = callable_()
             second = callable_()
         self.assertEqual(first, second)
@@ -150,13 +438,8 @@ class BaseAmountDagCallableTests(unittest.TestCase):
         self.assertEqual(first["queryWindow"]["inqryEndDt"], "202608050904")
         self.assertTrue(first["collectionRunKey"].startswith("NARA:BASE_AMOUNT:"))
 
-    def test_window_backend_log_context_reads_operation_status(self):
-        task_callable = self.window.task_dict[
-            "complete_base_amount_operation"
-        ].python_callable
-        context_builder = task_callable.__globals__["_backend_response_log_context"]
-
-        context = context_builder(
+    def test_shared_backend_log_context_reads_operation_status(self):
+        context = shared_runtime.backend_status_context(
             {
                 "runStatus": "PARTIALLY_FAILED",
                 "operationStatus": "PARTIALLY_FAILED",
@@ -166,35 +449,62 @@ class BaseAmountDagCallableTests(unittest.TestCase):
         self.assertEqual(context.status, "PARTIALLY_FAILED")
 
     def test_manual_direct_request_wins_and_invalid_id_is_rejected(self):
-        callable_ = self.manual.task_dict["resolve_manual_request_ids"].python_callable
-        direct_context = {"dag_run": Mock(conf={"manualRequestId": 9})}
         fetch_pending = Mock(return_value=[10])
-        with patch.dict(
-            callable_.__globals__,
-            {
-                "get_current_context": Mock(return_value=direct_context),
-                "fetch_pending_base_amount_manual_request_ids": fetch_pending,
-            },
+        with patch.object(
+            manual_runtime,
+            "fetch_pending_base_amount_manual_request_ids",
+            fetch_pending,
+        ), patch.object(
+            manual_runtime,
+            "execute_remote_call",
+            side_effect=lambda **kwargs: kwargs["action"](),
         ):
-            self.assertEqual(callable_(), [9])
+            self.assertEqual(manual_runtime.resolve_manual_request_ids_runtime(9), [9])
+            self.assertEqual(manual_runtime.resolve_manual_request_ids_runtime("9"), [9])
         fetch_pending.assert_not_called()
 
-        with patch.dict(
-            callable_.__globals__,
-            {"get_current_context": Mock(return_value={"dag_run": Mock(conf={"manualRequestId": "9"})})},
-        ):
-            self.assertEqual(callable_(), [9])
-
         for value in (True, 0, -1, 1.5, "not-a-number"):
-            with self.subTest(value=value), patch.dict(
-                callable_.__globals__,
-                {"get_current_context": Mock(return_value={"dag_run": Mock(conf={"manualRequestId": value})})},
-            ):
+            with self.subTest(value=value):
                 with self.assertRaises(AirflowFailException):
-                    callable_()
+                    manual_runtime.resolve_manual_request_ids_runtime(value)
+
+    def test_flow_tasks_delegate_to_mode_runtime_boundaries(self):
+        window_plan = {"pageNo": 1}
+        window_result = {"pageNo": 1, "totalCount": 0}
+        with patch.object(
+            window_flow,
+            "sync_window_page",
+            return_value=window_result,
+        ) as sync_window_page:
+            callable_ = self.window.task_dict[
+                "sync_first_base_amount_page"
+            ].python_callable
+            self.assertEqual(callable_(window_plan), window_result)
+        sync_window_page.assert_called_once_with(window_plan)
+
+        target = {"collectionRunId": 101}
+        with patch.object(
+            recheck_flow,
+            "sync_recheck_target_runtime",
+        ) as sync_recheck_target:
+            callable_ = self.recheck.task_dict["sync_recheck_target"].python_callable
+            self.assertIsNone(callable_(target))
+        sync_recheck_target.assert_called_once_with(target)
+
+        claim_context = {"requestId": 9, "claimed": False}
+        outcome = {"status": "NOT_CLAIMED", "requestId": 9}
+        with patch.object(
+            manual_flow,
+            "collect_and_post_manual_source",
+            return_value=outcome,
+        ) as collect_manual_source:
+            callable_ = self.manual.task_dict[
+                "process_manual_request.collect_and_post_source"
+            ].python_callable
+            self.assertEqual(callable_(claim_context), outcome)
+        collect_manual_source.assert_called_once_with(claim_context)
 
     def test_recheck_zero_targets_short_circuit_and_failed_status_surfaces(self):
-        create = self.recheck.task_dict["create_recheck_run"].python_callable
         backend_create = Mock(
             return_value={
                 "collectionRunId": None,
@@ -202,14 +512,20 @@ class BaseAmountDagCallableTests(unittest.TestCase):
                 "targets": [],
             }
         )
-        with patch.dict(
-            create.__globals__,
-            {
-                "create_base_amount_recheck_run": backend_create,
-                "execute_remote_call": lambda **kwargs: kwargs["action"](),
-            },
+        with patch.object(
+            recheck_runtime,
+            "create_base_amount_recheck_run",
+            backend_create,
+        ), patch.object(
+            recheck_runtime,
+            "execute_remote_call",
+            side_effect=lambda **kwargs: kwargs["action"](),
+        ), patch.dict(
+            os.environ,
+            {"MATE_BACKEND_BASE_URL": "http://backend"},
+            clear=False,
         ):
-            result = create(
+            result = recheck_runtime.create_recheck_targets(
                 {
                     "collectionRunKey": "key",
                     "windowStart": "start",
@@ -222,25 +538,33 @@ class BaseAmountDagCallableTests(unittest.TestCase):
         readiness = self.recheck.task_dict[
             "wait_for_recheck_readiness"
         ].python_callable
-        complete = self.recheck.task_dict["complete_recheck_operation"].python_callable
-        backend_call = Mock()
-        with patch.dict(
-            readiness.__globals__,
-            {
-                "fetch_collection_operation_readiness": backend_call,
-                "complete_base_amount_recheck_operation": backend_call,
-            },
+        with patch.object(
+            recheck_flow,
+            "is_recheck_ready",
+            side_effect=AssertionError("empty target list must not poll Backend"),
         ):
             self.assertTrue(readiness([]).is_done)
-            self.assertEqual(complete([]), {"operationStatus": "EMPTY"})
-        backend_call.assert_not_called()
+        with patch.object(
+            recheck_runtime,
+            "complete_base_amount_recheck_operation",
+            side_effect=AssertionError("empty target list must not complete Backend"),
+        ):
+            self.assertEqual(
+                recheck_runtime.complete_recheck_targets([]),
+                {"operationStatus": "EMPTY"},
+            )
 
-        assertion = self.recheck.task_dict["assert_recheck_complete_status"].python_callable
-        assertion({"operationStatus": "COMPLETED"})
-        assertion({"operationStatus": "PARTIALLY_FAILED"})
-        assertion({"operationStatus": "EMPTY"})
+        recheck_runtime.assert_recheck_terminal_status(
+            {"operationStatus": "COMPLETED"}
+        )
+        recheck_runtime.assert_recheck_terminal_status(
+            {"operationStatus": "PARTIALLY_FAILED"}
+        )
+        recheck_runtime.assert_recheck_terminal_status({"operationStatus": "EMPTY"})
         with self.assertRaises(AirflowFailException):
-            assertion({"operationStatus": "FAILED"})
+            recheck_runtime.assert_recheck_terminal_status(
+                {"operationStatus": "FAILED"}
+            )
 
     def test_recheck_finalizer_uses_backend_terminal_tasks_as_authority(self):
         callable_ = self.recheck.task_dict[
@@ -257,13 +581,10 @@ class BaseAmountDagCallableTests(unittest.TestCase):
             }
         }
 
-        with patch.dict(
-            callable_.__globals__,
-            {
-                "get_current_context": Mock(
-                    return_value={"task_instance": task_instance}
-                )
-            },
+        with patch.object(
+            recheck_flow,
+            "get_current_context",
+            return_value={"task_instance": task_instance},
         ):
             self.assertEqual(callable_(), "skip_recheck_failure")
 
@@ -299,13 +620,10 @@ class BaseAmountDagCallableTests(unittest.TestCase):
                 task_instance.run_id = "run-1"
                 task_instance.xcom_pull.return_value = [{"collectionRunId": 101}]
                 task_instance.get_task_states.return_value = {"run-1": states}
-                with patch.dict(
-                    callable_.__globals__,
-                    {
-                        "get_current_context": Mock(
-                            return_value={"task_instance": task_instance}
-                        )
-                    },
+                with patch.object(
+                    recheck_flow,
+                    "get_current_context",
+                    return_value={"task_instance": task_instance},
                 ):
                     self.assertEqual(callable_(), "fail_recheck_operation")
 
@@ -315,47 +633,101 @@ class BaseAmountDagCallableTests(unittest.TestCase):
         ].python_callable
         task_instance = Mock()
         task_instance.xcom_pull.return_value = []
-        with patch.dict(
-            callable_.__globals__,
-            {
-                "get_current_context": Mock(
-                    return_value={"task_instance": task_instance}
-                )
-            },
+        with patch.object(
+            recheck_flow,
+            "get_current_context",
+            return_value={"task_instance": task_instance},
         ):
             self.assertEqual(callable_(), "skip_recheck_failure")
         task_instance.get_task_states.assert_not_called()
 
+    def test_window_finalizer_handles_mapped_state_keys_and_zero_length_mapping(self):
+        callable_ = self.window.task_dict[
+            "choose_base_amount_finalization_path"
+        ].python_callable
+        required_non_mapped = {
+            task_id: TaskInstanceState.SUCCESS
+            for task_id in (
+                "build_collection_window",
+                "create_collection_run",
+                "build_first_base_amount_page_plan",
+                "sync_first_base_amount_page",
+                "build_remaining_base_amount_page_plans",
+                "wait_for_base_amount_readiness",
+                "complete_base_amount_operation",
+            )
+        }
+
+        cases = (
+            (
+                {**required_non_mapped, "sync_remaining_base_amount_page_0": TaskInstanceState.SUCCESS},
+                "skip_base_amount_failure",
+            ),
+            (
+                {**required_non_mapped, "sync_remaining_base_amount_page": TaskInstanceState.SKIPPED},
+                "skip_base_amount_failure",
+            ),
+            (
+                {**required_non_mapped, "sync_remaining_base_amount_page_0": TaskInstanceState.FAILED},
+                "fail_base_amount_operation",
+            ),
+            (
+                {key: value for key, value in required_non_mapped.items() if key != "complete_base_amount_operation"},
+                "fail_base_amount_operation",
+            ),
+        )
+        for states, expected_path in cases:
+            with self.subTest(states=states, expected_path=expected_path):
+                task_instance = Mock(dag_id=self.window.dag_id, run_id="run-1")
+                task_instance.get_task_states.return_value = {"run-1": states}
+                with patch.object(
+                    window_flow,
+                    "get_current_context",
+                    return_value={"task_instance": task_instance},
+                ):
+                    self.assertEqual(callable_(), expected_path)
+
     def test_window_preserves_first_page_before_total_count_validation(self):
-        callable_ = self.window.task_dict["sync_first_base_amount_page"].python_callable
-        sync_page = callable_.__globals__["sync_base_amount_page"]
         events = []
         source = {"payload": {"response": {"header": {"resultCode": "00"}}}}
 
-        with patch.dict(
-            sync_page.__globals__,
+        def invalid_total_count(payload):
+            events.append("validated")
+            raise window_runtime.BaseAmountPayloadError("malformed totalCount")
+
+        with patch.object(
+            window_runtime,
+            "collect_base_amount_window_source_payload",
+            return_value=source,
+        ), patch.object(
+            window_runtime,
+            "execute_remote_call",
+            side_effect=lambda **kwargs: kwargs["action"](),
+        ), patch.object(
+            window_runtime,
+            "post_source_payload_to_backend",
+            side_effect=lambda **kwargs: events.append("posted"),
+        ), patch.object(
+            window_runtime,
+            "get_base_amount_total_count",
+            side_effect=invalid_total_count,
+        ), patch.dict(
+            os.environ,
             {
-                "collect_base_amount_window_source_payload": Mock(return_value=source),
-                "execute_remote_call": lambda **kwargs: kwargs["action"](),
-                "_post_source_payload": Mock(side_effect=lambda payload: events.append("posted")),
-                "get_base_amount_total_count": Mock(
-                    side_effect=lambda payload: (
-                        events.append("validated"),
-                        (_ for _ in ()).throw(
-                            sync_page.__globals__["BaseAmountPayloadError"](
-                                "malformed totalCount"
-                            )
-                        ),
-                    )[1]
-                ),
+                "MATE_BACKEND_BASE_URL": "http://backend",
+                "NARA_SERVICE_KEY": "test-key",
             },
+            clear=False,
         ):
             with self.assertRaisesRegex(
                 AirflowFailException, "response contract is invalid"
             ):
-                sync_page(
+                window_runtime.sync_window_page(
                     {
-                        "queryWindow": {"inqryBgnDt": "202608050000", "inqryEndDt": "202608050009"},
+                        "queryWindow": {
+                            "inqryBgnDt": "202608050000",
+                            "inqryEndDt": "202608050009",
+                        },
                         "pageNo": 1,
                         "numOfRows": 999,
                         "collectionRunId": 101,
@@ -366,21 +738,164 @@ class BaseAmountDagCallableTests(unittest.TestCase):
         self.assertEqual(events, ["posted", "validated"])
 
     def test_manual_unclaimed_request_never_calls_nara(self):
-        callable_ = self.manual.task_dict[
-            "process_manual_request.collect_and_post_source"
-        ].python_callable
         collect = Mock()
-        with patch.dict(
-            callable_.__globals__,
-            {"collect_manual_base_amount_source_payload": collect},
+        with patch.object(
+            manual_runtime,
+            "collect_manual_base_amount_source_payload",
+            collect,
         ):
-            result = callable_({"requestId": 9, "claimed": False})
+            result = manual_runtime.collect_and_post_manual_source(
+                {"requestId": 9, "claimed": False}
+            )
 
         self.assertEqual(result, {"status": "NOT_CLAIMED", "requestId": 9})
         collect.assert_not_called()
 
+    def test_manual_claim_fencing_is_forwarded_to_successful_nara_collection(self):
+        claim_context = {
+            "claimed": True,
+            "requestId": 9,
+            "requestKey": "manual-request-key-9",
+            "processingToken": "manual-processing-token-9",
+            "collectionRunId": 101,
+            "bidNoticeId": 55,
+            "bidNtceNo": "20260805001",
+            "bidNtceOrd": "00",
+            "targetType": "BASE_AMOUNT",
+        }
+        collect = Mock(
+            return_value={
+                "payload": {
+                    "response": {
+                        "header": {"resultCode": "00"},
+                        "body": {"totalCount": 1, "items": {"item": [{}]}},
+                    }
+                }
+            }
+        )
+
+        with patch.dict(
+            os.environ,
+            {
+                "MATE_BACKEND_BASE_URL": "http://backend",
+                "NARA_SERVICE_KEY": "test-key",
+            },
+            clear=False,
+        ), patch.object(
+            manual_runtime,
+            "collect_manual_base_amount_source_payload",
+            collect,
+        ), patch.object(
+            manual_runtime,
+            "post_source_payload_to_backend",
+            return_value={"status": "ACCEPTED"},
+        ), patch.object(
+            manual_runtime,
+            "execute_remote_call_with_final_failure_outcome",
+            side_effect=lambda **kwargs: kwargs["action"](),
+        ), patch.object(
+            manual_runtime,
+            "execute_remote_call",
+            side_effect=lambda **kwargs: kwargs["action"](),
+        ):
+            outcome = manual_runtime.collect_and_post_manual_source(claim_context)
+
+        self.assertEqual(outcome["status"], manual_runtime.SOURCE_ACCEPTED)
+        collect.assert_called_once()
+        self.assertEqual(
+            collect.call_args.kwargs["request_key"],
+            claim_context["requestKey"],
+        )
+        self.assertEqual(
+            collect.call_args.kwargs["manual_processing_token"],
+            claim_context["processingToken"],
+        )
+
+    def test_manual_claim_fencing_is_forwarded_after_final_nara_failure(self):
+        claim_context = {
+            "claimed": True,
+            "requestId": 9,
+            "requestKey": "manual-request-key-9",
+            "processingToken": "manual-processing-token-9",
+            "collectionRunId": 101,
+            "bidNoticeId": 55,
+            "bidNtceNo": "20260805001",
+            "bidNtceOrd": "00",
+            "targetType": "BASE_AMOUNT",
+        }
+        report_failure = Mock(return_value={"technicalStatus": "FAILED"})
+
+        with patch.dict(
+            os.environ,
+            {"MATE_BACKEND_BASE_URL": "http://backend"},
+            clear=False,
+        ), patch.object(
+            manual_runtime,
+            "execute_remote_call_with_final_failure_outcome",
+            return_value=FinalRemoteCallFailure("NARA", RemoteErrorType.TIMEOUT),
+        ), patch.object(
+            manual_runtime,
+            "report_base_amount_manual_collection_failure",
+            report_failure,
+        ), patch.object(
+            manual_runtime,
+            "execute_remote_call",
+            side_effect=lambda **kwargs: kwargs["action"](),
+        ):
+            source_outcome = manual_runtime.collect_and_post_manual_source(
+                claim_context
+            )
+            final_outcome = manual_runtime.report_manual_nara_failure(
+                claim_context,
+                source_outcome,
+            )
+
+        self.assertEqual(
+            final_outcome["status"],
+            manual_runtime.NARA_FAILURE_REPORTED,
+        )
+        report_failure.assert_called_once()
+        self.assertEqual(
+            report_failure.call_args.kwargs["request_key"],
+            claim_context["requestKey"],
+        )
+        self.assertEqual(
+            report_failure.call_args.kwargs["manual_processing_token"],
+            claim_context["processingToken"],
+        )
+
+    def test_manual_reported_nara_failure_skips_completion_and_fails_request(self):
+        claim_context = {"requestId": 9, "claimed": True}
+        outcome = {
+            "status": manual_runtime.NARA_FAILURE_REPORTED,
+            "requestId": 9,
+            "errorType": "TIMEOUT",
+        }
+        readiness = self.manual.task_dict[
+            "process_manual_request.wait_for_readiness"
+        ].python_callable
+        complete = self.manual.task_dict[
+            "process_manual_request.complete_operation"
+        ].python_callable
+        assertion = self.manual.task_dict[
+            "process_manual_request.assert_final_outcome"
+        ].python_callable
+
+        with patch.object(
+            manual_flow,
+            "is_manual_ready",
+            side_effect=AssertionError("reported Nara failure must not poll Backend"),
+        ), patch.object(
+            manual_flow,
+            "complete_manual_operation",
+            side_effect=AssertionError("reported Nara failure must not complete Backend"),
+        ):
+            self.assertTrue(readiness(claim_context, outcome).is_done)
+            self.assertIsNone(complete(claim_context, outcome))
+        with self.assertRaisesRegex(AirflowFailException, "reported to Backend"):
+            assertion(outcome)
+
     def test_recheck_readiness_waits_and_rejects_missing_or_failed_results(self):
-        callable_ = self.recheck.task_dict["wait_for_recheck_readiness"].python_callable
         targets = [{"collectionRunId": 101}, {"collectionRunId": 101}]
         base = {
             "pendingPayloadCount": 0,
@@ -395,17 +910,25 @@ class BaseAmountDagCallableTests(unittest.TestCase):
         }
 
         def invoke(payload):
-            with patch.dict(
-                callable_.__globals__,
-                {
-                    "fetch_collection_operation_readiness": Mock(return_value=payload),
-                    "execute_remote_call": lambda **kwargs: kwargs["action"](),
-                },
+            with patch.object(
+                recheck_runtime,
+                "fetch_collection_operation_readiness",
+                return_value=payload,
+            ), patch.object(
+                recheck_runtime,
+                "execute_remote_call",
+                side_effect=lambda **kwargs: kwargs["action"](),
+            ), patch.dict(
+                os.environ,
+                {"MATE_BACKEND_BASE_URL": "http://backend"},
+                clear=False,
             ):
-                return callable_(targets)
+                return recheck_runtime.is_recheck_ready(targets)
 
-        self.assertTrue(invoke(base).is_done)
-        self.assertFalse(invoke({**base, "pendingPayloadCount": 1, "readyToComplete": False}).is_done)
+        self.assertTrue(invoke(base))
+        self.assertFalse(
+            invoke({**base, "pendingPayloadCount": 1, "readyToComplete": False})
+        )
         with self.assertRaises(AirflowFailException):
             invoke({**base, "failedPayloadCount": 1})
         with self.assertRaises(AirflowFailException):
@@ -424,7 +947,6 @@ class BaseAmountDagCallableTests(unittest.TestCase):
             )
 
     def test_recheck_final_nara_failure_is_recorded_without_canceling_other_targets(self):
-        callable_ = self.recheck.task_dict["sync_recheck_target"].python_callable
         report_failure = Mock(
             return_value={"technicalStatus": "RETRY_WAIT", "requestKey": "key-1"}
         )
@@ -442,21 +964,23 @@ class BaseAmountDagCallableTests(unittest.TestCase):
             {
                 "NARA_BASE_AMOUNT_NUM_OF_ROWS": "999",
                 "NARA_BASE_AMOUNT_TIMEOUT_SECONDS": "10",
+                "MATE_BACKEND_BASE_URL": "http://backend",
             },
             clear=False,
-        ), patch.dict(
-            callable_.__globals__,
-            {
-                "execute_remote_call_with_final_failure_outcome": Mock(
-                    return_value=FinalRemoteCallFailure(
-                        "NARA", RemoteErrorType.TIMEOUT
-                    )
-                ),
-                "report_base_amount_automatic_collection_failure": report_failure,
-                "execute_remote_call": lambda **kwargs: kwargs["action"](),
-            },
+        ), patch.object(
+            recheck_runtime,
+            "execute_remote_call_with_final_failure_outcome",
+            return_value=FinalRemoteCallFailure("NARA", RemoteErrorType.TIMEOUT),
+        ), patch.object(
+            recheck_runtime,
+            "report_base_amount_automatic_collection_failure",
+            report_failure,
+        ), patch.object(
+            recheck_runtime,
+            "execute_remote_call",
+            side_effect=lambda **kwargs: kwargs["action"](),
         ):
-            self.assertIsNone(callable_(target))
+            self.assertIsNone(recheck_runtime.sync_recheck_target_runtime(target))
 
         report_failure.assert_called_once()
         self.assertEqual(report_failure.call_args.kwargs["request_key"], "key-1")
