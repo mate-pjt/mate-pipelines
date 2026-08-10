@@ -43,9 +43,19 @@ description: Approved Airflow pipeline implementation workflow
    - DAG 파일에는 orchestration만 두고, 커지는 비즈니스 로직은 재사용 가능한 Python 모듈로 분리하라.
    - Task는 멱등하게 작성하라. 재시도 시 중복 저장, 중복 API 호출 부작용, 부분 완료 상태가 깨지지 않게 하라.
    - 파일 작성 후 `pipeline-conventions-check` 스킬로 점검하라.
+   - 검증 명령을 실행하기 전에 아래 구현 자가 점검을 수행하라.
+     - `git diff --name-only`, `git diff --stat`, 필요한 범위의 실제 diff를 읽고 승인된 계획과 slice 전략의 항목을 하나씩 대조한다.
+     - 실제 외부 API와 Backend 계약 예시를 다시 확인하고 빈 값, 단위, 인코딩, Airflow·Python 특수 동작을 근거 없이 일반화하지 않는다.
+     - DAG에는 orchestration만 남았는지, Task와 client/helper의 책임과 의존 방향이 분명한지 확인한다.
+     - retry, timeout, idempotency, XCom 크기, dynamic mapping, trigger rule, Pool과 자원 점유의 성공·실패·skip 경계를 확인한다.
+     - 설정값 경계, 중복 입력, redirect, 로그의 secret·원문 노출, import 시 부작용을 확인한다.
+     - 중복 분기, 긴 함수·모듈, 잘못된 package, 사용하지 않는 코드와 이후 DAG 확장을 어렵게 만드는 결합을 확인한다.
+   - 자가 점검에서 문제를 발견하면 현재 slice 안의 가장 작은 동작 보존 수정을 적용한다. 승인 계약이나 범위를 바꿔야 하면 수정하지 말고 사용자에게 보고한다.
+   - 자가 점검은 test workflow를 대신하지 않는다. 신규 테스트 목록을 선결하지 않되, 구현자가 확인할 수 있는 실제 외부 계약과 Airflow·Python 동작은 직접 검산한다.
    - 가능한 경우 DAG import check, lint/format check, 또는 현재 slice에 맞는 범위 제한 검증을 실행하라.
    - 에러가 나면 `diagnose` 스킬의 재현 -> 가설 -> 계측 -> 수정 절차를 따른다.
-   - slice 완료 시 유저에게 변경 파일, DAG/동작 변경, backend 계약 영향, 검증 결과, 남은 리스크를 짧게 보고하라.
+   - 미해결 correctness, 승인 계약 불일치, DAG 경계 위반이 없어야 slice를 완료로 보고할 수 있다.
+   - slice 완료 시 `Implementation Self-Review`로 계획 정합성, DAG·Task 책임, 자원·실패 경계, 보안·설정, 유지보수성을 pass/fail로 짧게 보고하고 변경 파일, DAG/동작 변경, Backend 계약 영향, 검증 결과, 남은 리스크를 함께 적어라.
    - Wiki Update Check를 수행하라. 장기 결정/교훈/도메인 변경만 `../mate-docs/docs`에 남긴다.
    - 단순 명령 실행 결과나 Git diff로 충분한 내용은 기록하지 마라.
    - 유저에게 "다음 조각 진행할까?" 확인을 받아라.
