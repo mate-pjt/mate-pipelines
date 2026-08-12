@@ -2,6 +2,8 @@ import unittest
 from unittest.mock import Mock, patch
 
 from mate_pipelines.nara.client import (
+    InqryDiv,
+    build_bid_notice_detail_params,
     fetch_purchase_item_bid_notice_page,
     fetch_purchase_item_window_page,
 )
@@ -12,6 +14,7 @@ from mate_pipelines.nara.purchase_item_payloads import (
     build_purchase_item_direct_source_payload,
     build_remaining_purchase_item_window_page_plans,
     collect_purchase_item_window_source_payload,
+    fetch_purchase_item_direct_payload_json,
     get_purchase_item_source_config,
     get_purchase_item_total_count,
 )
@@ -45,12 +48,31 @@ class PurchaseItemPayloadTests(unittest.TestCase):
             3,
             999,
             8,
+            bid_ntce_ord="000",
         )
         direct_params = fetch.call_args.args[1]
         self.assertEqual(direct_params["inqryDiv"], "2")
         self.assertEqual(direct_params["bidNtceNo"], "20260807001")
+        self.assertEqual(direct_params["bidNtceOrd"], "000")
         self.assertEqual(direct_params["pageNo"], 3)
-        self.assertNotIn("bidNtceOrd", direct_params)
+
+    def test_shared_detail_builder_preserves_old_positional_arguments(self):
+        params = build_bid_notice_detail_params(
+            "secret",
+            "20260807001",
+            4,
+            100,
+            InqryDiv.BID_NOTICE_NO,
+            "xml",
+            bid_ntce_ord="001",
+        )
+
+        self.assertEqual(params["inqryDiv"], "2")
+        self.assertEqual(params["bidNtceNo"], "20260807001")
+        self.assertEqual(params["bidNtceOrd"], "001")
+        self.assertEqual(params["pageNo"], 4)
+        self.assertEqual(params["numOfRows"], 100)
+        self.assertEqual(params["type"], "xml")
 
     def test_goods_and_service_have_distinct_source_contracts(self):
         goods = get_purchase_item_source_config("goods")
@@ -133,6 +155,7 @@ class PurchaseItemPayloadTests(unittest.TestCase):
         target = {
             "targetId": 9,
             "bidNtceNo": "20260807001",
+            "bidNtceOrd": "000",
             "businessType": "SERVICE",
             "directRequestKey": "backend-seed",
         }
@@ -152,7 +175,52 @@ class PurchaseItemPayloadTests(unittest.TestCase):
         self.assertEqual(payload["manualCollectionRequestId"], 7)
         self.assertEqual(payload["manualProcessingToken"], TOKEN)
         self.assertIs(payload["payloadJson"], RAW)
-        self.assertNotIn("bidNtceOrd", payload["requestParams"])
+        self.assertEqual(payload["requestParams"]["bidNtceOrd"], "000")
+
+    @patch("mate_pipelines.nara.client._fetch_nara_json")
+    def test_direct_http_and_backend_payload_share_notice_identity_without_secret(self, fetch):
+        fetch.return_value = RAW
+        target = {
+            "targetId": 9,
+            "bidNtceNo": "20260807001",
+            "bidNtceOrd": "000",
+            "businessType": "GOODS",
+            "directRequestKey": "backend-seed",
+        }
+
+        payload_json = fetch_purchase_item_direct_payload_json(
+            target=target,
+            nara_base_url="https://nara.test/direct",
+            service_key="secret-key",
+            page_no=2,
+            num_of_rows=999,
+            timeout_seconds=8,
+        )
+        source_payload = build_purchase_item_direct_source_payload(
+            target=target,
+            payload_json=payload_json,
+            collection_mode="INCREMENTAL",
+            collection_run_id=101,
+            page_no=2,
+            target_page_count=3,
+            num_of_rows=999,
+        )
+
+        http_params = fetch.call_args.args[1]
+        backend_params = source_payload["requestParams"]
+        for field_name in (
+            "inqryDiv",
+            "bidNtceNo",
+            "bidNtceOrd",
+            "pageNo",
+            "numOfRows",
+            "type",
+        ):
+            with self.subTest(field_name=field_name):
+                self.assertEqual(http_params[field_name], backend_params[field_name])
+        self.assertEqual(http_params["serviceKey"], "secret-key")
+        self.assertNotIn("serviceKey", backend_params)
+        self.assertNotIn("secret-key", source_payload["requestKey"])
 
 
 if __name__ == "__main__":

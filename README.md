@@ -51,7 +51,7 @@ cp .env.example .env
 ### 2. Compose 설정 검증
 
 ```bash
-docker compose --env-file .env config
+docker compose --env-file .env config --quiet
 ```
 
 컨테이너를 띄우기 전에 `docker-compose.yaml`과 `.env`가 정상적으로 해석되는지 확인한다.

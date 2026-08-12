@@ -573,7 +573,6 @@ class NaraBidNoticeEnrichmentTaskCallableTests(unittest.TestCase):
                     "license_limit_num_of_rows": "100",
                     "participation_region_num_of_rows": "999",
                 },
-                "logical_date": pendulum.datetime(2026, 7, 8, 3, 30, tz="Asia/Seoul"),
             }
         )
 
@@ -584,6 +583,59 @@ class NaraBidNoticeEnrichmentTaskCallableTests(unittest.TestCase):
         self.assertEqual(result["bidNoticeNumOfRows"], 500)
         self.assertEqual(result["licenseLimitNumOfRows"], 100)
         self.assertEqual(result["participationRegionNumOfRows"], 999)
+
+    def test_build_collection_window_rejects_partial_manual_window_without_logical_date(self):
+        task_callable = self.task_callable("build_collection_window")
+        base_params = {
+            "window_minutes": 30,
+            "overlap_minutes": 0,
+            "window_start": "",
+            "window_end": "",
+            "collection_mode": "BACKFILL",
+        }
+
+        for provided_name, provided_value in (
+            ("window_start", "2026-07-08T03:00:00+09:00"),
+            ("window_end", "2026-07-08T03:29:59+09:00"),
+        ):
+            context = {
+                "params": {**base_params, provided_name: provided_value},
+            }
+            with self.subTest(provided_name=provided_name), patch.dict(
+                task_callable.__globals__,
+                {"get_current_context": Mock(return_value=context)},
+            ):
+                with self.assertRaisesRegex(ValueError, "must be provided together"):
+                    task_callable()
+
+    def test_build_collection_window_still_uses_logical_date_for_incremental_run(self):
+        task_callable = self.task_callable("build_collection_window")
+        context = {
+            "params": {
+                "window_minutes": 30,
+                "overlap_minutes": 0,
+                "window_start": "",
+                "window_end": "",
+                "collection_mode": "INCREMENTAL",
+                "bid_notice_num_of_rows": "500",
+                "license_limit_num_of_rows": "100",
+                "participation_region_num_of_rows": "999",
+                "purchase_item_num_of_rows": "999",
+            },
+            "logical_date": pendulum.datetime(2026, 7, 8, 3, 30, tz="Asia/Seoul"),
+        }
+
+        with patch.dict(
+            task_callable.__globals__,
+            {"get_current_context": Mock(return_value=context)},
+        ):
+            result = task_callable()
+
+        self.assertEqual(
+            result["collectionRunKey"],
+            "NARA:ENRICHMENT:INCREMENTAL:202607080300:202607080329",
+        )
+        self.assertEqual(result["queryWindow"]["collectionMode"], "INCREMENTAL")
 
     def test_build_collection_window_rejects_invalid_incremental_window_params(self):
         task_callable = self.task_callable("build_collection_window")
