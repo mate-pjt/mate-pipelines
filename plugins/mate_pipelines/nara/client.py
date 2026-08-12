@@ -222,6 +222,20 @@ def _fetch_nara_json(
     return payload
 
 
+def fetch_nara_json(
+    base_url: str,
+    params: dict[str, object],
+    timeout_seconds: int,
+) -> dict[str, object]:
+    """공통 나라장터 HTTP·오류 계약으로 원문 JSON 한 페이지를 조회한다.
+
+    기존 호출부와 테스트의 private patch 경계를 유지하면서 신규 원천 client가
+    같은 transport를 재사용할 수 있도록 제공하는 공개 진입점이다.
+    """
+
+    return _fetch_nara_json(base_url, params, timeout_seconds)
+
+
 def build_bid_notice_list_params(
     service_key: str,
     query_window: dict[str, str],
