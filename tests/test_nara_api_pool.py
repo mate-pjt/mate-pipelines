@@ -19,6 +19,15 @@ EXPECTED_POOLED_TASKS = {
     "mate-base-amount-recheck": {
         "sync_recheck_target",
     },
+    "mate-bid-result-sync": {
+        "sync_summary_target",
+        "sync_detail_target",
+    },
+    "mate-bid-result-backfill": {
+        "sync_window_first_page",
+        "sync_window_remaining_page",
+        "sync_detail_target",
+    },
     "nara_bid_backfill_sync": {
         "collect_bid_notice_page",
     },
