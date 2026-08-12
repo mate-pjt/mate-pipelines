@@ -159,6 +159,12 @@ def post_purchase_item_source_payload(
         ):
             raise ValueError("window purchase-item payload must not contain target fields")
     elif query_type == "2":
+        for field_name in ("bidNtceNo", "bidNtceOrd"):
+            value = request_params.get(field_name)
+            if not isinstance(value, str) or not value.strip():
+                raise ValueError(
+                    f"purchase-item requestParams.{field_name} must be a non-empty string"
+                )
         collection_target_id = request_payload.get("collectionTargetId")
         target_page_count = request_payload.get("targetPageCount")
         request_key = request_payload.get("requestKey")

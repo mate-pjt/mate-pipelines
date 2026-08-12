@@ -417,10 +417,12 @@ def build_bid_notice_detail_params(
     num_of_rows: int,
     inqry_div: InqryDiv = InqryDiv.BID_NOTICE_NO,
     response_type: str = DEFAULT_RESPONSE_TYPE,
+    *,
+    bid_ntce_ord: str | None = None,
 ) -> dict[str, object]:
     """Build a single-notice request shared by base amount and A-value APIs."""
 
-    return {
+    params: dict[str, object] = {
         "serviceKey": service_key,
         "inqryDiv": inqry_div.value,
         "bidNtceNo": bid_ntce_no,
@@ -428,6 +430,9 @@ def build_bid_notice_detail_params(
         "numOfRows": num_of_rows,
         "type": response_type,
     }
+    if bid_ntce_ord is not None:
+        params["bidNtceOrd"] = bid_ntce_ord
+    return params
 
 
 def fetch_purchase_item_bid_notice_page(
@@ -437,12 +442,15 @@ def fetch_purchase_item_bid_notice_page(
     page_no: int = 1,
     num_of_rows: int = 999,
     timeout_seconds: int = 10,
+    *,
+    bid_ntce_ord: str,
 ) -> dict[str, object]:
     """Fetch one direct purchase-item page for a bid notice number."""
 
     params = build_bid_notice_detail_params(
         service_key=service_key,
         bid_ntce_no=bid_ntce_no,
+        bid_ntce_ord=bid_ntce_ord,
         page_no=page_no,
         num_of_rows=num_of_rows,
     )

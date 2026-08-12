@@ -184,7 +184,12 @@ class BackendPurchaseItemClientTests(unittest.TestCase):
             "collectionOperation": "PURCHASE_ITEM",
             "collectionMode": "MANUAL_REPAIR",
             "requestKey": "direct-1:page=2",
-            "requestParams": {"inqryDiv": "2", "pageNo": 2},
+            "requestParams": {
+                "inqryDiv": "2",
+                "bidNtceNo": "20260807001",
+                "bidNtceOrd": "00",
+                "pageNo": 2,
+            },
             "collectionTargetId": 9,
             "targetPageCount": 3,
             "manualCollectionRequestId": 7,
@@ -211,6 +216,63 @@ class BackendPurchaseItemClientTests(unittest.TestCase):
                     post_purchase_item_source_payload(
                         "https://backend/source", request_payload=payload
                     )
+
+    @patch("mate_pipelines.backend.purchase_item_client.post_source_payload_to_backend")
+    def test_direct_source_payload_rejects_invalid_notice_identity_before_delivery(self, post):
+        direct = {
+            "collectionOperation": "PURCHASE_ITEM",
+            "collectionMode": "INCREMENTAL",
+            "requestKey": "direct-1:page=1",
+            "requestParams": {
+                "inqryDiv": "2",
+                "bidNtceNo": "20260807001",
+                "bidNtceOrd": "00",
+                "pageNo": 1,
+            },
+            "collectionTargetId": 9,
+            "targetPageCount": 1,
+        }
+
+        invalid_values = (None, "", "   ", 0, False)
+        for field_name in ("bidNtceNo", "bidNtceOrd"):
+            missing_params = dict(direct["requestParams"])
+            missing_params.pop(field_name)
+            invalid_params = [missing_params]
+            invalid_params.extend(
+                {**direct["requestParams"], field_name: value}
+                for value in invalid_values
+            )
+            for request_params in invalid_params:
+                with self.subTest(field_name=field_name, value=request_params.get(field_name)):
+                    with self.assertRaisesRegex(ValueError, field_name):
+                        post_purchase_item_source_payload(
+                            "https://backend/source",
+                            request_payload={**direct, "requestParams": request_params},
+                        )
+
+        post.assert_not_called()
+
+    @patch("mate_pipelines.backend.purchase_item_client.post_source_payload_to_backend")
+    def test_window_source_payload_does_not_require_direct_notice_identity(self, post):
+        post.return_value = {"status": "RECEIVED"}
+        window = {
+            "collectionOperation": "PURCHASE_ITEM",
+            "collectionMode": "INCREMENTAL",
+            "requestKey": "window-page-1",
+            "requestParams": {"inqryDiv": "1", "pageNo": 1},
+        }
+
+        post_purchase_item_source_payload(
+            "https://backend/source",
+            request_payload=window,
+        )
+
+        post.assert_called_once_with(
+            endpoint_url="https://backend/source",
+            request_payload=window,
+            timeout_seconds=10,
+            auth_token=None,
+        )
 
     @patch("mate_pipelines.backend.purchase_item_client.requests.post")
     def test_manual_token_is_preserved_from_claim_through_terminal_requests(self, post):

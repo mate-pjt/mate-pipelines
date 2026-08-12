@@ -200,6 +200,7 @@ def fetch_purchase_item_direct_payload_json(
         base_url=nara_base_url,
         service_key=service_key,
         bid_ntce_no=str(target["bidNtceNo"]),
+        bid_ntce_ord=str(target["bidNtceOrd"]),
         page_no=page_no,
         num_of_rows=num_of_rows,
         timeout_seconds=timeout_seconds,
@@ -223,6 +224,7 @@ def build_purchase_item_direct_source_payload(
     request_params = {
         "inqryDiv": InqryDiv.BID_NOTICE_NO.value,
         "bidNtceNo": str(target["bidNtceNo"]),
+        "bidNtceOrd": str(target["bidNtceOrd"]),
         "pageNo": page_no,
         "numOfRows": num_of_rows,
         "type": "json",

@@ -2,3 +2,4 @@
 *.sh text eol=lf
 *.py text eol=lf
 .agents/bin/* text eol=lf
+docker-compose.yaml text eol=lf

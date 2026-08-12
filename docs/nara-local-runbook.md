@@ -130,13 +130,37 @@ backend가 다른 port에서 뜨면 `.env`의 `MATE_BACKEND_BASE_URL`을 바꾼�
 Compose 설정이 정상인지 먼저 확인한다.
 
 ```bash
-docker compose --env-file .env config
+docker compose --env-file .env config --quiet
 ```
 
-`.env`를 수정했거나 service key를 새로 넣었다면 컨테이너를 recreate한다.
+`.env`, Compose 환경 또는 bind-mounted Python 코드를 수정했다면 API server,
+scheduler, DAG processor를 recreate한다. 장기 실행 중인 scheduler와 DAG processor가
+이미 import한 Python module을 계속 사용하지 않도록 세 서비스를 함께 갱신한다.
 
 ```bash
-docker compose --env-file .env up -d --force-recreate
+docker compose --env-file .env up -d --force-recreate \
+  airflow-api-server airflow-scheduler airflow-dag-processor
+```
+
+scheduler의 LocalExecutor task runner가 별도 API server를 사용하도록 effective 설정을
+확인한다.
+
+```bash
+docker compose --env-file .env exec airflow-scheduler \
+  airflow config get-value core execution_api_server_url
+```
+
+정상값:
+
+```text
+http://airflow-api-server:8080/execution/
+```
+
+서비스 갱신 직후 DAG import도 확인한다.
+
+```bash
+docker compose --env-file .env exec airflow-scheduler \
+  airflow dags list-import-errors
 ```
 
 Airflow UI는 다음 주소에서 확인한다.
@@ -216,18 +240,23 @@ Airflow UI에서 `nara_bid_backfill_sync`를 선택하고 수동 실행한다.
 
 `nara_bid_notice_enrichment_sync`는 30분 schedule을 가진 운영 주수집 DAG다.
 
-수동 테스트 conf:
+명시적인 Window를 확인하는 수동 테스트 conf:
 
 ```json
 {
-  "window_minutes": 30,
-  "overlap_minutes": 0,
-  "collection_mode": "INCREMENTAL",
+  "window_start": "2026-08-12T00:00:00+09:00",
+  "window_end": "2026-08-12T00:29:59+09:00",
+  "collection_mode": "BACKFILL",
   "bid_notice_num_of_rows": 999
 }
 ```
 
-이 DAG는 하나의 30분 window와 Collection Run에 대해 여섯 전체 페이지 경로를 만든다.
+명시적인 두 경계가 있으면 logical date가 없는 REST API 수동 DagRun도 같은 결정적
+Window와 Collection Run key를 만든다. 두 경계 중 하나만 보내면 실행은 즉시 실패한다.
+두 경계가 모두 없으면 기존처럼 logical date와 `window_minutes`, `overlap_minutes`로
+증분 Window를 계산한다.
+
+이 DAG는 하나의 Window와 Collection Run에 대해 여섯 전체 페이지 경로를 만든다.
 
 ```text
 CONSTRUCTION 등록일시(inqryDiv=1) / 변경일시(inqryDiv=3) 전체 page 수집
@@ -237,6 +266,9 @@ SERVICE 등록일시(inqryDiv=1) / 변경일시(inqryDiv=3) 전체 page 수집
 ```
 
 처음 로컬 테스트에서는 DAG를 활성화하기 전에 수동 실행으로 확인하는 편이 안전하다.
+설정이나 Python 코드 변경 전에 시작된 DagRun을 clear해서 이어 쓰지 않는다. 서비스를
+갱신한 뒤 새 DagRun과 새 Collection Run으로 확인하여 이전 request metadata와 새 코드를
+한 실행에 섞지 않는다. 기존 Backend 원문과 실패 기록은 삭제하지 않는다.
 
 ## 10. Backend DB 확인
 

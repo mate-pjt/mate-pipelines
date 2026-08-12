@@ -195,7 +195,6 @@ def build_collection_run_flow(operations: Sequence[str]) -> CollectionRunNodes:
     def build_collection_window() -> dict[str, object]:
         context = get_current_context()
         params = context["params"]
-        logical_date = context["logical_date"]
         collection_mode = str(params["collection_mode"])
         window_start = _optional_str_param(params, "window_start")
         window_end = _optional_str_param(params, "window_end")
@@ -209,6 +208,7 @@ def build_collection_run_flow(operations: Sequence[str]) -> CollectionRunNodes:
                 collection_mode=collection_mode,
             )
         else:
+            logical_date = context["logical_date"]
             query_window = build_incremental_window(
                 logical_date=logical_date,
                 window_minutes=_required_positive_int_param(params, "window_minutes"),
