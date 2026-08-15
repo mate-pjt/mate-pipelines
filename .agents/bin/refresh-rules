@@ -4,7 +4,7 @@ set -euo pipefail
 cat <<'EOF'
 MATE pipelines rule refresh
 
-Do not continue from memory.
+Re-anchor the work in the current workflow and repository rules.
 
 Required checks before acting:
 - Run `.agents/bin/workflow check` when workflow state is unclear.
@@ -15,9 +15,9 @@ Required checks before acting:
 
 Pipeline invariants:
 - Airflow orchestrates collection; Spring backend owns domain normalization and schema writes.
-- DAG import must not perform network calls, database calls, downloads, or heavy parsing.
-- Tasks must be retryable and idempotent.
+- DAG import performs lightweight declaration and dependency construction.
+- Tasks are retryable and idempotent.
 - Use deterministic request keys for backend ingest calls.
-- Do not log secrets or raw service keys.
+- Logs contain safe identifiers and structured outcomes; runtime secrets remain in the secret store.
 - Keep changes within the active Linear issue and logical slice.
 EOF

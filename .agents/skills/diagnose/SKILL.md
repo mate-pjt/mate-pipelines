@@ -18,12 +18,12 @@ Use this loop:
 3. Hypothesize
    - List 3 ranked, falsifiable causes before changing code.
 4. Instrument
-   - Add targeted temporary logs only when needed. Prefix them with `[DEBUG-...]`.
+   - Add targeted temporary logs for the selected hypothesis. Prefix them with `[DEBUG-...]`.
 5. Fix
    - Change the smallest correct surface.
 6. Verify
    - Re-run the narrow check and the relevant broader check.
 7. Cleanup
-   - Remove temporary debug logs and throwaway scripts.
+   - Restore the production logging surface and keep reusable diagnosis fixtures.
 
-Do not guess-fix Airflow failures without a reproducible signal.
+Each fix starts from a reproducible signal and ends with focused validation evidence.

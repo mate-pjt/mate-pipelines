@@ -1,43 +1,22 @@
 ---
-description: Airflow pipeline feature design and approval workflow
+description: Merge-safe Airflow PR slice design and approval
 ---
 
-# Title: 파이프라인 설계
+# 파이프라인 설계
 
-# Description: Airflow DAG, 데이터 수집, 변환, 백엔드 연동 작업 전 설계안을 작성하고 승인을 받는 프로세스
-
-1. `.agents/bin/refresh-rules`를 실행하여 pipeline 헌법 규칙을 읽어라.
-2. `airflow-dag-designer` 스킬을 활성화하여 유저를 인터뷰하라.
-   - 한 번에 하나씩 질문하라.
-   - 데이터 출처, 실행 주기, 백필, 재시도, 중복 처리, 저장 위치, 백엔드 API 계약을 반드시 점검하라.
-   - 질문과 함께 Codex의 추천안을 제시하라.
-   - 유저와 도메인/데이터 흐름 이해가 같아질 때까지 인터뷰를 계속하라.
-   - 첫 응답에서 바로 `implementation_plan.md`를 작성하지 마라. 먼저 최소 하나의 설계 질문을 하거나, 질문이 정말 불필요한 이유와 함께 문서화해도 되는지 확인하라.
-   - 유저가 "승인", "그대로 작성", "질문 없이 문서화"처럼 명시적으로 방향을 확정하기 전까지 설계안을 파일에 쓰지 마라.
-3. 인터뷰가 끝나면 아래 형식의 설계안을 `implementation_plan.md`로 작성하라.
-   - 목적과 비목표
-   - 전체 데이터 흐름도
-   - DAG 목록과 Task 목록
-   - Task별 입력/출력/저장 위치
-   - 백엔드 내부 API 계약
-   - Airflow Variables/Connections/환경 변수
-   - 재시도, 백필, 중복 처리, 장애 복구 전략
-   - 로컬 실행 방법
-   - 운영 전환 시 고려사항
-4. 설계안의 작업 범위를 식별하는 짧고 안정적인 `active_track` 값을 정하라.
-   - 기존 파이프라인의 후속 설계라면 기존 `active_track`을 유지한다.
-   - 독립된 새 파이프라인/목표라면 새 `active_track`을 사용한다.
-5. `active_track` 메타데이터를 포함한 설계안을 유저에게 보여줘라.
-6. "Go", "좋아", "승인" 등의 명시적 사인이 올 때까지 DAG나 Python 코드를 작성하지 마라.
-7. 승인을 받으면 Wiki Update Check를 수행하라.
-   - 새 track이면 Linear issue/project 생성 또는 갱신이 필요한지 판단하라.
-   - 새 track이 현재 진행 작업이면 Linear issue에 설계 문서, repo, 예상 slice를 연결하라.
-   - 새 track 또는 다음 집중 작업이 확정되면 `current-focus` 라벨을 parent issue와 즉시 실행할 child issue에만 붙이고, 이전 focus에서는 제거할지 유저에게 제안하라.
-   - parent issue는 큰 capability를 표현하고, child issue는 한 repo에서 실제로 완료할 수 있는 작업 단위로 유지하라.
-   - backend와 pipelines가 함께 필요한 작업은 parent issue 아래에 repo별 child issue로 나누고 blocking 관계를 명시하라.
-   - `llms.md`에는 현재 작업판을 만들지 말고, 장기 지식 문서 링크만 추가하라.
-   - 장기 파이프라인/백엔드 계약 결정이면 `../mate-docs/docs/decisions` 또는 관련 domain/architecture 문서를 갱신하라.
-   - 같은 혼동이 반복될 수 있는 내용이면 `../mate-docs/docs/lessons`에 남겨라.
-   - 단순 설계 진행 로그는 남기지 마라.
-8. 승인을 받으면 `.agents/bin/workflow approve plan`을 실행하라고 안내하거나 직접 기록한 뒤, "설계가 승인되었습니다. `/implement` 워크플로우로 구현을 시작할 수 있습니다."라고 안내하라.
-9. 절대 이 워크플로우 안에서 기능 구현으로 넘어가지 마라.
+1. `.agents/bin/refresh-rules`와 `.agents/bin/workflow check`를 실행한다.
+2. 사용자와 데이터 출처, schedule, window, pagination, retry, backfill, idempotency, 저장 경계, Backend API 계약, 운영 복구를 합의한다.
+3. 큰 capability는 parent, repository별 전달 단위는 child PR slice로 구성한다.
+4. 각 child가 단독 merge, DAG import, test, review, rollback 가능한지 확인한다.
+5. Child issue에 `done_when`, `non_goals`, `allowed_files`, `risk_checks`, `validation_commands`, dependency를 기록한다.
+6. 선택한 child worktree에 issue-specific `implementation_plan.md`를 작성한다.
+   - metadata: `status`, `readiness`, `active_track`, `linear_issue`, `repository`, `parent_issue`
+   - 데이터 흐름과 DAG·Task 책임
+   - 외부·Backend 계약
+   - schedule, retry, backfill, idempotency, partial success
+   - configuration, secret, logging, resource limits
+   - PR slice 내부 coding steps
+   - focused validation, test matrix 후보, inspect full QC
+7. 사용자 승인 후 plan을 `status: approved`, `readiness: ready`로 갱신하고 `.agents/bin/workflow approve plan`을 기록한다.
+8. Linear child와 dependency를 실행 가능 상태로 맞추고 Wiki Update Check를 수행한다.
+9. 설계 결과와 implement workflow 시작 정보를 전달한다.

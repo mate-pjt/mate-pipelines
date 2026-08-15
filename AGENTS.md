@@ -1,10 +1,14 @@
 # Mate Pipelines Codex Harness
 
-이 저장소는 workflow 파일을 최상위 작업 계약으로 사용한다. workflow 파일은 가볍게 참고하는 문서가 아니라, 작업을 시작할 때 따라야 하는 실행 계약이다.
+이 저장소는 Airflow 변경을 Linear child PR slice로 전달한다.
 
-## 필수 진입점
+```text
+1 child issue = 1 worktree = 1 branch = 1 issue-specific plan = 1 PR
+```
 
-사용자 요청이 workflow를 직접 언급하거나 암시하면, 계획을 세우거나 파일을 수정하기 전에 반드시 workflow launcher를 실행한다.
+PR slice는 독립적으로 merge, test, review, revert 가능한 최소 pipeline 기능 완성 단위다.
+
+## Entry point
 
 ```bash
 .agents/bin/workflow design
@@ -14,47 +18,41 @@
 .agents/bin/workflow inspect
 ```
 
-사용자가 "기획", "설계", "구현", "개발", "테스트", "리뷰", "점검", "QC", "DAG", "Airflow", "pipeline", "수집", "배치"처럼 말하면 가장 가까운 workflow를 선택한다.
+요청 단계에 맞는 launcher를 계획과 편집보다 먼저 실행한다. Workflow 시작과 재개 시 `check`, 편집 직전 `guard edit`, commit·push·PR 직전 `guard commit`을 사용한다.
 
-launcher 실행 후에는 다음을 지킨다.
+## Workflow map
 
-- launcher가 출력한 state file을 현재 workflow 계약으로 본다.
-- launcher가 출력한 workflow file을 읽는다.
-- 참조된 skill은 workflow를 대체하는 것이 아니라 보조 절차로 사용한다.
-- approval gate와 stop condition을 그대로 지킨다.
-- workflow 시작 후와 재개 전에는 `.agents/bin/workflow check`를 실행한다.
-- workflow 작업 중 파일을 수정하기 직전에는 `.agents/bin/workflow guard edit`를 실행한다.
-- 사용자가 gate를 명시적으로 승인하면 대응되는 launcher approval command로 기록한다.
+- `design`: 데이터 계약과 운영 경계를 합의하고 merge-safe child PR slice를 만든다.
+- `implement`: 승인된 PR slice를 coding step으로 구현하고 focused validation을 실행한다.
+- `test`: 실제 DAG·Python diff와 운영 위험을 분석해 PR-slice matrix를 실행한다.
+- `review`: Python·Airflow, orchestration·인프라·책임, 데이터·보안, 검증 무결성을 검토한다.
+- `inspect`: pre-PR full unittest/DAG QC와 PR 준비를 담당한다.
 
-## Workflow Map
+## Delivery state
 
-- `design`: 파이프라인 목표, 데이터 계약, schedule, retry/backfill 동작, 저장 경계를 명확히 한다.
-- `implement`: 승인된 계획을 읽고 논리적 slice를 제안한 뒤, 한 번에 하나의 수직 slice만 구현한다.
-- `test`: DAG, 코드, diff에서 테스트 범위를 판단하고 test matrix를 제안한 뒤, slice 단위로 테스트를 작성한다.
-- `review`: 변경 파일을 Airflow, 데이터 품질, 신뢰성, 보안, 유지보수 관점에서 검토한다.
-- `inspect`: 최종 QC gate를 실행하고 commit/PR 내용을 제안한 뒤, 사용자 승인 후에만 실행한다.
+```text
+Ready
+→ In Progress: implement / test / review / inspect
+→ In Review: PR created
+→ Ready to Merge: clean CI + user final diff check
+→ Done: merge confirmed
+```
 
-## Learning Contract
+## Pipeline rules
 
-- 사용자가 Airflow를 학습 중이면 `../mate-docs/docs/study/README.md`의 학습 문서 기준을 따른다.
-- 명령어로 바로 건너뛰지 말고 전체 그림부터 설명한다. 개념, 컴포넌트 위치, low-level 동작, 코드 예시, Mate 적용 방식, 면접 답변, 이해 확인 질문을 함께 다룬다.
-- 사용자가 달리 요청하지 않으면 local Airflow 설치, UI 확인, DAG trigger, local command 실행은 사용자가 직접 한다.
+- Linear child의 `done_when`, `non_goals`, `allowed_files`, `risk_checks`, `validation_commands`를 실행 계약으로 사용한다.
+- 현재 repository/worktree와 명시된 `mate-docs` 공유 문서 밖의 파일에 접근하거나 편집하지 않는다. cross-repo 변경은 사용자와 Linear child가 명시한 repository별 slice에서 수행한다.
+- DAG 파일은 orchestration, reusable Python module은 task logic을 소유한다.
+- DAG import에서는 외부 API, DB, filesystem I/O와 무거운 parsing을 실행하지 않는다. Import는 가벼운 선언과 dependency 구성을 수행한다.
+- Task는 deterministic input, retry safety, idempotency, partial-success recovery를 제공한다.
+- 원문 데이터는 Backend ingestion API 경계를 통해 보존한다.
+- 외부 API 재처리, rate limit, pagination, timeout, secret, 조용한 실패를 risk checks에 연결한다.
+- 현재 child 밖의 사용자 변경을 되돌리거나 삭제하거나 일괄 포맷하지 않는다.
+- 비밀값, 실제 환경값, access token, private payload를 읽거나 출력하거나 파일·로그·commit에 기록하지 않는다.
+- 공유 장기 맥락은 `../mate-docs/llms.md`에서 필요한 문서 하나를 선택한다.
+- PR은 child에 `Fixes MAT-child`, parent에 `Refs MAT-parent`를 사용한다.
+- 사용자 승인 전에는 commit, push, PR 생성과 외부 상태 변경을 수행하지 않는다.
 
-## Project Rules
+## Learning
 
-- 공유 Mate 맥락은 `../mate-docs/llms.md`에 있다. 이 파일은 색인으로만 사용하고, 필요한 장기 문서만 골라서 연다.
-- 현재 작업 상태는 Linear에 있다. issue 선택, track 정합성 확인, context mismatch 처리는 workflow preflight의 책임이다.
-- `../mate-docs/docs/architecture/context-budget-policy.md`를 따른다. 전체 문서, 긴 diff, 긴 로그를 열기 전에 metadata, 요약, diff stat, 필요한 섹션부터 확인한다.
-- `current-focus`, parent/child issue 구조, blocking 관계는 design/orchestrator가 관리한다. 다른 workflow는 이를 읽되, 사용자가 요청하지 않으면 이동시키지 않는다.
-- 브랜치명에는 가능하면 Linear issue key를 포함한다: `<type>/<MAT-123>-<short-description>`.
-- PR은 Linear와 의도적으로 연결한다. 완료되는 child issue는 `Fixes MAT-child`, 관련 parent issue는 `Refs MAT-parent`를 사용한다.
-- 오래 남길 도메인, 아키텍처, 의사결정, 교훈이 생기면 Wiki Update Check를 수행한다.
-- `AGENTS.md`는 고수준 하네스 계약으로 유지한다. 자세한 도메인, 기능, 학습, 교훈, 의사결정 기준은 `mate-docs` 또는 workflow 파일에 둔다.
-- 사용자 변경사항을 보존한다. 명시적 승인 없이 관련 없는 변경을 reset, checkout, revert하지 않는다.
-- DAG 파일은 `dags/` 아래에 둔다. 로직이 커지면 재사용 가능한 Python 코드는 DAG 파일 밖으로 옮긴다.
-- DAG import 시점에는 network call, DB call, file download, heavy parsing을 하지 않는다.
-- 모든 Airflow task는 retry 가능하고 idempotent하게 작성한다.
-- Mate application schema에 직접 쓰기보다 원본 보존과 backend ingestion API를 우선한다.
-- 구현은 임의의 파일 개수 기준이 아니라 작은 논리적 pipeline slice로 나눈다.
-- implement workflow에서는 파일 수정 전에 slice 전략을 보고하고, 각 slice마다 사용자가 직접 코드를 입력할지 agent가 적용할지 묻는다.
-- Git 작업과 PR 생성은 사용자가 해당 작업을 처리하는 workflow를 명시적으로 요청했을 때만 수행한다.
+Airflow 학습 요청은 `../mate-docs/docs/study/README.md`의 설명 구조를 따른다. 개념, component 위치, runtime 동작, Mate 적용, 확인 질문 순서로 설명한다.

@@ -1,54 +1,34 @@
 ---
 name: pipeline-conventions-check
-description: Validate Mate Airflow pipeline changes against DAG, idempotency, backend boundary, config, and logging rules.
+description: Check one Mate pipeline PR slice against Airflow, data, security, and responsibility boundaries.
 ---
 
 # Pipeline Conventions Check
 
-## Use this skill when
+## DAG and responsibility
 
-- Creating or editing DAG files under `dags/`
-- Creating or editing reusable Python pipeline modules
-- Adding Airflow configuration, Docker Compose, fixtures, or scripts
-- Reviewing pipeline code before a commit
+- DAG module import performs lightweight declaration and dependency construction.
+- DAG expresses schedule, tasks, dependencies, tags, retry, Pool, timeout, and trigger rules.
+- Reusable modules own task logic, clients, parsing, and state transitions.
+- Task IDs and input windows remain deterministic.
 
-## Instructions
+## Reliability
 
-### Step 0: Rule refresh
+- Retry repeats the same logical operation safely.
+- Idempotency keys and duplicate delivery converge on one logical result.
+- Pagination, empty result, timeout, rate limit, partial success, backfill, and worker restart have explicit outcomes.
+- Task state, Backend state, and logs reveal silent failure.
 
-Run `.agents/bin/refresh-rules` before checking code.
+## Backend and data
 
-### Checklist
+- Source payloads cross the Backend ingestion API with original evidence preserved.
+- Backend URL, auth, and environment values come from runtime configuration.
+- Backend rejection and retryable failure map to explicit Airflow outcomes.
 
-#### DAG shape
+## Security
 
-- [ ] DAG module import has no network calls, DB calls, downloads, heavy parsing, or secret reads that can fail scheduler parsing.
-- [ ] DAG expresses orchestration clearly: schedule, default args, tasks, dependencies, tags.
-- [ ] Task IDs are stable and domain-readable.
-- [ ] DAG logic is not hiding large business logic inside the DAG file.
+- Runtime secrets use Airflow Connections, Variables, or environment values.
+- Logs carry safe identifiers and structured outcomes.
+- Personal data and source payload detail follow the approved risk checks.
 
-#### Task safety
-
-- [ ] Each task is safe to retry.
-- [ ] Each task has deterministic inputs for the run: query window, page number, operation, or request key.
-- [ ] Partial success can be retried without corrupting data.
-- [ ] Pagination, empty result, timeout, and API error cases are considered.
-
-#### Backend boundary
-
-- [ ] Airflow sends raw source payloads to backend ingestion APIs instead of directly mutating application tables.
-- [ ] Backend API URL, auth, and environment-specific values are configurable.
-- [ ] Backend response failure paths are handled explicitly.
-
-#### Config and secrets
-
-- [ ] No real secrets are committed.
-- [ ] Runtime settings use environment variables, Airflow Variables, or Connections.
-- [ ] Logs do not expose tokens, service keys, raw personal identifiers, or full sensitive payloads.
-
-## Gotchas
-
-- Airflow parses DAG files repeatedly. Top-level code is not "startup code"; it is scheduler parse code.
-- A task may run again after failure, manual clear, backfill, or worker crash.
-- Airflow metadata DB is not the Mate application DB.
-- Airflow Variables are runtime configuration, not a replacement for versioned code or source-controlled defaults.
+Report pass/fail with path references and focused validation commands.

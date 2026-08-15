@@ -1,8 +1,9 @@
-# 06. Git Rules
+# Git Rules
 
-- Branch names should follow `feat/{feature-name}`, `fix/{bug-name}`, `docs/{topic}`, or `chore/{topic}` unless the user requests otherwise.
-- Preserve unrelated user changes.
-- Do not reset, checkout, clean, or revert files without explicit user approval.
-- Commit only after the workflow gate allows it.
-- Prefer small commits aligned to completed vertical slices.
-- Commit messages should use conventional commit style, such as `feat: add nara bid notice collection dag`.
+- Branch names include the Linear child key: `<type>/<MAT-123>-<short-description>`.
+- One PR completes one child PR slice.
+- Conventional Commit messages describe one purpose.
+- Staging includes the current child issue files.
+- Inspect full QC and the user approval gate precede commit, push, and PR creation.
+- PR text uses `Fixes MAT-child` and `Refs MAT-parent`.
+- PR creation maps to `In Review`, clean CI plus user final check maps to `Ready to Merge`, and merge confirmation maps to `Done`.
