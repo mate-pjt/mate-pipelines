@@ -2,9 +2,23 @@ name: CI
 
 on:
   pull_request:
+    paths:
+      - "config/**"
+      - "dags/**"
+      - "plugins/**"
+      - "tests/**"
+      - ".env.example"
+      - "docker-compose.yaml"
   push:
     branches:
       - main
+    paths:
+      - "config/**"
+      - "dags/**"
+      - "plugins/**"
+      - "tests/**"
+      - ".env.example"
+      - "docker-compose.yaml"
 
 permissions:
   contents: read

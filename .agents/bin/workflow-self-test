@@ -3,7 +3,7 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 WORKFLOW="$ROOT_DIR/.agents/bin/workflow"
-TMP_DIR="$(mktemp -d /private/tmp/mate-pipelines-workflow-self-test.XXXXXX)"
+TMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/mate-pipelines-workflow-self-test.XXXXXX")"
 PLAN_FILE="$TMP_DIR/implementation_plan.md"
 STATE_DIR="$TMP_DIR/state"
 TEST_BRANCH_NAME=""
