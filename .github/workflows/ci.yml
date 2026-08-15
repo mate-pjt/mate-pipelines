@@ -17,7 +17,7 @@ jobs:
       options: --user 0
     env:
       AIRFLOW_HOME: /tmp/airflow
-      PYTHONPATH: /home/airflow/.local/lib/python3.13/site-packages:${{ github.workspace }}/plugins
+      PYTHONPATH: /home/airflow/.local/lib/python3.13/site-packages
       MATE_BACKEND_BASE_URL: http://backend.test
       MATE_BACKEND_INGESTION_TOKEN: test-token
     steps:
@@ -28,4 +28,4 @@ jobs:
         run: airflow db migrate
 
       - name: Full unittest and DAG QC
-        run: python -m unittest discover -s tests -p 'test_*.py'
+        run: PYTHONPATH="$PYTHONPATH:$PWD/plugins" python -m unittest discover -s tests -p 'test_*.py'
