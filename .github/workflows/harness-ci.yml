@@ -1,0 +1,33 @@
+name: Harness CI
+
+on:
+  pull_request:
+    paths:
+      - ".agents/**"
+      - "AGENTS.md"
+      - ".github/pull_request_template.md"
+      - ".github/workflows/**"
+  push:
+    branches:
+      - main
+    paths:
+      - ".agents/**"
+      - "AGENTS.md"
+      - ".github/pull_request_template.md"
+      - ".github/workflows/**"
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Workflow self-test
+        run: bash .agents/bin/workflow-self-test
+
+      - name: Shell syntax
+        run: bash -n .agents/bin/refresh-rules .agents/bin/workflow .agents/bin/workflow-self-test
