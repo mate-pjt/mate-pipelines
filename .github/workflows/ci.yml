@@ -1,0 +1,31 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    container:
+      image: apache/airflow:3.2.1
+      options: --user 0
+    env:
+      AIRFLOW_HOME: /tmp/airflow
+      PYTHONPATH: /home/airflow/.local/lib/python3.13/site-packages
+      MATE_BACKEND_BASE_URL: http://backend.test
+      MATE_BACKEND_INGESTION_TOKEN: test-token
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Prepare Airflow metadata DB
+        run: airflow db migrate
+
+      - name: Full unittest and DAG QC
+        run: PYTHONPATH="$PYTHONPATH:$PWD/plugins" python -m unittest discover -s tests -p 'test_*.py'

@@ -8,13 +8,13 @@ description: Implement Airflow DAG tasks and supporting Python modules using ret
 ## Instructions
 
 - Keep DAG files thin. Put reusable logic into importable Python modules when it grows beyond simple orchestration.
-- Work in small logical slices that are easy for the user to review. Do not force code into fewer files when a proper module boundary is clearer.
+- Work in small logical slices that are easy for the user to review. Let each file follow a clear module responsibility.
 - Before editing, report the slice goal, files touched, reasons, approach, risks, acceptance criteria, and validation commands.
 - Make task functions deterministic with explicit inputs.
-- Use time windows, page numbers, operation names, and request keys instead of hidden global state.
+- Use explicit time windows, page numbers, operation names, and request keys as task state.
 - Add explicit HTTP timeouts.
 - Raise exceptions on failed external calls so Airflow can retry.
-- Avoid swallowing errors. If a failure must be tolerated, return a structured status and log why.
-- Do not log secrets or full sensitive payloads.
+- A tolerated failure returns a structured status and records its reason.
+- Logs contain safe identifiers and structured outcomes; sensitive payloads remain in the approved evidence store.
 - Prefer small reusable functions with explicit inputs and outputs.
 - Record factual completion details only.
