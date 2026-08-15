@@ -17,7 +17,7 @@ jobs:
       options: --user 0
     env:
       AIRFLOW_HOME: /tmp/airflow
-      PYTHONPATH: ${{ github.workspace }}/plugins
+      PYTHONPATH: /home/airflow/.local/lib/python3.13/site-packages:${{ github.workspace }}/plugins
       MATE_BACKEND_BASE_URL: http://backend.test
       MATE_BACKEND_INGESTION_TOKEN: test-token
     steps:
