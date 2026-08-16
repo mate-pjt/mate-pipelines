@@ -16,7 +16,7 @@ description: Merge-safe Airflow PR slice design and approval
    - schedule, retry, backfill, idempotency, partial success
    - configuration, secret, logging, resource limits
    - PR slice 내부 coding steps
-   - focused validation, test matrix 후보, inspect full QC
+   - focused implementation validation, inspect full QC
 7. 사용자 승인 후 plan을 `status: approved`, `readiness: ready`로 갱신하고 `.agents/bin/workflow approve plan`을 기록한다.
 8. Linear child와 dependency를 실행 가능 상태로 맞추고 Wiki Update Check를 수행한다.
 9. 설계 결과와 implement workflow 시작 정보를 전달한다.
