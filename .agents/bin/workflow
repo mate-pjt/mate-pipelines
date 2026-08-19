@@ -143,11 +143,11 @@ workflow_contract() {
       TITLE="파이프라인 구현"
       FILE=".agents/workflows/implement.md"
       PHASE="slicing"
-      SKILLS="airflow-task-implementer, pipeline-conventions-check, diagnose"
+      SKILLS="airflow-task-implementer, pipeline-conventions-check, implementation-self-audit, diagnose"
       FIRST_ACTION=".agents/bin/refresh-rules"
-      GATES="승인된 child PR slice, allowed files, coding steps, 코드 적용 주체를 확인하고 승인 label로 편집한다."
-      VALIDATION="각 coding step의 focused unittest module 또는 DAG import check를 실행한다."
-      STOP_CONDITION="구현 결과와 test workflow 인계 정보를 전달한다."
+      GATES="승인된 child PR slice, allowed files, coding steps, 코드 적용 주체를 확인하고 승인 label로 편집한다. 완료 전 self-audit의 모든 항목을 근거와 함께 닫는다."
+      VALIDATION="각 coding step의 focused unittest module 또는 DAG import check와 최종 implementation self-audit을 실행한다."
+      STOP_CONDITION="미해결 self-audit FAIL 없이 구현 결과와 남은 위험을 전달한다."
       ;;
     test)
       TITLE="파이프라인 테스트 설계 및 작성"

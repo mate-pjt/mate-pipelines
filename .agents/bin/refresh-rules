@@ -20,4 +20,6 @@ Pipeline invariants:
 - Use deterministic request keys for backend ingest calls.
 - Logs contain safe identifiers and structured outcomes; runtime secrets remain in the secret store.
 - Keep changes within the active Linear issue and logical slice.
+- Before implementation handoff, complete `implementation-self-audit` with PASS/FAIL/N/A evidence and resolve every FAIL.
+- Review every new or meaningfully changed production function for a Korean docstring or reason comment; omit only self-explanatory one-line code.
 EOF
