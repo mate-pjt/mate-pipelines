@@ -30,6 +30,8 @@ x-airflow-common: &airflow-common
     NARA_PURCHASE_ITEM_NUM_OF_ROWS: ${NARA_PURCHASE_ITEM_NUM_OF_ROWS:-999}
     NARA_PURCHASE_ITEM_TIMEOUT_SECONDS: ${NARA_PURCHASE_ITEM_TIMEOUT_SECONDS:-10}
     NARA_CONSTRUCTION_BASE_AMOUNT_URL: ${NARA_CONSTRUCTION_BASE_AMOUNT_URL:-https://apis.data.go.kr/1230000/ad/BidPublicInfoService/getBidPblancListInfoCnstwkBsisAmount}
+    NARA_GOODS_BASE_AMOUNT_URL: ${NARA_GOODS_BASE_AMOUNT_URL:-https://apis.data.go.kr/1230000/ad/BidPublicInfoService/getBidPblancListInfoThngBsisAmount}
+    NARA_SERVICE_BASE_AMOUNT_URL: ${NARA_SERVICE_BASE_AMOUNT_URL:-https://apis.data.go.kr/1230000/ad/BidPublicInfoService/getBidPblancListInfoServcBsisAmount}
     NARA_BID_PRICE_CALCULATION_A_URL: ${NARA_BID_PRICE_CALCULATION_A_URL:-https://apis.data.go.kr/1230000/ad/BidPublicInfoService/getBidPblancListBidPrceCalclAInfo}
     NARA_BASE_AMOUNT_NUM_OF_ROWS: ${NARA_BASE_AMOUNT_NUM_OF_ROWS:-999}
     NARA_BASE_AMOUNT_TIMEOUT_SECONDS: ${NARA_BASE_AMOUNT_TIMEOUT_SECONDS:-10}

@@ -20,10 +20,10 @@ from mate_pipelines.nara.base_amount_payloads import (
     BASE_AMOUNT_SOURCE_PAYLOAD_ENDPOINT_PATH,
     DEFAULT_BASE_AMOUNT_NUM_OF_ROWS,
     DEFAULT_BID_PRICE_CALCULATION_A_URL,
-    DEFAULT_CONSTRUCTION_BASE_AMOUNT_URL,
     BaseAmountPayloadError,
     collect_automatic_base_amount_source_payload,
     get_base_amount_total_count,
+    validate_base_amount_target_type,
 )
 from mate_pipelines.nara.client import count_nara_response_items
 from mate_pipelines.pipeline_logging import (
@@ -144,10 +144,13 @@ def _target_log_context(
     *,
     remote_system: str,
 ) -> PipelineLogContext:
+    """자동 target의 업무·요청 식별자만 안전한 로그 context로 만든다."""
+
     return PipelineLogContext(
         operation=BASE_AMOUNT_COLLECTION_OPERATION,
         remote_system=remote_system,
         collection_run_id=collection_run_id,
+        business_type=str(target["businessType"]),
         target_type=str(target["targetType"]),
         request_key=str(target["requestKey"]),
     )
@@ -245,6 +248,8 @@ def create_recheck_targets(plan: dict[str, object]) -> list[dict[str, object]]:
 
 
 def sync_recheck_target_runtime(target: dict[str, object]) -> None:
+    """업무 유형별 endpoint로 자동 target을 수집하고 최종 실패까지 귀속한다."""
+
     run_id = _strict_int(
         target.get("collectionRunId"),
         "collectionRunId",
@@ -259,11 +264,20 @@ def sync_recheck_target_runtime(target: dict[str, object]) -> None:
         "NARA_BASE_AMOUNT_TIMEOUT_SECONDS",
         DEFAULT_TIMEOUT_SECONDS,
     )
+    try:
+        source_config, _ = validate_base_amount_target_type(
+            target.get("businessType"),
+            target.get("targetType"),
+        )
+    except BaseAmountPayloadError as error:
+        raise AirflowFailException(
+            "Automatic recheck target businessType or targetType is invalid"
+        ) from error
     source_payload_or_failure = execute_remote_call_with_final_failure_outcome(
         action=lambda: collect_automatic_base_amount_source_payload(
-            construction_base_amount_url=get_env(
-                "NARA_CONSTRUCTION_BASE_AMOUNT_URL",
-                DEFAULT_CONSTRUCTION_BASE_AMOUNT_URL,
+            base_amount_url=get_env(
+                source_config.url_env_name,
+                source_config.default_url,
             ),
             bid_price_calculation_a_url=get_env(
                 "NARA_BID_PRICE_CALCULATION_A_URL",
@@ -272,6 +286,7 @@ def sync_recheck_target_runtime(target: dict[str, object]) -> None:
             service_key=get_required_env("NARA_SERVICE_KEY"),
             bid_ntce_no=str(target["bidNtceNo"]),
             bid_ntce_ord=str(target["bidNtceOrd"]),
+            business_type=source_config.business_type,
             target_type=str(target["targetType"]),
             page_no=DEFAULT_PAGE_NO,
             num_of_rows=num_of_rows,
@@ -301,6 +316,7 @@ def sync_recheck_target_runtime(target: dict[str, object]) -> None:
                 request_key=str(target["requestKey"]),
                 collection_run_id=run_id,
                 bid_notice_id=int(target["bidNoticeId"]),
+                business_type=source_config.business_type,
                 target_type=str(target["targetType"]),
                 next_check_at=str(target["nextCheckAt"]),
                 error_code=error_code,
@@ -318,6 +334,7 @@ def sync_recheck_target_runtime(target: dict[str, object]) -> None:
                 operation=BASE_AMOUNT_COLLECTION_OPERATION,
                 remote_system="MATE_BACKEND",
                 collection_run_id=run_id,
+                business_type=source_config.business_type,
                 target_type=str(target["targetType"]),
                 request_key=str(target["requestKey"]),
                 error_type=error_type,

@@ -15,7 +15,7 @@ DEFAULT_ARGS = {
 
 with DAG(
     dag_id="mate-base-amount-window",
-    description="Collect construction base amounts from Nara in five-minute windows.",
+    description="Collect construction, goods, and service base amounts from Nara.",
     start_date=pendulum.datetime(2026, 1, 1, tz=KST),
     schedule="*/5 * * * *",
     catchup=False,

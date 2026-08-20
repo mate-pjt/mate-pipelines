@@ -2,6 +2,7 @@ import unittest
 from unittest.mock import patch
 
 from mate_pipelines.nara.base_amount_payloads import (
+    BASE_AMOUNT_SOURCE_CONFIGS,
     BaseAmountPayloadError,
     build_base_amount_bid_notice_request_metadata,
     build_base_amount_window_request_metadata,
@@ -9,6 +10,7 @@ from mate_pipelines.nara.base_amount_payloads import (
     collect_automatic_base_amount_source_payload,
     collect_base_amount_window_source_payload,
     collect_manual_base_amount_source_payload,
+    get_base_amount_source_config,
     get_base_amount_total_count,
 )
 
@@ -40,6 +42,7 @@ class BaseAmountPayloadTests(unittest.TestCase):
             "numOfRows": 999,
             "collectionRunId": 101,
             "collectionOperation": "BASE_AMOUNT",
+            "businessType": "CONSTRUCTION",
         }
         plan.update(overrides)
         return plan
@@ -98,6 +101,9 @@ class BaseAmountPayloadTests(unittest.TestCase):
                 )
                 self.assertEqual([plan["pageNo"] for plan in plans], pages)
                 self.assertTrue(all("payload" not in plan for plan in plans))
+                self.assertTrue(
+                    all(plan["businessType"] == "CONSTRUCTION" for plan in plans)
+                )
 
         invalid = (
             ({}, {"pageNo": 1, "totalCount": 1}),
@@ -113,36 +119,114 @@ class BaseAmountPayloadTests(unittest.TestCase):
                     build_remaining_base_amount_window_page_plans(plan, result)
 
     @patch("mate_pipelines.nara.base_amount_payloads.pendulum.now")
-    @patch("mate_pipelines.nara.base_amount_payloads.fetch_construction_base_amount_window_page")
-    def test_window_envelope_has_deterministic_key_and_untouched_payload(self, fetch, now):
-        raw = nara_payload(1000)
+    @patch("mate_pipelines.nara.base_amount_payloads.fetch_base_amount_window_page")
+    def test_window_envelope_has_typed_key_and_untouched_classifications(self, fetch, now):
+        raw = nara_payload(2)
+        raw["response"]["body"]["items"] = [
+            {"bidClsfcNo": "1", "bssamt": "100"},
+            {"bidClsfcNo": "2", "bssamt": "200"},
+        ]
         fetch.return_value = raw
         now.return_value.to_iso8601_string.return_value = "2026-08-05T00:10:00+09:00"
 
-        first = collect_base_amount_window_source_payload(
-            "https://nara.test/base", "secret", WINDOW, 1, 999, 8, 101
-        )
-        second = collect_base_amount_window_source_payload(
-            "https://nara.test/base", "secret", WINDOW, 1, 999, 8, 101
+        payloads = {
+            business_type: collect_base_amount_window_source_payload(
+                "https://nara.test/base",
+                "secret",
+                WINDOW,
+                1,
+                999,
+                8,
+                101,
+                business_type,
+            )
+            for business_type in ("CONSTRUCTION", "GOODS", "SERVICE")
+        }
+        repeated_goods = collect_base_amount_window_source_payload(
+            "https://nara.test/base",
+            "secret",
+            WINDOW,
+            1,
+            999,
+            8,
+            101,
+            "GOODS",
         )
 
-        self.assertEqual(first["requestKey"], second["requestKey"])
-        self.assertIs(first["payload"], raw)
-        self.assertEqual(first["sourceOperation"], "BASE_AMOUNT")
-        self.assertEqual(first["requestScope"], "WINDOW")
-        self.assertNotIn("serviceKey", first["requestParams"])
+        self.assertEqual(
+            payloads["GOODS"]["requestKey"], repeated_goods["requestKey"]
+        )
+        self.assertEqual(
+            len({payload["requestKey"] for payload in payloads.values()}), 3
+        )
+        for business_type, source_payload in payloads.items():
+            with self.subTest(business_type=business_type):
+                self.assertIs(source_payload["payload"], raw)
+                self.assertEqual(source_payload["businessType"], business_type)
+                self.assertEqual(source_payload["sourceOperation"], "BASE_AMOUNT")
+                self.assertEqual(source_payload["collectionRunId"], 101)
+                self.assertEqual(source_payload["requestScope"], "WINDOW")
+                self.assertNotIn("serviceKey", source_payload["requestParams"])
+        self.assertEqual(
+            payloads["GOODS"]["payload"]["response"]["body"]["items"],
+            [
+                {"bidClsfcNo": "1", "bssamt": "100"},
+                {"bidClsfcNo": "2", "bssamt": "200"},
+            ],
+        )
+
+    def test_source_configs_are_complete_and_business_type_is_strict(self):
+        self.assertEqual(
+            [config.business_type for config in BASE_AMOUNT_SOURCE_CONFIGS],
+            ["CONSTRUCTION", "GOODS", "SERVICE"],
+        )
+        self.assertEqual(
+            [config.nara_operation for config in BASE_AMOUNT_SOURCE_CONFIGS],
+            [
+                "getBidPblancListInfoCnstwkBsisAmount",
+                "getBidPblancListInfoThngBsisAmount",
+                "getBidPblancListInfoServcBsisAmount",
+            ],
+        )
+        self.assertEqual(
+            [config.url_env_name for config in BASE_AMOUNT_SOURCE_CONFIGS],
+            [
+                "NARA_CONSTRUCTION_BASE_AMOUNT_URL",
+                "NARA_GOODS_BASE_AMOUNT_URL",
+                "NARA_SERVICE_BASE_AMOUNT_URL",
+            ],
+        )
+        self.assertEqual(
+            get_base_amount_source_config("GOODS").nara_operation,
+            "getBidPblancListInfoThngBsisAmount",
+        )
+        for invalid in (
+            None,
+            "",
+            "goods",
+            "UNKNOWN",
+            " GOODS",
+            "GOODS ",
+            True,
+            1,
+            b"GOODS",
+        ):
+            with self.subTest(invalid=invalid):
+                with self.assertRaises(BaseAmountPayloadError):
+                    get_base_amount_source_config(invalid)
 
     @patch("mate_pipelines.nara.base_amount_payloads.fetch_bid_price_calculation_a_bid_notice")
-    @patch("mate_pipelines.nara.base_amount_payloads.fetch_construction_base_amount_bid_notice")
+    @patch("mate_pipelines.nara.base_amount_payloads.fetch_base_amount_bid_notice")
     def test_manual_and_automatic_dispatch_by_target_type(self, fetch_base, fetch_a):
         fetch_base.return_value = nara_payload()
         fetch_a.return_value = nara_payload()
         common = dict(
-            construction_base_amount_url="https://nara.test/base",
+            base_amount_url="https://nara.test/base",
             bid_price_calculation_a_url="https://nara.test/a",
             service_key="secret",
             bid_ntce_no="20260805001",
             bid_ntce_ord="00",
+            business_type="GOODS",
             page_no=1,
             num_of_rows=999,
             timeout_seconds=8,
@@ -158,7 +242,7 @@ class BaseAmountPayloadTests(unittest.TestCase):
             manual_processing_token="token",
         )
         automatic = collect_automatic_base_amount_source_payload(
-            **common,
+            **{**common, "business_type": "CONSTRUCTION"},
             target_type="A_VALUE",
             next_check_at="2026-08-05T00:00:00+09:00",
         )
@@ -166,6 +250,7 @@ class BaseAmountPayloadTests(unittest.TestCase):
         fetch_base.assert_called_once()
         fetch_a.assert_called_once()
         self.assertEqual(manual["requestKey"], "backend-canonical-key")
+        self.assertEqual(manual["businessType"], "GOODS")
         self.assertEqual(manual["manualCollectionRequestId"], 9)
         self.assertEqual(automatic["sourceOperation"], "A_VALUE")
         self.assertEqual(automatic["nextCheckAt"], "2026-08-05T00:00:00+09:00")
@@ -181,9 +266,27 @@ class BaseAmountPayloadTests(unittest.TestCase):
                 {"next_check_at": "2026-08-05T00:00:00+09:00"},
             ),
         ):
-            with self.subTest(collector=collector.__name__):
-                with self.assertRaises(BaseAmountPayloadError):
-                    collector(**common, target_type="UNKNOWN", **extra)
+            for business_type, target_type in (
+                ("GOODS", "A_VALUE"),
+                ("SERVICE", "A_VALUE"),
+                ("UNKNOWN", "BASE_AMOUNT"),
+                ("CONSTRUCTION", "UNKNOWN"),
+                ("CONSTRUCTION", "base_amount"),
+                ("CONSTRUCTION", " BASE_AMOUNT"),
+                ("CONSTRUCTION", None),
+                ("CONSTRUCTION", True),
+            ):
+                with self.subTest(
+                    collector=collector.__name__,
+                    business_type=business_type,
+                    target_type=target_type,
+                ):
+                    with self.assertRaises(BaseAmountPayloadError):
+                        collector(
+                            **{**common, "business_type": business_type},
+                            target_type=target_type,
+                            **extra,
+                        )
 
 
 if __name__ == "__main__":

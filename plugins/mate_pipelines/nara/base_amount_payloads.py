@@ -1,14 +1,17 @@
-"""Build construction base-amount source payloads for Mate Backend."""
+"""Build business-typed base-amount source payloads for Mate Backend."""
 
+from dataclasses import dataclass
 from math import ceil
+from types import MappingProxyType
+from typing import Final
 
 import pendulum
 
 from mate_pipelines.nara.client import (
     InqryDiv,
     fetch_bid_price_calculation_a_bid_notice,
-    fetch_construction_base_amount_bid_notice,
-    fetch_construction_base_amount_window_page,
+    fetch_base_amount_bid_notice,
+    fetch_base_amount_window_page,
     is_nara_no_data_response,
 )
 from mate_pipelines.nara.keys import build_request_key
@@ -20,6 +23,8 @@ A_VALUE_SOURCE_OPERATION = "A_VALUE"
 CONSTRUCTION_BASE_AMOUNT_NARA_OPERATION = (
     "getBidPblancListInfoCnstwkBsisAmount"
 )
+GOODS_BASE_AMOUNT_NARA_OPERATION = "getBidPblancListInfoThngBsisAmount"
+SERVICE_BASE_AMOUNT_NARA_OPERATION = "getBidPblancListInfoServcBsisAmount"
 DEFAULT_BID_PRICE_CALCULATION_A_URL = (
     "https://apis.data.go.kr/1230000/ad/BidPublicInfoService/"
     "getBidPblancListBidPrceCalclAInfo"
@@ -30,6 +35,14 @@ BASE_AMOUNT_SOURCE_PAYLOAD_ENDPOINT_PATH = (
 DEFAULT_CONSTRUCTION_BASE_AMOUNT_URL = (
     "https://apis.data.go.kr/1230000/ad/BidPublicInfoService/"
     "getBidPblancListInfoCnstwkBsisAmount"
+)
+DEFAULT_GOODS_BASE_AMOUNT_URL = (
+    "https://apis.data.go.kr/1230000/ad/BidPublicInfoService/"
+    "getBidPblancListInfoThngBsisAmount"
+)
+DEFAULT_SERVICE_BASE_AMOUNT_URL = (
+    "https://apis.data.go.kr/1230000/ad/BidPublicInfoService/"
+    "getBidPblancListInfoServcBsisAmount"
 )
 DEFAULT_BASE_AMOUNT_NUM_OF_ROWS = 999
 WINDOW_REQUEST_SCOPE = "WINDOW"
@@ -43,6 +56,76 @@ class BaseAmountPayloadError(RuntimeError):
 
 class BaseAmountTotalCountError(BaseAmountPayloadError):
     """Raised when totalCount cannot safely drive pagination."""
+
+
+@dataclass(frozen=True, slots=True)
+class BaseAmountSourceConfig:
+    """업무별 공식 operation과 runtime URL 설정을 묶는다."""
+
+    business_type: str
+    nara_operation: str
+    url_env_name: str
+    default_url: str
+
+
+BASE_AMOUNT_SOURCE_CONFIGS: Final = (
+    BaseAmountSourceConfig(
+        business_type="CONSTRUCTION",
+        nara_operation=CONSTRUCTION_BASE_AMOUNT_NARA_OPERATION,
+        url_env_name="NARA_CONSTRUCTION_BASE_AMOUNT_URL",
+        default_url=DEFAULT_CONSTRUCTION_BASE_AMOUNT_URL,
+    ),
+    BaseAmountSourceConfig(
+        business_type="GOODS",
+        nara_operation=GOODS_BASE_AMOUNT_NARA_OPERATION,
+        url_env_name="NARA_GOODS_BASE_AMOUNT_URL",
+        default_url=DEFAULT_GOODS_BASE_AMOUNT_URL,
+    ),
+    BaseAmountSourceConfig(
+        business_type="SERVICE",
+        nara_operation=SERVICE_BASE_AMOUNT_NARA_OPERATION,
+        url_env_name="NARA_SERVICE_BASE_AMOUNT_URL",
+        default_url=DEFAULT_SERVICE_BASE_AMOUNT_URL,
+    ),
+)
+_BASE_AMOUNT_SOURCE_BY_BUSINESS_TYPE: Final = MappingProxyType(
+    {config.business_type: config for config in BASE_AMOUNT_SOURCE_CONFIGS}
+)
+
+
+def get_base_amount_source_config(business_type: object) -> BaseAmountSourceConfig:
+    """Backend와 DAG에서 받은 업무 유형을 엄격히 검증해 source 전략을 반환한다."""
+
+    if not isinstance(business_type, str):
+        raise BaseAmountPayloadError(
+            "Base-amount businessType must be CONSTRUCTION, GOODS, or SERVICE"
+        )
+    try:
+        return _BASE_AMOUNT_SOURCE_BY_BUSINESS_TYPE[business_type]
+    except KeyError:
+        raise BaseAmountPayloadError(
+            "Base-amount businessType must be CONSTRUCTION, GOODS, or SERVICE"
+        ) from None
+
+
+def validate_base_amount_target_type(
+    business_type: object,
+    target_type: object,
+) -> tuple[BaseAmountSourceConfig, str]:
+    """업무 유형과 BASE_AMOUNT/A_VALUE 조합을 외부 호출 전에 검증한다."""
+
+    config = get_base_amount_source_config(business_type)
+    if target_type == BASE_AMOUNT_SOURCE_OPERATION:
+        return config, BASE_AMOUNT_SOURCE_OPERATION
+    if (
+        target_type == A_VALUE_SOURCE_OPERATION
+        and config.business_type == "CONSTRUCTION"
+    ):
+        return config, A_VALUE_SOURCE_OPERATION
+    raise BaseAmountPayloadError(
+        "Base-amount targetType must be BASE_AMOUNT for every business or "
+        "A_VALUE for CONSTRUCTION"
+    )
 
 
 def build_base_amount_window_request_metadata(
@@ -138,7 +221,7 @@ def build_remaining_base_amount_window_page_plans(
     collection_plan: dict[str, object],
     first_page_result: dict[str, object],
 ) -> list[dict[str, object]]:
-    """Build page 2+ plans from the small first-page control result."""
+    """작은 첫 페이지 제어값으로 같은 업무의 page 2+ plan을 만든다."""
 
     query_window = collection_plan.get("queryWindow")
     if not isinstance(query_window, dict):
@@ -161,6 +244,9 @@ def build_remaining_base_amount_window_page_plans(
         raise BaseAmountPayloadError(
             "Base-amount collection plan has invalid collectionOperation"
         )
+    business_type = get_base_amount_source_config(
+        collection_plan.get("businessType")
+    ).business_type
 
     page_count = ceil(total_count / num_of_rows) if total_count > 0 else 0
     return [
@@ -170,6 +256,7 @@ def build_remaining_base_amount_window_page_plans(
             "numOfRows": num_of_rows,
             "collectionRunId": collection_plan["collectionRunId"],
             "collectionOperation": collection_operation,
+            "businessType": business_type,
         }
         for page_no in range(first_page_no + 1, page_count + 1)
     ]
@@ -183,11 +270,16 @@ def collect_base_amount_window_source_payload(
     num_of_rows: int,
     timeout_seconds: int,
     collection_run_id: int,
+    business_type: str,
     collection_operation: str = BASE_AMOUNT_COLLECTION_OPERATION,
 ) -> dict[str, object]:
-    """Fetch one WINDOW page and wrap the untouched JSON for Backend ingest."""
+    """업무별 WINDOW 원문 1페이지를 명시적 업무 유형 envelope로 감싼다."""
 
-    payload = fetch_construction_base_amount_window_page(
+    config, source_operation = validate_base_amount_target_type(
+        business_type,
+        BASE_AMOUNT_SOURCE_OPERATION,
+    )
+    payload = fetch_base_amount_window_page(
         base_url=nara_base_url,
         service_key=service_key,
         query_window=query_window,
@@ -197,7 +289,7 @@ def collect_base_amount_window_source_payload(
         timeout_seconds=timeout_seconds,
     )
     request_key = build_request_key(
-        operation=CONSTRUCTION_BASE_AMOUNT_NARA_OPERATION,
+        operation=config.nara_operation,
         inqry_div=InqryDiv.REGISTERED_AT.value,
         inqry_bgn_dt=query_window["inqryBgnDt"],
         inqry_end_dt=query_window["inqryEndDt"],
@@ -209,7 +301,8 @@ def collect_base_amount_window_source_payload(
         "requestKey": request_key,
         "collectionRunId": collection_run_id,
         "collectionOperation": collection_operation,
-        "sourceOperation": BASE_AMOUNT_SOURCE_OPERATION,
+        "sourceOperation": source_operation,
+        "businessType": config.business_type,
         "requestScope": WINDOW_REQUEST_SCOPE,
         "pageNo": page_no,
         "requestParams": build_base_amount_window_request_metadata(
@@ -224,11 +317,12 @@ def collect_base_amount_window_source_payload(
 
 def collect_manual_base_amount_source_payload(
     *,
-    construction_base_amount_url: str,
+    base_amount_url: str,
     bid_price_calculation_a_url: str,
     service_key: str,
     bid_ntce_no: str,
     bid_ntce_ord: str,
+    business_type: str,
     target_type: str,
     page_no: int,
     num_of_rows: int,
@@ -239,18 +333,22 @@ def collect_manual_base_amount_source_payload(
     manual_request_id: int,
     manual_processing_token: str,
 ) -> dict[str, object]:
-    """Fetch one manual target and wrap the untouched JSON for Backend ingest."""
+    """검증된 수동 target의 원문을 Backend fencing 정보와 함께 감싼다."""
 
-    if target_type == BASE_AMOUNT_SOURCE_OPERATION:
-        payload = fetch_construction_base_amount_bid_notice(
-            base_url=construction_base_amount_url,
+    config, source_operation = validate_base_amount_target_type(
+        business_type,
+        target_type,
+    )
+    if source_operation == BASE_AMOUNT_SOURCE_OPERATION:
+        payload = fetch_base_amount_bid_notice(
+            base_url=base_amount_url,
             service_key=service_key,
             bid_ntce_no=bid_ntce_no,
             page_no=page_no,
             num_of_rows=num_of_rows,
             timeout_seconds=timeout_seconds,
         )
-    elif target_type == A_VALUE_SOURCE_OPERATION:
+    else:
         payload = fetch_bid_price_calculation_a_bid_notice(
             base_url=bid_price_calculation_a_url,
             service_key=service_key,
@@ -259,16 +357,12 @@ def collect_manual_base_amount_source_payload(
             num_of_rows=num_of_rows,
             timeout_seconds=timeout_seconds,
         )
-    else:
-        raise BaseAmountPayloadError(
-            "Manual base-amount targetType must be BASE_AMOUNT or A_VALUE"
-        )
-
     return {
         "requestKey": request_key,
         "collectionRunId": collection_run_id,
         "collectionOperation": BASE_AMOUNT_COLLECTION_OPERATION,
-        "sourceOperation": target_type,
+        "sourceOperation": source_operation,
+        "businessType": config.business_type,
         "requestScope": BID_NOTICE_REQUEST_SCOPE,
         "targetBidNoticeId": bid_notice_id,
         "requestedBidNtceNo": bid_ntce_no,
@@ -287,11 +381,12 @@ def collect_manual_base_amount_source_payload(
 
 def collect_automatic_base_amount_source_payload(
     *,
-    construction_base_amount_url: str,
+    base_amount_url: str,
     bid_price_calculation_a_url: str,
     service_key: str,
     bid_ntce_no: str,
     bid_ntce_ord: str,
+    business_type: str,
     target_type: str,
     page_no: int,
     num_of_rows: int,
@@ -301,18 +396,22 @@ def collect_automatic_base_amount_source_payload(
     bid_notice_id: int,
     next_check_at: str,
 ) -> dict[str, object]:
-    """Fetch one automatic snapshot target and build its ingest envelope."""
+    """검증된 자동 snapshot target의 원문 ingest envelope를 만든다."""
 
-    if target_type == BASE_AMOUNT_SOURCE_OPERATION:
-        payload = fetch_construction_base_amount_bid_notice(
-            base_url=construction_base_amount_url,
+    config, source_operation = validate_base_amount_target_type(
+        business_type,
+        target_type,
+    )
+    if source_operation == BASE_AMOUNT_SOURCE_OPERATION:
+        payload = fetch_base_amount_bid_notice(
+            base_url=base_amount_url,
             service_key=service_key,
             bid_ntce_no=bid_ntce_no,
             page_no=page_no,
             num_of_rows=num_of_rows,
             timeout_seconds=timeout_seconds,
         )
-    elif target_type == A_VALUE_SOURCE_OPERATION:
+    else:
         payload = fetch_bid_price_calculation_a_bid_notice(
             base_url=bid_price_calculation_a_url,
             service_key=service_key,
@@ -321,16 +420,12 @@ def collect_automatic_base_amount_source_payload(
             num_of_rows=num_of_rows,
             timeout_seconds=timeout_seconds,
         )
-    else:
-        raise BaseAmountPayloadError(
-            "Automatic base-amount targetType must be BASE_AMOUNT or A_VALUE"
-        )
-
     return {
         "requestKey": request_key,
         "collectionRunId": collection_run_id,
         "collectionOperation": BASE_AMOUNT_COLLECTION_OPERATION,
-        "sourceOperation": target_type,
+        "sourceOperation": source_operation,
+        "businessType": config.business_type,
         "requestScope": BID_NOTICE_REQUEST_SCOPE,
         "targetBidNoticeId": bid_notice_id,
         "requestedBidNtceNo": bid_ntce_no,

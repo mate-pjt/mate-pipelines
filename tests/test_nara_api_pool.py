@@ -10,8 +10,11 @@ DAG_FOLDER = Path(os.environ.get("MATE_PIPELINES_DAG_FOLDER", PROJECT_ROOT / "da
 
 EXPECTED_POOLED_TASKS = {
     "mate-base-amount-window": {
-        "sync_first_base_amount_page",
-        "sync_remaining_base_amount_page",
+        *{
+            f"{business_type}.sync_{page_kind}_base_amount_page"
+            for business_type in ("construction", "goods", "service")
+            for page_kind in ("first", "remaining")
+        },
     },
     "mate-base-amount-manual": {
         "process_manual_request.collect_and_post_source",

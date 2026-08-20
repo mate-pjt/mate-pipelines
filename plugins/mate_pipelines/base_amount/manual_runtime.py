@@ -18,10 +18,10 @@ from mate_pipelines.nara.base_amount_payloads import (
     BASE_AMOUNT_SOURCE_PAYLOAD_ENDPOINT_PATH,
     DEFAULT_BASE_AMOUNT_NUM_OF_ROWS,
     DEFAULT_BID_PRICE_CALCULATION_A_URL,
-    DEFAULT_CONSTRUCTION_BASE_AMOUNT_URL,
     BaseAmountPayloadError,
     collect_manual_base_amount_source_payload,
     get_base_amount_total_count,
+    validate_base_amount_target_type,
 )
 from mate_pipelines.nara.client import count_nara_response_items
 from mate_pipelines.pipeline_logging import (
@@ -93,6 +93,8 @@ def _manual_log_context(
     *,
     remote_system: str | None = None,
 ) -> PipelineLogContext:
+    """수동 claim의 업무와 fencing 식별자만 안전한 로그 context로 만든다."""
+
     collection_run_id = claim_context.get("collectionRunId")
     manual_request_id = claim_context.get("requestId")
     target_type = claim_context.get("targetType")
@@ -100,6 +102,11 @@ def _manual_log_context(
     return PipelineLogContext(
         operation=BASE_AMOUNT_COLLECTION_OPERATION,
         remote_system=remote_system,
+        business_type=(
+            claim_context.get("businessType")
+            if isinstance(claim_context.get("businessType"), str)
+            else None
+        ),
         collection_run_id=(
             collection_run_id
             if isinstance(collection_run_id, int)
@@ -231,6 +238,8 @@ def claim_manual_request(request_id: int) -> dict[str, object]:
 def collect_and_post_manual_source(
     claim_context: dict[str, object],
 ) -> dict[str, object]:
+    """claim 업무 endpoint에서 원문을 수집해 Backend에 전달하거나 실패를 보류한다."""
+
     if claim_context["claimed"] is not True:
         return {
             "status": NOT_CLAIMED,
@@ -245,11 +254,20 @@ def collect_and_post_manual_source(
         "NARA_BASE_AMOUNT_TIMEOUT_SECONDS",
         DEFAULT_TIMEOUT_SECONDS,
     )
+    try:
+        source_config, _ = validate_base_amount_target_type(
+            claim_context.get("businessType"),
+            claim_context.get("targetType"),
+        )
+    except BaseAmountPayloadError as error:
+        raise AirflowFailException(
+            "Manual claim businessType or targetType is invalid"
+        ) from error
     source_payload_or_failure = execute_remote_call_with_final_failure_outcome(
         action=lambda: collect_manual_base_amount_source_payload(
-            construction_base_amount_url=get_env(
-                "NARA_CONSTRUCTION_BASE_AMOUNT_URL",
-                DEFAULT_CONSTRUCTION_BASE_AMOUNT_URL,
+            base_amount_url=get_env(
+                source_config.url_env_name,
+                source_config.default_url,
             ),
             bid_price_calculation_a_url=get_env(
                 "NARA_BID_PRICE_CALCULATION_A_URL",
@@ -258,6 +276,7 @@ def collect_and_post_manual_source(
             service_key=get_required_env("NARA_SERVICE_KEY"),
             bid_ntce_no=str(claim_context["bidNtceNo"]),
             bid_ntce_ord=str(claim_context["bidNtceOrd"]),
+            business_type=source_config.business_type,
             target_type=str(claim_context["targetType"]),
             page_no=DEFAULT_PAGE_NO,
             num_of_rows=num_of_rows,
@@ -312,6 +331,7 @@ def collect_and_post_manual_source(
             operation=BASE_AMOUNT_COLLECTION_OPERATION,
             remote_system="MATE_BACKEND",
             collection_run_id=int(claim_context["collectionRunId"]),
+            business_type=source_config.business_type,
             manual_request_id=int(claim_context["requestId"]),
             target_type=str(claim_context["targetType"]),
             request_key=str(claim_context["requestKey"]),
@@ -341,6 +361,8 @@ def report_manual_nara_failure(
     claim_context: dict[str, object],
     source_outcome: dict[str, object],
 ) -> dict[str, object]:
+    """최종 Nara 실패만 claim과 같은 업무 유형으로 Backend에 보고한다."""
+
     if source_outcome["status"] != NARA_FAILED:
         return dict(source_outcome)
 
@@ -357,6 +379,7 @@ def report_manual_nara_failure(
             request_key=str(claim_context["requestKey"]),
             collection_run_id=int(claim_context["collectionRunId"]),
             bid_notice_id=int(claim_context["bidNoticeId"]),
+            business_type=str(claim_context["businessType"]),
             target_type=str(claim_context["targetType"]),
             manual_request_id=int(claim_context["requestId"]),
             manual_processing_token=str(claim_context["processingToken"]),
@@ -375,6 +398,7 @@ def report_manual_nara_failure(
             operation=BASE_AMOUNT_COLLECTION_OPERATION,
             remote_system="MATE_BACKEND",
             collection_run_id=int(claim_context["collectionRunId"]),
+            business_type=str(claim_context["businessType"]),
             manual_request_id=int(claim_context["requestId"]),
             target_type=str(claim_context["targetType"]),
             request_key=str(claim_context["requestKey"]),
@@ -396,6 +420,8 @@ def report_manual_nara_failure(
 
 
 def is_manual_ready(claim_context: dict[str, object]) -> bool:
+    """수동 요청 업무 Run의 Backend 처리 readiness를 reschedule 판단으로 반환한다."""
+
     collection_run_id = int(claim_context["collectionRunId"])
     readiness_payload = execute_remote_call(
         action=lambda: fetch_collection_operation_readiness(
@@ -418,6 +444,7 @@ def is_manual_ready(claim_context: dict[str, object]) -> bool:
             operation=BASE_AMOUNT_COLLECTION_OPERATION,
             remote_system="MATE_BACKEND",
             collection_run_id=collection_run_id,
+            business_type=str(claim_context["businessType"]),
             manual_request_id=int(claim_context["requestId"]),
             target_type=str(claim_context["targetType"]),
         ),
@@ -438,6 +465,8 @@ def is_manual_ready(claim_context: dict[str, object]) -> bool:
 
 
 def complete_manual_operation(claim_context: dict[str, object]) -> None:
+    """readiness를 통과한 수동 업무 Run만 Backend에서 완료한다."""
+
     collection_run_id = int(claim_context["collectionRunId"])
     execute_remote_call(
         action=lambda: complete_base_amount_collection_operation(
@@ -459,6 +488,7 @@ def complete_manual_operation(claim_context: dict[str, object]) -> None:
             operation=BASE_AMOUNT_COLLECTION_OPERATION,
             remote_system="MATE_BACKEND",
             collection_run_id=collection_run_id,
+            business_type=str(claim_context["businessType"]),
             manual_request_id=int(claim_context["requestId"]),
             target_type=str(claim_context["targetType"]),
         ),

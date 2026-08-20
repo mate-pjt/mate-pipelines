@@ -389,7 +389,7 @@ def build_participation_region_window_params(
     }
 
 
-def build_construction_base_amount_window_params(
+def build_base_amount_window_params(
     service_key: str,
     query_window: dict[str, str],
     page_no: int,
@@ -397,7 +397,7 @@ def build_construction_base_amount_window_params(
     inqry_div: InqryDiv = DEFAULT_INQRY_DIV,
     response_type: str = DEFAULT_RESPONSE_TYPE,
 ) -> dict[str, object]:
-    """Build one WINDOW request for the construction base-amount API."""
+    """업무 유형과 무관하게 기초금액 WINDOW 1페이지의 query를 만든다."""
 
     return {
         "serviceKey": service_key,
@@ -408,6 +408,26 @@ def build_construction_base_amount_window_params(
         "numOfRows": num_of_rows,
         "type": response_type,
     }
+
+
+def build_construction_base_amount_window_params(
+    service_key: str,
+    query_window: dict[str, str],
+    page_no: int,
+    num_of_rows: int,
+    inqry_div: InqryDiv = DEFAULT_INQRY_DIV,
+    response_type: str = DEFAULT_RESPONSE_TYPE,
+) -> dict[str, object]:
+    """기존 공사 전용 호출부를 업무 중립 query builder에 위임한다."""
+
+    return build_base_amount_window_params(
+        service_key=service_key,
+        query_window=query_window,
+        page_no=page_no,
+        num_of_rows=num_of_rows,
+        inqry_div=inqry_div,
+        response_type=response_type,
+    )
 
 
 def build_bid_notice_detail_params(
@@ -522,6 +542,28 @@ def fetch_participation_region_window_page(
     return _fetch_nara_json(base_url, params, timeout_seconds)
 
 
+def fetch_base_amount_window_page(
+    base_url: str,
+    service_key: str,
+    query_window: dict[str, str],
+    page_no: int,
+    num_of_rows: int = 999,
+    inqry_div: InqryDiv = DEFAULT_INQRY_DIV,
+    timeout_seconds: int = 10,
+) -> dict[str, object]:
+    """선택된 업무 유형 endpoint에서 기초금액 WINDOW 원문 1페이지를 조회한다."""
+
+    params = build_base_amount_window_params(
+        service_key=service_key,
+        query_window=query_window,
+        page_no=page_no,
+        num_of_rows=num_of_rows,
+        inqry_div=inqry_div,
+    )
+
+    return _fetch_nara_json(base_url, params, timeout_seconds)
+
+
 def fetch_construction_base_amount_window_page(
     base_url: str,
     service_key: str,
@@ -531,16 +573,35 @@ def fetch_construction_base_amount_window_page(
     inqry_div: InqryDiv = DEFAULT_INQRY_DIV,
     timeout_seconds: int = 10,
 ) -> dict[str, object]:
-    """Fetch one construction base-amount page for an input-time WINDOW."""
+    """기존 공사 WINDOW 호출부를 업무 중립 transport에 위임한다."""
 
-    params = build_construction_base_amount_window_params(
+    return fetch_base_amount_window_page(
+        base_url=base_url,
         service_key=service_key,
         query_window=query_window,
         page_no=page_no,
         num_of_rows=num_of_rows,
         inqry_div=inqry_div,
+        timeout_seconds=timeout_seconds,
     )
 
+
+def fetch_base_amount_bid_notice(
+    base_url: str,
+    service_key: str,
+    bid_ntce_no: str,
+    page_no: int = 1,
+    num_of_rows: int = 999,
+    timeout_seconds: int = 10,
+) -> dict[str, object]:
+    """선택된 업무 유형 endpoint에서 공고 1건의 기초금액 원문을 조회한다."""
+
+    params = build_bid_notice_detail_params(
+        service_key=service_key,
+        bid_ntce_no=bid_ntce_no,
+        page_no=page_no,
+        num_of_rows=num_of_rows,
+    )
     return _fetch_nara_json(base_url, params, timeout_seconds)
 
 
@@ -552,15 +613,16 @@ def fetch_construction_base_amount_bid_notice(
     num_of_rows: int = 999,
     timeout_seconds: int = 10,
 ) -> dict[str, object]:
-    """Fetch construction base-amount data for one bid notice."""
+    """기존 공사 단건 호출부를 업무 중립 transport에 위임한다."""
 
-    params = build_bid_notice_detail_params(
+    return fetch_base_amount_bid_notice(
+        base_url=base_url,
         service_key=service_key,
         bid_ntce_no=bid_ntce_no,
         page_no=page_no,
         num_of_rows=num_of_rows,
+        timeout_seconds=timeout_seconds,
     )
-    return _fetch_nara_json(base_url, params, timeout_seconds)
 
 
 def fetch_bid_price_calculation_a_bid_notice(

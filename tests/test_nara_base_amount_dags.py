@@ -54,9 +54,8 @@ def param_values(dag):
     }
 
 
-WINDOW_EDGES = {
-    ("build_collection_window", "create_collection_run"),
-    ("build_collection_window", "choose_base_amount_finalization_path"),
+WINDOW_GROUP_IDS = ("construction", "goods", "service")
+WINDOW_GROUP_EDGES = {
     ("create_collection_run", "build_first_base_amount_page_plan"),
     ("create_collection_run", "wait_for_base_amount_readiness"),
     ("create_collection_run", "complete_base_amount_operation"),
@@ -76,6 +75,14 @@ WINDOW_EDGES = {
     ("complete_base_amount_operation", "choose_base_amount_finalization_path"),
     ("choose_base_amount_finalization_path", "fail_base_amount_operation"),
     ("choose_base_amount_finalization_path", "skip_base_amount_failure"),
+}
+WINDOW_EDGES = {
+    ("build_collection_window", f"{group_id}.create_collection_run")
+    for group_id in WINDOW_GROUP_IDS
+} | {
+    (f"{group_id}.{upstream}", f"{group_id}.{downstream}")
+    for group_id in WINDOW_GROUP_IDS
+    for upstream, downstream in WINDOW_GROUP_EDGES
 }
 
 RECHECK_EDGES = {
@@ -144,7 +151,7 @@ class BaseAmountDagShapeTests(unittest.TestCase):
                 "mate-base-amount-window",
                 "*/5 * * * *",
                 1,
-                "Collect construction base amounts from Nara in five-minute windows.",
+                "Collect construction, goods, and service base amounts from Nara.",
                 {
                     "window_minutes": 5,
                     "overlap_minutes": 5,
@@ -160,7 +167,7 @@ class BaseAmountDagShapeTests(unittest.TestCase):
                 "mate-base-amount-recheck",
                 "2-59/5 * * * *",
                 1,
-                "Automatically recheck construction base amounts and A-values.",
+                "Recheck business-typed base amounts and construction A-values.",
                 {"limit": 100},
                 {"mate", "nara", "bid-notice", "base-amount", "recheck"},
             ),
@@ -208,10 +215,20 @@ class BaseAmountDagShapeTests(unittest.TestCase):
                 self.assertEqual(set(dag.task_dict), expected_task_ids)
 
     def test_dynamic_mapping_and_manual_task_group_identity_are_preserved(self):
-        self.assertEqual(
-            type(self.window.task_dict["sync_remaining_base_amount_page"]).__name__,
-            "DecoratedMappedOperator",
-        )
+        for group_id in WINDOW_GROUP_IDS:
+            with self.subTest(group_id=group_id):
+                self.assertEqual(
+                    type(
+                        self.window.task_dict[
+                            f"{group_id}.sync_remaining_base_amount_page"
+                        ]
+                    ).__name__,
+                    "DecoratedMappedOperator",
+                )
+                self.assertEqual(
+                    self.window.task_group.children[group_id].group_id,
+                    group_id,
+                )
         self.assertEqual(
             type(self.recheck.task_dict["sync_recheck_target"]).__name__,
             "DecoratedMappedOperator",
@@ -223,9 +240,14 @@ class BaseAmountDagShapeTests(unittest.TestCase):
         self.assertNotIn("choose_recheck_finalization_path", self.manual.task_dict)
 
     def test_nara_tasks_use_shared_pool_retry_policy_and_priorities(self):
-        cases = (
-            (self.window, "sync_first_base_amount_page", 50),
-            (self.window, "sync_remaining_base_amount_page", 50),
+        cases = tuple(
+            (self.window, f"{group_id}.{task_id}", 50)
+            for group_id in WINDOW_GROUP_IDS
+            for task_id in (
+                "sync_first_base_amount_page",
+                "sync_remaining_base_amount_page",
+            )
+        ) + (
             (self.manual, "process_manual_request.collect_and_post_source", 100),
             (self.recheck, "sync_recheck_target", 10),
         )
@@ -239,22 +261,34 @@ class BaseAmountDagShapeTests(unittest.TestCase):
                 self.assertTrue(task_setting(task, "retry_exponential_backoff"))
 
     def test_xcom_and_terminal_assertion_contracts_are_preserved(self):
-        for dag, task_id in (
-            (self.window, "sync_remaining_base_amount_page"),
-            (self.window, "complete_base_amount_operation"),
+        cases = tuple(
+            (self.window, f"{group_id}.{task_id}")
+            for group_id in WINDOW_GROUP_IDS
+            for task_id in (
+                "sync_remaining_base_amount_page",
+                "complete_base_amount_operation",
+            )
+        ) + (
             (self.recheck, "sync_recheck_target"),
             (self.recheck, "assert_recheck_complete_status"),
             (self.recheck, "fail_recheck_operation"),
             (self.recheck, "skip_recheck_failure"),
             (self.manual, "process_manual_request.complete_operation"),
             (self.manual, "process_manual_request.assert_final_outcome"),
-        ):
+        )
+        for dag, task_id in cases:
             with self.subTest(task_id=task_id):
                 self.assertFalse(task_setting(dag.task_dict[task_id], "do_xcom_push"))
 
-        self.assertTrue(
-            task_setting(self.window.task_dict["sync_first_base_amount_page"], "do_xcom_push")
-        )
+        for group_id in WINDOW_GROUP_IDS:
+            self.assertTrue(
+                task_setting(
+                    self.window.task_dict[
+                        f"{group_id}.sync_first_base_amount_page"
+                    ],
+                    "do_xcom_push",
+                )
+            )
         self.assertTrue(
             task_setting(self.recheck.task_dict["complete_recheck_operation"], "do_xcom_push")
         )
@@ -271,8 +305,14 @@ class BaseAmountDagShapeTests(unittest.TestCase):
         )
 
     def test_readiness_is_reschedule_and_precedes_completion(self):
-        cases = (
-            (self.window, "wait_for_base_amount_readiness", "complete_base_amount_operation"),
+        cases = tuple(
+            (
+                self.window,
+                f"{group_id}.wait_for_base_amount_readiness",
+                f"{group_id}.complete_base_amount_operation",
+            )
+            for group_id in WINDOW_GROUP_IDS
+        ) + (
             (
                 self.manual,
                 "process_manual_request.wait_for_readiness",
@@ -289,10 +329,13 @@ class BaseAmountDagShapeTests(unittest.TestCase):
                 self.assertFalse(sensor.soft_fail)
                 self.assertIn(complete_id, sensor.downstream_task_ids)
 
-        self.assertEqual(
-            self.window.task_dict["wait_for_base_amount_readiness"].trigger_rule.value,
-            "none_failed_min_one_success",
-        )
+        for group_id in WINDOW_GROUP_IDS:
+            self.assertEqual(
+                self.window.task_dict[
+                    f"{group_id}.wait_for_base_amount_readiness"
+                ].trigger_rule.value,
+                "none_failed_min_one_success",
+            )
         self.assertEqual(
             self.recheck.task_dict["wait_for_recheck_readiness"].trigger_rule.value,
             "all_done",
@@ -305,13 +348,34 @@ class BaseAmountDagShapeTests(unittest.TestCase):
         )
 
     def test_window_failure_finalizer_observes_required_execution(self):
-        finalizer = self.window.task_dict["choose_base_amount_finalization_path"]
-        self.assertEqual(finalizer.trigger_rule.value, "all_done")
-        self.assertIn(
-            "fail_base_amount_operation",
-            finalizer.downstream_task_ids,
+        self.assertEqual(
+            window_flow.WINDOW_TASK_GROUP_IDS,
+            {
+                "CONSTRUCTION": "construction",
+                "GOODS": "goods",
+                "SERVICE": "service",
+            },
         )
-        self.assertIn("skip_base_amount_failure", finalizer.downstream_task_ids)
+        for group_id in WINDOW_GROUP_IDS:
+            with self.subTest(group_id=group_id):
+                finalizer = self.window.task_dict[
+                    f"{group_id}.choose_base_amount_finalization_path"
+                ]
+                self.assertEqual(finalizer.trigger_rule.value, "all_done")
+                self.assertEqual(
+                    finalizer.downstream_task_ids,
+                    {
+                        f"{group_id}.fail_base_amount_operation",
+                        f"{group_id}.skip_base_amount_failure",
+                    },
+                )
+
+        for upstream, downstream in WINDOW_EDGES:
+            if upstream != "build_collection_window":
+                self.assertEqual(
+                    upstream.split(".", 1)[0],
+                    downstream.split(".", 1)[0],
+                )
 
     def test_recheck_status_assertion_and_failure_finalizer_are_connected(self):
         readiness = self.recheck.task_dict["wait_for_recheck_readiness"]
@@ -417,7 +481,7 @@ class BaseAmountDagCallableTests(unittest.TestCase):
             "nara_bid_notice_base_amount_recheck.py", "mate-base-amount-recheck"
         )[1]
 
-    def test_window_builds_ten_minute_overlap_and_deterministic_key(self):
+    def test_window_builds_shared_overlap_and_business_specific_deterministic_keys(self):
         callable_ = self.window.task_dict["build_collection_window"].python_callable
         context = {
             "params": {
@@ -436,7 +500,86 @@ class BaseAmountDagCallableTests(unittest.TestCase):
         self.assertEqual(first, second)
         self.assertEqual(first["queryWindow"]["inqryBgnDt"], "202608050855")
         self.assertEqual(first["queryWindow"]["inqryEndDt"], "202608050904")
-        self.assertTrue(first["collectionRunKey"].startswith("NARA:BASE_AMOUNT:"))
+        contexts = {
+            business_type: window_runtime.build_business_window_collection_context(
+                first,
+                business_type,
+            )
+            for business_type in ("CONSTRUCTION", "GOODS", "SERVICE")
+        }
+        self.assertEqual(
+            contexts["CONSTRUCTION"]["collectionRunKey"],
+            "NARA:BASE_AMOUNT:INCREMENTAL:202608050855:202608050904",
+        )
+        self.assertEqual(
+            contexts["GOODS"]["collectionRunKey"],
+            "NARA:BASE_AMOUNT:GOODS:INCREMENTAL:202608050855:202608050904",
+        )
+        self.assertEqual(
+            contexts["SERVICE"]["collectionRunKey"],
+            "NARA:BASE_AMOUNT:SERVICE:INCREMENTAL:202608050855:202608050904",
+        )
+        for business_type, collection_context in contexts.items():
+            collection_context["collectionRunId"] = 101
+            page_plan = window_runtime.build_first_window_page_plan(
+                collection_context
+            )
+            self.assertEqual(page_plan["businessType"], business_type)
+            self.assertEqual(page_plan["collectionRunId"], 101)
+
+    def test_window_backfill_context_keeps_business_runs_separate(self):
+        params = {
+            "window_minutes": 5,
+            "overlap_minutes": 5,
+            "window_start": "2026-08-05T00:00:00+09:00",
+            "window_end": "2026-08-05T00:09:00+09:00",
+            "num_of_rows": "999",
+        }
+        logical_date = pendulum.datetime(2026, 8, 5, 9, 5, tz="Asia/Seoul")
+
+        first = window_runtime.build_window_collection_context(params, logical_date)
+        second = window_runtime.build_window_collection_context(params, logical_date)
+        self.assertEqual(first, second)
+        self.assertEqual(first["queryWindow"]["collectionMode"], "BACKFILL")
+        self.assertEqual(first["queryWindow"]["inqryBgnDt"], "202608050000")
+        self.assertEqual(first["queryWindow"]["inqryEndDt"], "202608050009")
+
+        keys = {
+            business_type: window_runtime.build_business_window_collection_context(
+                first,
+                business_type,
+            )["collectionRunKey"]
+            for business_type in ("CONSTRUCTION", "GOODS", "SERVICE")
+        }
+        self.assertEqual(len(set(keys.values())), 3)
+        self.assertEqual(
+            keys["CONSTRUCTION"],
+            "NARA:BASE_AMOUNT:BACKFILL:202608050000:202608050009",
+        )
+        self.assertEqual(
+            keys["GOODS"],
+            "NARA:BASE_AMOUNT:GOODS:BACKFILL:202608050000:202608050009",
+        )
+        self.assertEqual(
+            keys["SERVICE"],
+            "NARA:BASE_AMOUNT:SERVICE:BACKFILL:202608050000:202608050009",
+        )
+
+        for invalid_params in (
+            {**params, "window_end": ""},
+            {**params, "window_start": ""},
+            {
+                **params,
+                "window_start": "2026-08-05T00:10:00+09:00",
+                "window_end": "2026-08-05T00:09:00+09:00",
+            },
+        ):
+            with self.subTest(invalid_params=invalid_params):
+                with self.assertRaises(ValueError):
+                    window_runtime.build_window_collection_context(
+                        invalid_params,
+                        logical_date,
+                    )
 
     def test_shared_backend_log_context_reads_operation_status(self):
         context = shared_runtime.backend_status_context(
@@ -477,7 +620,7 @@ class BaseAmountDagCallableTests(unittest.TestCase):
             return_value=window_result,
         ) as sync_window_page:
             callable_ = self.window.task_dict[
-                "sync_first_base_amount_page"
+                "construction.sync_first_base_amount_page"
             ].python_callable
             self.assertEqual(callable_(window_plan), window_result)
         sync_window_page.assert_called_once_with(window_plan)
@@ -642,13 +785,13 @@ class BaseAmountDagCallableTests(unittest.TestCase):
         task_instance.get_task_states.assert_not_called()
 
     def test_window_finalizer_handles_mapped_state_keys_and_zero_length_mapping(self):
+        task_group_id = "goods"
         callable_ = self.window.task_dict[
-            "choose_base_amount_finalization_path"
+            f"{task_group_id}.choose_base_amount_finalization_path"
         ].python_callable
         required_non_mapped = {
-            task_id: TaskInstanceState.SUCCESS
+            f"{task_group_id}.{task_id}": TaskInstanceState.SUCCESS
             for task_id in (
-                "build_collection_window",
                 "create_collection_run",
                 "build_first_base_amount_page_plan",
                 "sync_first_base_amount_page",
@@ -660,20 +803,34 @@ class BaseAmountDagCallableTests(unittest.TestCase):
 
         cases = (
             (
-                {**required_non_mapped, "sync_remaining_base_amount_page_0": TaskInstanceState.SUCCESS},
-                "skip_base_amount_failure",
+                {
+                    **required_non_mapped,
+                    f"{task_group_id}.sync_remaining_base_amount_page_0": TaskInstanceState.SUCCESS,
+                },
+                f"{task_group_id}.skip_base_amount_failure",
             ),
             (
-                {**required_non_mapped, "sync_remaining_base_amount_page": TaskInstanceState.SKIPPED},
-                "skip_base_amount_failure",
+                {
+                    **required_non_mapped,
+                    f"{task_group_id}.sync_remaining_base_amount_page": TaskInstanceState.SKIPPED,
+                },
+                f"{task_group_id}.skip_base_amount_failure",
             ),
             (
-                {**required_non_mapped, "sync_remaining_base_amount_page_0": TaskInstanceState.FAILED},
-                "fail_base_amount_operation",
+                {
+                    **required_non_mapped,
+                    f"{task_group_id}.sync_remaining_base_amount_page_0": TaskInstanceState.FAILED,
+                },
+                f"{task_group_id}.fail_base_amount_operation",
             ),
             (
-                {key: value for key, value in required_non_mapped.items() if key != "complete_base_amount_operation"},
-                "fail_base_amount_operation",
+                {
+                    key: value
+                    for key, value in required_non_mapped.items()
+                    if key
+                    != f"{task_group_id}.complete_base_amount_operation"
+                },
+                f"{task_group_id}.fail_base_amount_operation",
             ),
         )
         for states, expected_path in cases:
@@ -686,6 +843,17 @@ class BaseAmountDagCallableTests(unittest.TestCase):
                     return_value={"task_instance": task_instance},
                 ):
                     self.assertEqual(callable_(), expected_path)
+                self.assertEqual(
+                    set(
+                        task_instance.get_task_states.call_args.kwargs[
+                            "task_ids"
+                        ]
+                    ),
+                    {
+                        f"{task_group_id}.{task_id}"
+                        for task_id in window_flow.REQUIRED_GROUP_EXECUTION_TASK_IDS
+                    },
+                )
 
     def test_window_preserves_first_page_before_total_count_validation(self):
         events = []
@@ -732,10 +900,229 @@ class BaseAmountDagCallableTests(unittest.TestCase):
                         "numOfRows": 999,
                         "collectionRunId": 101,
                         "collectionOperation": "BASE_AMOUNT",
+                        "businessType": "GOODS",
                     }
                 )
 
         self.assertEqual(events, ["posted", "validated"])
+
+    def test_window_runtime_selects_each_business_endpoint_and_returns_only_control_data(self):
+        raw_payload = {
+            "response": {
+                "header": {"resultCode": "00"},
+                "body": {
+                    "totalCount": 2,
+                    "items": {
+                        "item": [
+                            {"bidClsfcNo": "1", "bssamt": "100"},
+                            {"bidClsfcNo": "2", "bssamt": "200"},
+                        ]
+                    },
+                },
+            }
+        }
+        endpoints = {
+            "CONSTRUCTION": "https://nara.test/construction-base",
+            "GOODS": "https://nara.test/goods-base",
+            "SERVICE": "https://nara.test/service-base",
+        }
+        env = {
+            "MATE_BACKEND_BASE_URL": "http://backend",
+            "NARA_SERVICE_KEY": "test-key",
+            "NARA_CONSTRUCTION_BASE_AMOUNT_URL": endpoints["CONSTRUCTION"],
+            "NARA_GOODS_BASE_AMOUNT_URL": endpoints["GOODS"],
+            "NARA_SERVICE_BASE_AMOUNT_URL": endpoints["SERVICE"],
+        }
+
+        collector = Mock(
+            side_effect=lambda **kwargs: {
+                "businessType": kwargs["business_type"],
+                "requestKey": f"key-{kwargs['business_type']}",
+                "collectionRunId": kwargs["collection_run_id"],
+                "requestParams": {"pageNo": kwargs["page_no"]},
+                "payload": raw_payload,
+            }
+        )
+        posted_payloads = []
+        with patch.dict(os.environ, env, clear=False), patch.object(
+            window_runtime,
+            "collect_base_amount_window_source_payload",
+            collector,
+        ), patch.object(
+            window_runtime,
+            "post_source_payload_to_backend",
+            side_effect=lambda **kwargs: posted_payloads.append(
+                kwargs["request_payload"]
+            ),
+        ), patch.object(
+            window_runtime,
+            "execute_remote_call",
+            side_effect=lambda **kwargs: kwargs["action"](),
+        ):
+            results = {}
+            for index, business_type in enumerate(endpoints, start=1):
+                with self.subTest(business_type=business_type):
+                    results[business_type] = window_runtime.sync_window_page(
+                        {
+                            "queryWindow": {
+                                "inqryBgnDt": "202608050000",
+                                "inqryEndDt": "202608050009",
+                            },
+                            "pageNo": 1,
+                            "numOfRows": 999,
+                            "collectionRunId": 100 + index,
+                            "collectionOperation": "BASE_AMOUNT",
+                            "businessType": business_type,
+                        }
+                    )
+
+        self.assertEqual(
+            [call.kwargs["nara_base_url"] for call in collector.call_args_list],
+            list(endpoints.values()),
+        )
+        self.assertEqual(
+            [call.kwargs["business_type"] for call in collector.call_args_list],
+            list(endpoints),
+        )
+        self.assertEqual(
+            results,
+            {
+                "CONSTRUCTION": {"pageNo": 1, "totalCount": 2},
+                "GOODS": {"pageNo": 1, "totalCount": 2},
+                "SERVICE": {"pageNo": 1, "totalCount": 2},
+            },
+        )
+        self.assertTrue(
+            all("payload" not in control for control in results.values())
+        )
+        self.assertEqual(
+            [payload["businessType"] for payload in posted_payloads],
+            list(endpoints),
+        )
+        self.assertTrue(all(payload["payload"] is raw_payload for payload in posted_payloads))
+
+    def test_window_failure_finalizer_uses_only_its_qualified_run_context(self):
+        task_group_id = "service"
+        callable_ = self.window.task_dict[
+            f"{task_group_id}.fail_base_amount_operation"
+        ].python_callable
+        task_instance = Mock()
+        task_instance.xcom_pull.return_value = {
+            "collectionRunId": 303,
+            "businessType": "SERVICE",
+        }
+
+        with patch.object(
+            window_flow,
+            "get_current_context",
+            return_value={"task_instance": task_instance},
+        ), patch.object(window_flow, "fail_window_operation") as fail_operation:
+            with self.assertRaisesRegex(
+                AirflowFailException,
+                "finalized as failed",
+            ):
+                callable_()
+
+        task_instance.xcom_pull.assert_called_once_with(
+            task_ids="service.create_collection_run"
+        )
+        fail_operation.assert_called_once_with(303)
+
+    def test_window_failure_before_run_creation_never_fails_an_unrelated_run(self):
+        callable_ = self.window.task_dict[
+            "goods.fail_base_amount_operation"
+        ].python_callable
+        task_instance = Mock()
+
+        for invalid_context in (None, {}, {"collectionRunId": True}, {"collectionRunId": 0}):
+            with self.subTest(invalid_context=invalid_context):
+                task_instance.reset_mock()
+                task_instance.xcom_pull.return_value = invalid_context
+                with patch.object(
+                    window_flow,
+                    "get_current_context",
+                    return_value={"task_instance": task_instance},
+                ), patch.object(
+                    window_flow,
+                    "fail_window_operation",
+                ) as fail_operation:
+                    with self.assertRaisesRegex(
+                        AirflowFailException,
+                        "before a Collection Run was created",
+                    ):
+                        callable_()
+                task_instance.xcom_pull.assert_called_once_with(
+                    task_ids="goods.create_collection_run"
+                )
+                fail_operation.assert_not_called()
+
+    def test_recheck_runtime_selects_each_business_endpoint(self):
+        raw_payload = {
+            "response": {
+                "header": {"resultCode": "00"},
+                "body": {"totalCount": 0, "items": {"item": []}},
+            }
+        }
+        endpoints = {
+            "CONSTRUCTION": "https://nara.test/construction-base",
+            "GOODS": "https://nara.test/goods-base",
+            "SERVICE": "https://nara.test/service-base",
+        }
+        env = {
+            "MATE_BACKEND_BASE_URL": "http://backend",
+            "NARA_SERVICE_KEY": "test-key",
+            "NARA_CONSTRUCTION_BASE_AMOUNT_URL": endpoints["CONSTRUCTION"],
+            "NARA_GOODS_BASE_AMOUNT_URL": endpoints["GOODS"],
+            "NARA_SERVICE_BASE_AMOUNT_URL": endpoints["SERVICE"],
+        }
+        collector = Mock(
+            side_effect=lambda **kwargs: {
+                "businessType": kwargs["business_type"],
+                "requestKey": kwargs["request_key"],
+                "payload": raw_payload,
+            }
+        )
+
+        with patch.dict(os.environ, env, clear=False), patch.object(
+            recheck_runtime,
+            "collect_automatic_base_amount_source_payload",
+            collector,
+        ), patch.object(
+            recheck_runtime,
+            "post_source_payload_to_backend",
+            return_value={"status": "ACCEPTED"},
+        ), patch.object(
+            recheck_runtime,
+            "execute_remote_call_with_final_failure_outcome",
+            side_effect=lambda **kwargs: kwargs["action"](),
+        ), patch.object(
+            recheck_runtime,
+            "execute_remote_call",
+            side_effect=lambda **kwargs: kwargs["action"](),
+        ):
+            for index, business_type in enumerate(endpoints, start=1):
+                with self.subTest(business_type=business_type):
+                    recheck_runtime.sync_recheck_target_runtime(
+                        {
+                            "collectionRunId": 100 + index,
+                            "bidNoticeId": 200 + index,
+                            "bidNtceNo": f"2026080500{index}",
+                            "bidNtceOrd": "00",
+                            "targetType": "BASE_AMOUNT",
+                            "businessType": business_type,
+                            "nextCheckAt": "2026-08-05T00:00:00+09:00",
+                            "requestKey": f"key-{business_type}",
+                        }
+                    )
+
+        self.assertEqual(
+            [call.kwargs["base_amount_url"] for call in collector.call_args_list],
+            list(endpoints.values()),
+        )
+        self.assertEqual(
+            [call.kwargs["business_type"] for call in collector.call_args_list],
+            list(endpoints),
+        )
 
     def test_manual_unclaimed_request_never_calls_nara(self):
         collect = Mock()
@@ -751,6 +1138,36 @@ class BaseAmountDagCallableTests(unittest.TestCase):
         self.assertEqual(result, {"status": "NOT_CLAIMED", "requestId": 9})
         collect.assert_not_called()
 
+    def test_nonconstruction_a_value_contract_fails_before_nara_call(self):
+        invalid_target = {
+            "claimed": True,
+            "requestId": 9,
+            "collectionRunId": 101,
+            "businessType": "GOODS",
+            "targetType": "A_VALUE",
+        }
+        with patch.object(
+            manual_runtime,
+            "execute_remote_call_with_final_failure_outcome",
+        ) as manual_call:
+            with self.assertRaisesRegex(
+                AirflowFailException,
+                "businessType or targetType",
+            ):
+                manual_runtime.collect_and_post_manual_source(invalid_target)
+        manual_call.assert_not_called()
+
+        with patch.object(
+            recheck_runtime,
+            "execute_remote_call_with_final_failure_outcome",
+        ) as recheck_call:
+            with self.assertRaisesRegex(
+                AirflowFailException,
+                "businessType or targetType",
+            ):
+                recheck_runtime.sync_recheck_target_runtime(invalid_target)
+        recheck_call.assert_not_called()
+
     def test_manual_claim_fencing_is_forwarded_to_successful_nara_collection(self):
         claim_context = {
             "claimed": True,
@@ -762,6 +1179,7 @@ class BaseAmountDagCallableTests(unittest.TestCase):
             "bidNtceNo": "20260805001",
             "bidNtceOrd": "00",
             "targetType": "BASE_AMOUNT",
+            "businessType": "GOODS",
         }
         collect = Mock(
             return_value={
@@ -779,6 +1197,7 @@ class BaseAmountDagCallableTests(unittest.TestCase):
             {
                 "MATE_BACKEND_BASE_URL": "http://backend",
                 "NARA_SERVICE_KEY": "test-key",
+                "NARA_GOODS_BASE_AMOUNT_URL": "https://nara.test/goods-base",
             },
             clear=False,
         ), patch.object(
@@ -810,6 +1229,11 @@ class BaseAmountDagCallableTests(unittest.TestCase):
             collect.call_args.kwargs["manual_processing_token"],
             claim_context["processingToken"],
         )
+        self.assertEqual(collect.call_args.kwargs["business_type"], "GOODS")
+        self.assertEqual(
+            collect.call_args.kwargs["base_amount_url"],
+            "https://nara.test/goods-base",
+        )
 
     def test_manual_claim_fencing_is_forwarded_after_final_nara_failure(self):
         claim_context = {
@@ -822,6 +1246,7 @@ class BaseAmountDagCallableTests(unittest.TestCase):
             "bidNtceNo": "20260805001",
             "bidNtceOrd": "00",
             "targetType": "BASE_AMOUNT",
+            "businessType": "SERVICE",
         }
         report_failure = Mock(return_value={"technicalStatus": "FAILED"})
 
@@ -862,6 +1287,10 @@ class BaseAmountDagCallableTests(unittest.TestCase):
         self.assertEqual(
             report_failure.call_args.kwargs["manual_processing_token"],
             claim_context["processingToken"],
+        )
+        self.assertEqual(
+            report_failure.call_args.kwargs["business_type"],
+            "SERVICE",
         )
 
     def test_manual_reported_nara_failure_skips_completion_and_fails_request(self):
@@ -956,6 +1385,7 @@ class BaseAmountDagCallableTests(unittest.TestCase):
             "bidNtceNo": "20260805001",
             "bidNtceOrd": "00",
             "targetType": "BASE_AMOUNT",
+            "businessType": "GOODS",
             "nextCheckAt": "2026-08-05T00:00:00+09:00",
             "requestKey": "key-1",
         }
@@ -985,6 +1415,7 @@ class BaseAmountDagCallableTests(unittest.TestCase):
         report_failure.assert_called_once()
         self.assertEqual(report_failure.call_args.kwargs["request_key"], "key-1")
         self.assertEqual(report_failure.call_args.kwargs["error_code"], "NARA_TIMEOUT")
+        self.assertEqual(report_failure.call_args.kwargs["business_type"], "GOODS")
 
 
 if __name__ == "__main__":

@@ -14,7 +14,7 @@ DEFAULT_ARGS = {
 
 with DAG(
     dag_id="mate-base-amount-recheck",
-    description="Automatically recheck construction base amounts and A-values.",
+    description="Recheck business-typed base amounts and construction A-values.",
     start_date=pendulum.datetime(2026, 1, 1, tz=KST),
     schedule="2-59/5 * * * *",
     catchup=False,
