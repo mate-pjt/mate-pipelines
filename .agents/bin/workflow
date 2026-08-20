@@ -17,7 +17,8 @@ Usage:
   .agents/bin/workflow check
   .agents/bin/workflow guard edit <approval-label|allowed-path> [...]
   .agents/bin/workflow guard commit <approval-label>
-  .agents/bin/workflow approve {plan|matrix|slice|review-fixes|commit} [label]
+  .agents/bin/workflow approve {plan|strategy|step|matrix|review-fixes|commit} [label]
+  .agents/bin/workflow complete step <label>
 
 Approvals are scoped to the current track, workflow, and label.
 USAGE
@@ -125,6 +126,18 @@ approval_matches() {
   [[ "$(approval_value "${prefix}_LABEL")" == "$expected_label" ]]
 }
 
+approval_is_current() {
+  local prefix="$1"
+  local expected_workflow="$2"
+  local track
+  track="$(active_track)"
+
+  [[ -n "$track" ]] || return 1
+  [[ "$(approval_value "${prefix}_APPROVED")" == "true" ]] || return 1
+  [[ "$(approval_value "${prefix}_TRACK")" == "$track" ]] || return 1
+  [[ "$(approval_value "${prefix}_WORKFLOW")" == "$expected_workflow" ]]
+}
+
 workflow_contract() {
   local workflow="$1"
 
@@ -145,7 +158,7 @@ workflow_contract() {
       PHASE="slicing"
       SKILLS="airflow-task-implementer, pipeline-conventions-check, implementation-self-audit, diagnose"
       FIRST_ACTION=".agents/bin/refresh-rules"
-      GATES="승인된 child PR slice, allowed files, coding steps, 코드 적용 주체를 확인하고 승인 label로 편집한다. 완료 전 self-audit의 모든 항목을 근거와 함께 닫는다."
+      GATES="전체 coding step과 구현 전략을 먼저 승인받는다. 각 coding step은 상세 전략과 피드백을 다시 승인받아 해당 step label로만 편집하고, focused validation·완료 보고 뒤 승인을 만료한 다음 step에서 다시 대기한다. 완료 전 self-audit의 모든 항목을 근거와 함께 닫는다."
       VALIDATION="각 coding step의 focused unittest module 또는 DAG import check와 최종 implementation self-audit을 실행한다."
       STOP_CONDITION="미해결 self-audit FAIL 없이 구현 결과와 남은 위험을 전달한다."
       ;;
@@ -368,8 +381,12 @@ guard_edit() {
       ;;
     implement)
       label="${1:-}"
-      approval_matches SLICE implement "$label" || {
-        echo "ERROR: implement edit requires the current track's approved slice label." >&2
+      approval_is_current STRATEGY implement || {
+        echo "ERROR: implement edit requires the current track's approved overall strategy." >&2
+        exit 1
+      }
+      approval_matches STEP implement "$label" || {
+        echo "ERROR: implement edit requires the current track's approved coding-step label." >&2
         exit 1
       }
       ;;
@@ -425,12 +442,13 @@ approve() {
 
   case "$target" in
     plan) expected="design"; prefix="PLAN"; label="${label:-$track}" ;;
-    slice) expected="implement"; prefix="SLICE" ;;
+    strategy) expected="implement"; prefix="STRATEGY" ;;
+    step) expected="implement"; prefix="STEP" ;;
     matrix) expected="test"; prefix="MATRIX" ;;
     review-fixes) expected="review"; prefix="REVIEW_FIXES" ;;
     commit) expected="inspect"; prefix="COMMIT" ;;
     *)
-      echo "Usage: .agents/bin/workflow approve {plan|matrix|slice|review-fixes|commit} [label]" >&2
+      echo "Usage: .agents/bin/workflow approve {plan|strategy|step|matrix|review-fixes|commit} [label]" >&2
       exit 2
       ;;
   esac
@@ -444,11 +462,37 @@ approve() {
     exit 1
   }
 
+  if [[ "$target" == "step" ]] && ! approval_is_current STRATEGY implement; then
+    echo "ERROR: coding-step approval requires the current track's approved overall strategy." >&2
+    exit 1
+  fi
+  if [[ "$target" == "strategy" ]]; then
+    set_approval STEP_APPROVED false
+  fi
+
   set_approval "${prefix}_APPROVED" true
   set_approval "${prefix}_TRACK" "$track"
   set_approval "${prefix}_WORKFLOW" "$expected"
   set_approval "${prefix}_LABEL" "$label"
   echo "Approval recorded: target=$target track=$track workflow=$expected label=$label"
+}
+
+complete_step() {
+  local label="${1:-}"
+  ensure_state_dir
+  check_workflow >/dev/null
+  [[ "$(current_workflow)" == "implement" ]] || {
+    echo "ERROR: coding-step completion belongs to implement workflow." >&2
+    exit 1
+  }
+  approval_matches STEP implement "$label" || {
+    echo "ERROR: coding-step completion requires the current approved step label." >&2
+    exit 1
+  }
+
+  set_approval STEP_APPROVED false
+  set_approval STEP_COMPLETED_LABEL "$label"
+  echo "Coding step completed: track=$(active_track) label=$label; edit approval expired."
 }
 
 main() {
@@ -481,6 +525,12 @@ main() {
     approve)
       shift
       approve "$@"
+      ;;
+    complete)
+      case "${2:-}" in
+        step) shift 2; complete_step "$@" ;;
+        *) usage; exit 2 ;;
+      esac
       ;;
     *)
       usage

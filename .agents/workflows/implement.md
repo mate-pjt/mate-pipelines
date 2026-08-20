@@ -8,9 +8,11 @@ description: Approved Airflow PR slice implementation
 2. Linear child, issue-specific plan, branch, user changes, diff를 공통 preflight로 맞춘다.
 3. Approved·ready plan과 child 필수 필드를 확인하고 Linear를 `In Progress`로 맞춘다.
 4. `airflow-task-implementer`로 PR slice를 behavior 또는 책임 하나를 완성하는 coding step으로 나누고 focused command를 연결한다.
-5. 전체 구현 전략, 예상 파일, 대안, 운영 위험, validation을 사용자에게 보여주고 코드 적용 주체를 확인한다.
-6. 에이전트 적용 승인 후 `.agents/bin/workflow approve slice <label>`과 `guard edit <label>`을 실행한다.
+5. 전체 coding step 목록과 전체 구현 전략, 예상 파일, 대안, 운영 위험, validation을 사용자에게 보여주고 코드 적용 주체를 확인한다.
+6. 전체 구현 전략 승인을 받으면 `.agents/bin/workflow approve strategy <label>`을 실행한다. 이 승인은 coding step별 편집 승인을 대신하지 않는다.
 7. Coding step마다 다음을 수행한다.
+   - 편집 전에 이번 step의 결과, 예상 파일, 핵심 구현 방식과 운영 불변식, 위험, focused validation을 4~6개 항목으로 보여주고 사용자 피드백을 기다린다.
+   - 명시적 승인을 받은 현재 step에만 `.agents/bin/workflow approve step <step-label>`과 `guard edit <step-label>`을 실행한다.
    - DAG·Task·client·helper 책임과 existing pattern을 확인한다.
    - 현재 step의 allowed file을 편집한다.
    - `pipeline-conventions-check`로 retry, idempotency, pagination, timeout, rate limit, partial success, XCom, Pool, secret logging을 점검한다.
@@ -19,6 +21,8 @@ description: Approved Airflow PR slice implementation
    - diff stat, name-only, path-scoped diff를 승인 전략과 대조한다.
    - 관련 unittest module 또는 DAG import test를 focused command로 실행한다.
    - 실패는 `diagnose`로 재현 → 가설 → 계측 → 최소 수정 → 재검증으로 처리한다.
+   - 통과하면 `.agents/bin/workflow complete step <step-label>`로 편집 승인을 만료시키고, 구현 결과, 실제 diff 범위, validation 결과, 계획과의 차이를 간단히 보고한다.
+   - 다음 step이 있으면 그 step의 상세 전략을 새로 보여주고 다시 사용자 피드백을 기다린다. 이전 step 승인으로 계속 편집하지 않는다.
 8. 완료 시 `implementation-self-audit`를 실행한다.
    - Linear child와 승인 계획을 실제 DAG graph와 최종 diff에 다시 대조한다.
    - 필수 audit 각 항목을 `PASS`, `FAIL`, `N/A + 이유`와 구체적인 파일·검증 근거로 작성한다.

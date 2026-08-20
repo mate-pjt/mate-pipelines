@@ -8,8 +8,9 @@ description: Implement Airflow DAG tasks and supporting Python modules using ret
 ## Instructions
 
 - Keep DAG files thin. Put reusable logic into importable Python modules when it grows beyond simple orchestration.
-- Work in small logical slices that are easy for the user to review. Let each file follow a clear module responsibility.
-- Before editing, report the slice goal, files touched, reasons, approach, risks, acceptance criteria, and validation commands.
+- Work in small coding steps that are easy for the user to review. Let each file follow a clear module responsibility.
+- Before each coding step, report its outcome, files touched, approach and operational invariants, risks, acceptance criteria, and focused validation, then wait at the active workflow's approval gate.
+- After each coding step, report the actual diff scope and validation result before presenting the next step strategy.
 - Make task functions deterministic with explicit inputs.
 - Use explicit time windows, page numbers, operation names, and request keys as task state.
 - Add explicit HTTP timeouts.

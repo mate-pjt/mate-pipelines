@@ -23,7 +23,7 @@ PR slice는 독립적으로 merge, test, review, revert 가능한 최소 pipelin
 ## Workflow map
 
 - `design`: 데이터 계약과 운영 경계를 합의하고 merge-safe child PR slice를 만든다.
-- `implement`: 승인된 PR slice를 coding step으로 구현하고 focused validation과 근거 기반 implementation self-audit을 완료한다.
+- `implement`: 전체 구현 전략을 먼저 승인받고, 각 coding step의 상세 전략을 다시 승인받은 뒤 해당 step만 구현한다. Step마다 focused validation과 완료 보고를 끝내고 다음 step 전략에서 다시 대기하며, 마지막에 근거 기반 implementation self-audit을 완료한다.
 - `test`: 실제 DAG·Python diff와 운영 위험을 분석해 PR-slice matrix를 실행한다.
 - `review`: Python·Airflow, orchestration·인프라·책임, 데이터·보안, 검증 무결성을 검토한다.
 - `inspect`: pre-PR full unittest/DAG QC와 PR 준비를 담당한다.

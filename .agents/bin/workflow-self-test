@@ -86,6 +86,10 @@ expect_file_contains "$ROOT_DIR/.agents/workflows/inspect.md" "변경 규모에 
 expect_file_contains "$ROOT_DIR/.agents/workflows/inspect.md" "어떤 질문에 답하는지 설명"
 expect_file_contains "$ROOT_DIR/.agents/workflows/inspect.md" "검증 결과와 남은 위험"
 expect_file_contains "$ROOT_DIR/.agents/workflows/inspect.md" "5분 안에 읽을 수 있는 한 화면"
+expect_file_contains "$ROOT_DIR/.agents/workflows/implement.md" "approve strategy"
+expect_file_contains "$ROOT_DIR/.agents/workflows/implement.md" "approve step"
+expect_file_contains "$ROOT_DIR/.agents/workflows/implement.md" "complete step"
+expect_file_contains "$ROOT_DIR/.agents/workflows/implement.md" "다시 사용자 피드백을 기다린다"
 TEST_BRANCH_NAME="codex/MAT-106-mismatched-plan"
 expect_failure inspect
 TEST_BRANCH_NAME="codex/MAT-105-matched-plan"
@@ -102,14 +106,22 @@ expect_output_contains "$IMPLEMENT_OUTPUT" "diagnose" "implement"
   echo "FAIL: implementation-self-audit skill is missing" >&2
   exit 1
 }
-run_workflow approve slice slice-1 >/dev/null
-run_workflow guard edit slice-1 >/dev/null
-expect_failure guard edit slice-2
+expect_failure approve step step-1
+run_workflow approve strategy strategy-1 >/dev/null
+run_workflow approve step step-1 >/dev/null
+run_workflow guard edit step-1 >/dev/null
+expect_failure guard edit step-2
+run_workflow complete step step-1 >/dev/null
+expect_failure guard edit step-1
+run_workflow approve step step-2 >/dev/null
+run_workflow guard edit step-2 >/dev/null
+run_workflow approve strategy strategy-2 >/dev/null
+expect_failure guard edit step-2
 
 write_ready_plan MAT-101-self-test
 expect_failure check
 run_workflow implement >/dev/null
-expect_failure guard edit slice-1
+expect_failure guard edit step-2
 
 WORKFLOW_OUTPUT="$(run_workflow design)"
 expect_output_contains "$WORKFLOW_OUTPUT" "airflow-dag-designer" "design"
