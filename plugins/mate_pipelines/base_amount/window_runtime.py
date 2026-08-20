@@ -18,10 +18,10 @@ from mate_pipelines.nara.base_amount_payloads import (
     BASE_AMOUNT_COLLECTION_OPERATION,
     BASE_AMOUNT_SOURCE_PAYLOAD_ENDPOINT_PATH,
     DEFAULT_BASE_AMOUNT_NUM_OF_ROWS,
-    DEFAULT_CONSTRUCTION_BASE_AMOUNT_URL,
     BaseAmountPayloadError,
     build_remaining_base_amount_window_page_plans,
     collect_base_amount_window_source_payload,
+    get_base_amount_source_config,
     get_base_amount_total_count,
 )
 from mate_pipelines.nara.client import count_nara_response_items
@@ -50,13 +50,24 @@ FAILURE_ERROR_MESSAGE = "A required base-amount WINDOW task failed"
 LOGGER = get_pipeline_logger(__name__)
 
 
-def _collection_run_key(query_window: dict[str, str]) -> str:
-    return (
-        "NARA:BASE_AMOUNT:"
-        f"{query_window['collectionMode']}:"
-        f"{query_window['inqryBgnDt']}:"
-        f"{query_window['inqryEndDt']}"
+def _collection_run_key(
+    query_window: dict[str, str],
+    business_type: str,
+) -> str:
+    """공사 legacy key를 보존하고 신규 업무만 typed key로 분리한다."""
+
+    config = get_base_amount_source_config(business_type)
+    key_parts = ["NARA", "BASE_AMOUNT"]
+    if config.business_type != "CONSTRUCTION":
+        key_parts.append(config.business_type)
+    key_parts.extend(
+        (
+            str(query_window["collectionMode"]),
+            str(query_window["inqryBgnDt"]),
+            str(query_window["inqryEndDt"]),
+        )
     )
+    return ":".join(key_parts)
 
 
 def _manual_query_window(window_start: str, window_end: str) -> dict[str, str]:
@@ -129,6 +140,8 @@ def build_window_collection_context(
     params: dict[str, object],
     logical_date: pendulum.DateTime,
 ) -> dict[str, object]:
+    """스케줄·backfill 입력에서 세 업무가 공유할 결정적 WINDOW를 만든다."""
+
     window_start = _optional_str_param(params, "window_start")
     window_end = _optional_str_param(params, "window_end")
 
@@ -153,7 +166,6 @@ def build_window_collection_context(
 
     return {
         "queryWindow": query_window,
-        "collectionRunKey": _collection_run_key(query_window),
         "numOfRows": _positive_int_param_or_env(
             params,
             "num_of_rows",
@@ -163,13 +175,38 @@ def build_window_collection_context(
     }
 
 
+def build_business_window_collection_context(
+    collection_window: dict[str, object],
+    business_type: str,
+) -> dict[str, object]:
+    """공유 WINDOW를 업무별 독립 Collection Run context로 확장한다."""
+
+    query_window = collection_window.get("queryWindow")
+    if not isinstance(query_window, dict):
+        raise ValueError("collection_window does not contain queryWindow object")
+    config = get_base_amount_source_config(business_type)
+    return {
+        **collection_window,
+        "businessType": config.business_type,
+        "collectionRunKey": _collection_run_key(
+            query_window,
+            config.business_type,
+        ),
+    }
+
+
 def create_window_collection_run(
     collection_window: dict[str, object],
 ) -> dict[str, object]:
+    """검증된 업무별 key로 독립 Backend Collection Run을 멱등 생성한다."""
+
     query_window = collection_window.get("queryWindow")
     if not isinstance(query_window, dict):
         raise ValueError("collection_window does not contain queryWindow object")
 
+    business_type = get_base_amount_source_config(
+        collection_window.get("businessType")
+    ).business_type
     run_payload = execute_remote_call(
         action=lambda: create_collection_run(
             endpoint_url=join_url(
@@ -190,9 +227,13 @@ def create_window_collection_run(
         logger=LOGGER,
         success_event_code=PipelineEventCode.COLLECTION_RUN_CREATED,
         success_message="collection_run_created",
-        context=PipelineLogContext(remote_system="MATE_BACKEND"),
+        context=PipelineLogContext(
+            remote_system="MATE_BACKEND",
+            business_type=business_type,
+        ),
         success_context_builder=lambda response: PipelineLogContext(
             collection_run_id=int(response["collectionRunId"]),
+            business_type=business_type,
         ),
     )
 
@@ -205,12 +246,15 @@ def create_window_collection_run(
 def build_first_window_page_plan(
     collection_context: dict[str, object],
 ) -> dict[str, object]:
+    """업무 유형과 Run ID를 유지한 첫 페이지 수집 plan을 만든다."""
+
     return {
         "queryWindow": collection_context["queryWindow"],
         "pageNo": DEFAULT_PAGE_NO,
         "numOfRows": collection_context["numOfRows"],
         "collectionRunId": collection_context["collectionRunId"],
         "collectionOperation": BASE_AMOUNT_COLLECTION_OPERATION,
+        "businessType": collection_context["businessType"],
     }
 
 
@@ -219,6 +263,8 @@ def _source_payload_log_context(
     *,
     remote_system: str,
 ) -> PipelineLogContext:
+    """원문·비밀값 없이 업무와 안전한 source 식별자만 로그 context로 만든다."""
+
     request_params = source_payload.get("requestParams")
     if not isinstance(request_params, dict):
         request_params = {}
@@ -229,6 +275,11 @@ def _source_payload_log_context(
     return PipelineLogContext(
         operation=BASE_AMOUNT_COLLECTION_OPERATION,
         remote_system=remote_system,
+        business_type=(
+            source_payload.get("businessType")
+            if isinstance(source_payload.get("businessType"), str)
+            else None
+        ),
         collection_run_id=(
             collection_run_id
             if isinstance(collection_run_id, int)
@@ -316,17 +367,28 @@ def _post_source_payload(source_payload: dict[str, object]) -> None:
 def sync_window_page(
     collection_plan: dict[str, object],
 ) -> dict[str, object]:
+    """업무별 WINDOW 원문 한 페이지를 수집·전달하고 제어값만 반환한다."""
+
     query_window = collection_plan.get("queryWindow")
     if not isinstance(query_window, dict):
         raise AirflowFailException(
             "Base-amount collection plan does not contain queryWindow object"
         )
 
+    try:
+        source_config = get_base_amount_source_config(
+            collection_plan.get("businessType")
+        )
+    except BaseAmountPayloadError as error:
+        raise AirflowFailException(
+            "Base-amount collection plan businessType is invalid"
+        ) from error
+
     source_payload = execute_remote_call(
         action=lambda: collect_base_amount_window_source_payload(
             nara_base_url=get_env(
-                "NARA_CONSTRUCTION_BASE_AMOUNT_URL",
-                DEFAULT_CONSTRUCTION_BASE_AMOUNT_URL,
+                source_config.url_env_name,
+                source_config.default_url,
             ),
             service_key=get_required_env("NARA_SERVICE_KEY"),
             query_window=query_window,
@@ -337,6 +399,7 @@ def sync_window_page(
                 DEFAULT_TIMEOUT_SECONDS,
             ),
             collection_run_id=int(collection_plan["collectionRunId"]),
+            business_type=source_config.business_type,
             collection_operation=str(collection_plan["collectionOperation"]),
         ),
         logger=LOGGER,
@@ -345,6 +408,7 @@ def sync_window_page(
         context=PipelineLogContext(
             operation=BASE_AMOUNT_COLLECTION_OPERATION,
             remote_system="NARA",
+            business_type=source_config.business_type,
             collection_run_id=int(collection_plan["collectionRunId"]),
             page_no=int(collection_plan["pageNo"]),
         ),

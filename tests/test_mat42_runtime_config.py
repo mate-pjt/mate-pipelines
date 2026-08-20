@@ -10,6 +10,8 @@ class Mat42RuntimeConfigTests(unittest.TestCase):
         text = (REPO_ROOT / ".env.example").read_text()
         for setting in (
             "NARA_CONSTRUCTION_BASE_AMOUNT_URL=",
+            "NARA_GOODS_BASE_AMOUNT_URL=",
+            "NARA_SERVICE_BASE_AMOUNT_URL=",
             "NARA_BID_PRICE_CALCULATION_A_URL=",
             "NARA_BASE_AMOUNT_NUM_OF_ROWS=999",
             "NARA_BASE_AMOUNT_TIMEOUT_SECONDS=10",
@@ -22,6 +24,8 @@ class Mat42RuntimeConfigTests(unittest.TestCase):
         text = (REPO_ROOT / "docker-compose.yaml").read_text()
         for setting in (
             "NARA_CONSTRUCTION_BASE_AMOUNT_URL:",
+            "NARA_GOODS_BASE_AMOUNT_URL:",
+            "NARA_SERVICE_BASE_AMOUNT_URL:",
             "NARA_BID_PRICE_CALCULATION_A_URL:",
             "NARA_BASE_AMOUNT_NUM_OF_ROWS:",
             "NARA_BASE_AMOUNT_TIMEOUT_SECONDS:",

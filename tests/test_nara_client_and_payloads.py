@@ -6,12 +6,15 @@ import requests
 from mate_pipelines.nara.client import (
     InqryDiv,
     NaraApiError,
+    build_base_amount_window_params,
     build_bid_notice_list_params,
     build_industry_master_params,
     build_license_limit_params,
     build_license_limit_window_params,
     build_participation_region_window_params,
     count_nara_response_items,
+    fetch_base_amount_bid_notice,
+    fetch_base_amount_window_page,
     fetch_bid_notice_list_page,
     fetch_industry_master_page,
     fetch_license_limit_page,
@@ -60,6 +63,75 @@ class FakeResponse:
 
 
 class NaraClientTests(unittest.TestCase):
+    @patch("mate_pipelines.nara.client._fetch_nara_json")
+    def test_base_amount_transport_is_business_neutral_and_preserves_raw_json(
+        self,
+        fetch_json,
+    ):
+        fetch_json.return_value = SUCCESS_PAYLOAD
+
+        params = build_base_amount_window_params(
+            service_key="secret-key",
+            query_window=QUERY_WINDOW,
+            page_no=2,
+            num_of_rows=999,
+        )
+        window_payload = fetch_base_amount_window_page(
+            base_url="https://example.test/goods-base-amount",
+            service_key="secret-key",
+            query_window=QUERY_WINDOW,
+            page_no=2,
+            num_of_rows=999,
+            timeout_seconds=8,
+        )
+        detail_payload = fetch_base_amount_bid_notice(
+            base_url="https://example.test/service-base-amount",
+            service_key="secret-key",
+            bid_ntce_no="R26BK00000001",
+            page_no=1,
+            num_of_rows=999,
+            timeout_seconds=9,
+        )
+
+        self.assertEqual(
+            params,
+            {
+                "serviceKey": "secret-key",
+                "inqryDiv": "1",
+                "inqryBgnDt": "202606160000",
+                "inqryEndDt": "202606162359",
+                "pageNo": 2,
+                "numOfRows": 999,
+                "type": "json",
+            },
+        )
+        self.assertIs(window_payload, SUCCESS_PAYLOAD)
+        self.assertIs(detail_payload, SUCCESS_PAYLOAD)
+        self.assertEqual(fetch_json.call_count, 2)
+        self.assertEqual(
+            fetch_json.call_args_list[0].args,
+            (
+                "https://example.test/goods-base-amount",
+                params,
+                8,
+            ),
+        )
+        self.assertEqual(
+            fetch_json.call_args_list[1].args,
+            (
+                "https://example.test/service-base-amount",
+                {
+                    "serviceKey": "secret-key",
+                    "inqryDiv": "2",
+                    "bidNtceNo": "R26BK00000001",
+                    "pageNo": 1,
+                    "numOfRows": 999,
+                    "type": "json",
+                },
+                9,
+            ),
+        )
+
     def test_build_bid_notice_list_params_includes_explicit_query_values(self):
         params = build_bid_notice_list_params(
             service_key="secret-key",

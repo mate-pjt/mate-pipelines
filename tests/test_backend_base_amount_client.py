@@ -9,6 +9,8 @@ from mate_pipelines.backend.base_amount_client import (
     complete_base_amount_collection_operation,
     complete_base_amount_recheck_operation,
     create_base_amount_recheck_run,
+    report_base_amount_automatic_collection_failure,
+    report_base_amount_manual_collection_failure,
 )
 
 
@@ -26,6 +28,7 @@ TARGET = {
     "bidNtceNo": "20260805001",
     "bidNtceOrd": "00",
     "targetType": "BASE_AMOUNT",
+    "businessType": "CONSTRUCTION",
     "nextCheckAt": "2026-08-05T00:00:00+09:00",
     "requestKey": "backend-key-1",
 }
@@ -229,6 +232,7 @@ class BackendBaseAmountClientTests(unittest.TestCase):
                 "bidNtceNo": None,
                 "bidNtceOrd": None,
                 "targetType": None,
+                "businessType": None,
                 "requestKey": None,
                 "processingToken": None,
             }
@@ -248,18 +252,114 @@ class BackendBaseAmountClientTests(unittest.TestCase):
             "bidNtceNo": "20260805001",
             "bidNtceOrd": "00",
             "targetType": "A_VALUE",
+            "businessType": "CONSTRUCTION",
             "requestKey": "manual-key",
             "processingToken": "383410a5-da10-4e80-a39a-bf8787d45790",
         }
         post.return_value = FakeResponse(claimed)
         result = claim_base_amount_manual_request("http://backend/claim", 9)
         self.assertEqual(result["targetType"], "A_VALUE")
+        self.assertEqual(result["businessType"], "CONSTRUCTION")
 
-        for override in ({"processingToken": "not-uuid"}, {"targetType": "UNKNOWN"}):
+        for override in (
+            {"processingToken": "not-uuid"},
+            {"targetType": "UNKNOWN"},
+            {"businessType": None},
+            {"businessType": "UNKNOWN"},
+            {"businessType": "GOODS"},
+            {"businessType": " construction"},
+            {"businessType": True},
+            {"targetType": " A_VALUE"},
+        ):
             with self.subTest(override=override):
                 post.return_value = FakeResponse({**claimed, **override})
                 with self.assertRaises(BackendManualCollectionError):
                     claim_base_amount_manual_request("http://backend/claim", 9)
+
+    @patch("mate_pipelines.backend.base_amount_client.requests.post")
+    def test_recheck_business_type_is_required_and_a_value_is_construction_only(
+        self,
+        post,
+    ):
+        for target in (
+            {key: value for key, value in TARGET.items() if key != "businessType"},
+            {**TARGET, "businessType": "UNKNOWN"},
+            {**TARGET, "businessType": "GOODS", "targetType": "A_VALUE"},
+            {**TARGET, "businessType": "CONSTRUCTION "},
+            {**TARGET, "businessType": False},
+            {**TARGET, "targetType": "base_amount"},
+        ):
+            with self.subTest(target=target):
+                post.return_value = FakeResponse(run_response(targets=[target]))
+                with self.assertRaises(BackendBaseAmountRecheckError):
+                    create_base_amount_recheck_run(
+                        "http://backend/recheck",
+                        collection_run_key=(
+                            "base-amount-recheck:2026-08-05T00:02:00Z"
+                        ),
+                        window_start="start",
+                        window_end="end",
+                        limit=100,
+                    )
+
+    @patch("mate_pipelines.backend.base_amount_client.requests.post")
+    def test_failure_reports_forward_the_validated_business_type(self, post):
+        post.return_value = FakeResponse(
+            {
+                "requestKey": "backend-key-1",
+                "duplicate": False,
+                "technicalStatus": "EXTERNAL_CALL_FAILED",
+                "consecutiveFailureCount": 1,
+                "technicalRetryAt": None,
+                "needsReviewAt": None,
+            }
+        )
+        common = {
+            "endpoint_url": "http://backend/failure",
+            "request_key": "backend-key-1",
+            "collection_run_id": 101,
+            "bid_notice_id": 55,
+            "business_type": "GOODS",
+            "target_type": "BASE_AMOUNT",
+            "error_code": "NARA_TIMEOUT",
+            "error_message": "safe failure",
+        }
+
+        report_base_amount_automatic_collection_failure(
+            **common,
+            next_check_at="2026-08-05T00:00:00+09:00",
+        )
+        automatic_body = post.call_args.kwargs["json"]
+        self.assertEqual(automatic_body["businessType"], "GOODS")
+
+        report_base_amount_manual_collection_failure(
+            **common,
+            manual_request_id=9,
+            manual_processing_token="383410a5-da10-4e80-a39a-bf8787d45790",
+        )
+        manual_body = post.call_args.kwargs["json"]
+        self.assertEqual(manual_body["businessType"], "GOODS")
+
+        for business_type, target_type in (
+            ("UNKNOWN", "BASE_AMOUNT"),
+            ("SERVICE", "A_VALUE"),
+            (" GOODS", "BASE_AMOUNT"),
+            (True, "BASE_AMOUNT"),
+            ("CONSTRUCTION", "a_value"),
+        ):
+            with self.subTest(
+                business_type=business_type,
+                target_type=target_type,
+            ):
+                with self.assertRaises(ValueError):
+                    report_base_amount_automatic_collection_failure(
+                        **{
+                            **common,
+                            "business_type": business_type,
+                            "target_type": target_type,
+                        },
+                        next_check_at="2026-08-05T00:00:00+09:00",
+                    )
 
 
 if __name__ == "__main__":

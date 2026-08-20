@@ -14,6 +14,7 @@ from mate_pipelines.remote_errors import RemoteErrorType
 
 
 BASE_AMOUNT_TARGET_TYPES = {"BASE_AMOUNT", "A_VALUE"}
+BASE_AMOUNT_BUSINESS_TYPES = {"CONSTRUCTION", "GOODS", "SERVICE"}
 SAFE_ERROR_CODE_PATTERN = re.compile(r"[A-Z][A-Z0-9_.-]{0,99}")
 
 
@@ -74,15 +75,59 @@ def _non_empty_string(
     return value
 
 
+def _business_type(
+    payload: dict[str, object],
+    field_name: str,
+    error_class: type[BackendRemoteError],
+) -> str:
+    """Backend 응답의 업무 유형을 transport 계약 enum으로 엄격히 검증한다."""
+
+    value = _non_empty_string(payload, field_name, error_class)
+    if value not in BASE_AMOUNT_BUSINESS_TYPES:
+        raise error_class(
+            f"Backend {field_name} must be CONSTRUCTION, GOODS, or SERVICE",
+            error_type=RemoteErrorType.CONTRACT_ERROR,
+            retryable=False,
+        )
+    return value
+
+
+def _validate_business_target_combination(
+    business_type: str,
+    target_type: object,
+    error_class: type[BackendRemoteError],
+    *,
+    context: str,
+) -> str:
+    """Backend가 허용한 업무 유형과 targetType 조합만 실행 경계로 통과시킨다."""
+
+    if target_type not in BASE_AMOUNT_TARGET_TYPES:
+        raise error_class(
+            f"Backend {context} targetType must be BASE_AMOUNT or A_VALUE",
+            error_type=RemoteErrorType.CONTRACT_ERROR,
+            retryable=False,
+        )
+    if target_type == "A_VALUE" and business_type != "CONSTRUCTION":
+        raise error_class(
+            f"Backend {context} A_VALUE target must be CONSTRUCTION",
+            error_type=RemoteErrorType.CONTRACT_ERROR,
+            retryable=False,
+        )
+    return str(target_type)
+
+
 def _validate_safe_failure(
     *,
     request_key: str,
     collection_run_id: int,
     bid_notice_id: int,
+    business_type: str,
     target_type: str,
     error_code: str,
     error_message: str,
 ) -> None:
+    """외부 실패 보고 식별자와 업무·target 조합을 전송 전에 검증한다."""
+
     if not request_key.strip():
         raise ValueError("request_key must be a non-empty string")
     for field_name, field_value in (
@@ -95,8 +140,17 @@ def _validate_safe_failure(
             or field_value < 1
         ):
             raise ValueError(f"{field_name} must be a positive integer")
-    if target_type not in BASE_AMOUNT_TARGET_TYPES:
-        raise ValueError("target_type must be BASE_AMOUNT or A_VALUE")
+    if business_type not in BASE_AMOUNT_BUSINESS_TYPES:
+        raise ValueError(
+            "business_type must be CONSTRUCTION, GOODS, or SERVICE"
+        )
+    if target_type not in BASE_AMOUNT_TARGET_TYPES or (
+        target_type == "A_VALUE" and business_type != "CONSTRUCTION"
+    ):
+        raise ValueError(
+            "target_type must be BASE_AMOUNT for every business or "
+            "A_VALUE for CONSTRUCTION"
+        )
     if SAFE_ERROR_CODE_PATTERN.fullmatch(error_code) is None:
         raise ValueError("error_code does not satisfy the Backend safety contract")
     if not error_message.strip() or len(error_message) > 1000:
@@ -147,7 +201,7 @@ def create_base_amount_recheck_run(
     timeout_seconds: int = 10,
     auth_token: str | None = None,
 ) -> dict[str, object]:
-    """Create or idempotently load an immutable automatic recheck snapshot."""
+    """자동 recheck snapshot을 멱등 생성하고 target 업무 계약을 검증한다."""
 
     normalized_key = collection_run_key.strip()
     if not normalized_key:
@@ -282,13 +336,17 @@ def create_base_amount_recheck_run(
             "requestKey",
             BackendBaseAmountRecheckError,
         )
-        target_type = target.get("targetType")
-        if target_type not in BASE_AMOUNT_TARGET_TYPES:
-            raise BackendBaseAmountRecheckError(
-                "Backend recheck targetType must be BASE_AMOUNT or A_VALUE",
-                error_type=RemoteErrorType.CONTRACT_ERROR,
-                retryable=False,
-            )
+        business_type = _business_type(
+            target,
+            "businessType",
+            BackendBaseAmountRecheckError,
+        )
+        target_type = _validate_business_target_combination(
+            business_type,
+            target.get("targetType"),
+            BackendBaseAmountRecheckError,
+            context="recheck",
+        )
         identity = (bid_notice_id, str(target_type))
         if identity in target_identities or request_key in request_keys:
             raise BackendBaseAmountRecheckError(
@@ -303,7 +361,8 @@ def create_base_amount_recheck_run(
                 "bidNoticeId": bid_notice_id,
                 "bidNtceNo": bid_ntce_no,
                 "bidNtceOrd": bid_ntce_ord,
-                "targetType": str(target_type),
+                "targetType": target_type,
+                "businessType": business_type,
                 "nextCheckAt": next_check_at,
                 "requestKey": request_key,
             }
@@ -529,7 +588,7 @@ def claim_base_amount_manual_request(
     timeout_seconds: int = 10,
     auth_token: str | None = None,
 ) -> dict[str, object]:
-    """Claim one manual request and return its minimal execution context."""
+    """수동 요청 하나를 claim하고 검증된 업무 실행 context만 반환한다."""
 
     response_payload = _request_backend_json(
         requests.post,
@@ -568,6 +627,7 @@ def claim_base_amount_manual_request(
         "bidNtceNo",
         "bidNtceOrd",
         "targetType",
+        "businessType",
         "requestKey",
         "processingToken",
     )
@@ -610,13 +670,17 @@ def claim_base_amount_manual_request(
         "processingToken",
         BackendManualCollectionError,
     )
-    target_type = payload.get("targetType")
-    if target_type not in BASE_AMOUNT_TARGET_TYPES:
-        raise BackendManualCollectionError(
-            "Backend manual claim targetType must be BASE_AMOUNT or A_VALUE",
-            error_type=RemoteErrorType.CONTRACT_ERROR,
-            retryable=False,
-        )
+    business_type = _business_type(
+        payload,
+        "businessType",
+        BackendManualCollectionError,
+    )
+    target_type = _validate_business_target_combination(
+        business_type,
+        payload.get("targetType"),
+        BackendManualCollectionError,
+        context="manual claim",
+    )
     try:
         UUID(processing_token)
     except ValueError:
@@ -633,7 +697,8 @@ def claim_base_amount_manual_request(
         "bidNoticeId": bid_notice_id,
         "bidNtceNo": bid_ntce_no,
         "bidNtceOrd": bid_ntce_ord,
-        "targetType": str(target_type),
+        "targetType": target_type,
+        "businessType": business_type,
         "requestKey": request_key,
         "processingToken": processing_token,
     }
@@ -645,6 +710,7 @@ def report_base_amount_manual_collection_failure(
     request_key: str,
     collection_run_id: int,
     bid_notice_id: int,
+    business_type: str,
     target_type: str,
     manual_request_id: int,
     manual_processing_token: str,
@@ -653,12 +719,13 @@ def report_base_amount_manual_collection_failure(
     timeout_seconds: int = 10,
     auth_token: str | None = None,
 ) -> dict[str, object]:
-    """Report only the final Nara-call failure for a claimed manual request."""
+    """claim fencing과 업무 유형을 포함해 최종 수동 Nara 실패만 보고한다."""
 
     _validate_safe_failure(
         request_key=request_key,
         collection_run_id=collection_run_id,
         bid_notice_id=bid_notice_id,
+        business_type=business_type,
         target_type=target_type,
         error_code=error_code,
         error_message=error_message,
@@ -683,6 +750,7 @@ def report_base_amount_manual_collection_failure(
             "requestKey": request_key,
             "collectionRunId": collection_run_id,
             "bidNoticeId": bid_notice_id,
+            "businessType": business_type,
             "targetType": target_type,
             "manualCollectionRequestId": manual_request_id,
             "manualProcessingToken": manual_processing_token,
@@ -709,6 +777,7 @@ def report_base_amount_automatic_collection_failure(
     request_key: str,
     collection_run_id: int,
     bid_notice_id: int,
+    business_type: str,
     target_type: str,
     next_check_at: str,
     error_code: str,
@@ -716,12 +785,13 @@ def report_base_amount_automatic_collection_failure(
     timeout_seconds: int = 10,
     auth_token: str | None = None,
 ) -> dict[str, object]:
-    """Attach one final Nara failure to an automatic recheck snapshot target."""
+    """최종 Nara 실패를 같은 업무의 자동 snapshot target에 귀속한다."""
 
     _validate_safe_failure(
         request_key=request_key,
         collection_run_id=collection_run_id,
         bid_notice_id=bid_notice_id,
+        business_type=business_type,
         target_type=target_type,
         error_code=error_code,
         error_message=error_message,
@@ -738,6 +808,7 @@ def report_base_amount_automatic_collection_failure(
             "requestKey": request_key,
             "collectionRunId": collection_run_id,
             "bidNoticeId": bid_notice_id,
+            "businessType": business_type,
             "targetType": target_type,
             "nextCheckAt": next_check_at,
             "errorCode": error_code,
