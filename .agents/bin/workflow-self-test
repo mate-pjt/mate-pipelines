@@ -3,6 +3,7 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 WORKFLOW="$ROOT_DIR/.agents/bin/workflow"
+CODE_COMMENTS="$ROOT_DIR/.agents/rules/07_code_comments.md"
 TMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/mate-pipelines-workflow-self-test.XXXXXX")"
 PLAN_FILE="$TMP_DIR/implementation_plan.md"
 STATE_DIR="$TMP_DIR/state"
@@ -84,8 +85,14 @@ expect_file_contains "$ROOT_DIR/.agents/workflows/inspect.md" "실제 동작 흐
 expect_file_contains "$ROOT_DIR/.agents/workflows/inspect.md" "중요한 실패·재시도 경로만 한 갈래"
 expect_file_contains "$ROOT_DIR/.agents/workflows/inspect.md" "변경 규모에 따라 실행 흐름 순서대로 1~5개의"
 expect_file_contains "$ROOT_DIR/.agents/workflows/inspect.md" "어떤 질문에 답하는지 설명"
+expect_file_contains "$ROOT_DIR/.agents/workflows/inspect.md" "실제 schedule·입력·이전 task 상태"
+expect_file_contains "$ROOT_DIR/.agents/workflows/inspect.md" "핵심 분기·pagination·retry·idempotency·완료 판정"
+expect_file_contains "$ROOT_DIR/.agents/workflows/inspect.md" "파일 역할이나 \"어떤 질문에 답하는지\"만 적고 끝내지 않는다"
+expect_file_contains "$ROOT_DIR/.agents/workflows/inspect.md" "실제 운영·도메인 뜻을 먼저 풀어 쓰고"
 expect_file_contains "$ROOT_DIR/.agents/workflows/inspect.md" "검증 결과와 남은 위험"
 expect_file_contains "$ROOT_DIR/.agents/workflows/inspect.md" "5분 안에 읽을 수 있는 한 화면"
+expect_file_contains "$CODE_COMMENTS" "실제 입력, 핵심 판단, 만들어지는 결과"
+expect_file_contains "$CODE_COMMENTS" 'dynamic mapping`, `trigger rule`, `XCom`, `sensor'
 expect_file_contains "$ROOT_DIR/.agents/workflows/implement.md" "approve strategy"
 expect_file_contains "$ROOT_DIR/.agents/workflows/implement.md" "approve step"
 expect_file_contains "$ROOT_DIR/.agents/workflows/implement.md" "complete step"
