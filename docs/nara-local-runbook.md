@@ -133,13 +133,56 @@ Compose 설정이 정상인지 먼저 확인한다.
 docker compose --env-file .env config --quiet
 ```
 
-`.env`, Compose 환경 또는 bind-mounted Python 코드를 수정했다면 API server,
-scheduler, DAG processor를 recreate한다. 장기 실행 중인 scheduler와 DAG processor가
-이미 import한 Python module을 계속 사용하지 않도록 세 서비스를 함께 갱신한다.
+Scheduler service만 `MATE_AIRFLOW_LOCAL_EXECUTOR_START_METHOD=spawn`을 사용한다.
+Airflow startup이 `config/airflow_local_settings.py`를 import하면 LocalExecutor를 import하기
+전에 scheduler의 multiprocessing start method를 `spawn`으로 고정한다. LocalExecutor
+worker는 새 interpreter에서 Airflow module을 다시 import하므로 scheduler가 이미 가진
+구버전 Python module을 상속하지 않는다.
+
+Task supervisor가 worker에서 실제 task process를 만드는 내부 `os.fork()`는 유지된다.
+다만 그 fork는 scheduler의 stale module graph를 물려받지 않은 clean spawned worker에서
+시작한다. API server, DAG processor와 init service에는 scheduler opt-in을 적용하지 않는다.
+
+이 정책은 실행 중인 task나 기존 service를 자동으로 교체하지 않는다. 설정을 최초로
+적용하거나 `.env`, Compose 환경 또는 bind-mounted Python source를 수정했다면 실행 중인
+task를 확인하고 안전한 시점에 API server, scheduler, DAG processor를 반드시 recreate한다.
 
 ```bash
 docker compose --env-file .env up -d --force-recreate \
   airflow-api-server airflow-scheduler airflow-dag-processor
+```
+
+이 명령은 컨테이너만 다시 만들고 `airflow-postgres-db-volume`과 Backend 데이터는
+삭제하지 않는다. MAT-125 복구에는 `down --volumes`, 실패한 DagRun 삭제 또는 Backend
+snapshot 삭제를 사용하지 않는다.
+
+scheduler container가 spawn policy에 opt-in했는지 확인한다.
+
+```bash
+docker compose --env-file .env exec airflow-scheduler \
+  printenv MATE_AIRFLOW_LOCAL_EXECUTOR_START_METHOD
+```
+
+정상값:
+
+```text
+spawn
+```
+
+Airflow startup hook을 실제로 import한 process에서 worker start method를 확인한다. 아래
+명령은 `import airflow`로 `/opt/airflow/config/airflow_local_settings.py`를 먼저 로드한 뒤
+LocalExecutor의 import-time 판단을 출력한다.
+
+```bash
+docker compose --env-file .env exec airflow-scheduler \
+  python -c 'import airflow; import multiprocessing; from airflow.executors.local_executor import LocalExecutor; print(multiprocessing.get_start_method()); print(LocalExecutor.is_mp_using_fork)'
+```
+
+정상값:
+
+```text
+spawn
+False
 ```
 
 scheduler의 LocalExecutor task runner가 별도 API server를 사용하도록 effective 설정을

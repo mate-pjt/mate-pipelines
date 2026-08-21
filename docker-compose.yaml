@@ -102,6 +102,9 @@ services:
   airflow-scheduler:
     <<: *airflow-common
     command: scheduler
+    environment:
+      <<: *airflow-common-env
+      MATE_AIRFLOW_LOCAL_EXECUTOR_START_METHOD: spawn
     depends_on:
       airflow-postgres:
         condition: service_healthy
