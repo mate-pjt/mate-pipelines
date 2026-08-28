@@ -16,6 +16,7 @@ PR slice는 독립적으로 merge, test, review, revert 가능한 최소 pipelin
 .agents/bin/workflow test
 .agents/bin/workflow review
 .agents/bin/workflow inspect
+.agents/bin/workflow harness-maintenance
 ```
 
 요청 단계에 맞는 launcher를 계획과 편집보다 먼저 실행한다. Workflow 시작과 재개 시 `check`, 편집 직전 `guard edit`, commit·push·PR 직전 `guard commit`을 사용한다.
@@ -27,6 +28,7 @@ PR slice는 독립적으로 merge, test, review, revert 가능한 최소 pipelin
 - `test`: 실제 DAG·Python diff와 운영 위험을 분석해 PR-slice matrix를 실행한다.
 - `review`: Python·Airflow, orchestration·인프라·책임, 데이터·보안, 검증 무결성을 검토한다.
 - `inspect`: pre-PR full unittest/DAG QC와 PR 준비를 담당한다.
+- `harness-maintenance`: 사용자 승인 아래 `AGENTS.md`, `.agents/**`, `.github/workflows/harness-ci.yml`만 변경하며 제품 경로가 섞이면 실패한다.
 
 ## Delivery state
 
@@ -40,7 +42,7 @@ Ready
 
 ## Pipeline rules
 
-- Linear child의 `done_when`, `non_goals`, `allowed_files`, `risk_checks`, `validation_commands`를 실행 계약으로 사용한다.
+- Linear child의 `goal`, `done_when`, `non_goals`, `allowed_files`, `risk_checks`, `validation_commands`를 실행 계약으로 사용한다.
 - Mate workspace의 다른 repository는 API·DTO·데이터 흐름 확인에 필요한 파일만 cross-repo read-only로 참조할 수 있다.
 - 파일 수정·생성·삭제·포맷은 현재 repository/worktree의 승인된 범위에서만 수행하고, cross-repo 변경은 해당 repository의 별도 Linear slice로 분리한다.
 - 연동 검증에 필요한 로컬 의존 서비스는 해당 repository의 공식 launcher로 실행할 수 있다. Backend는 `.agents/bin/dev-server`를 사용하며, launcher가 만드는 build artifact와 local 개발 DB 변경만 실행 부수효과로 허용한다.
@@ -60,4 +62,4 @@ Ready
 
 ## Learning
 
-Airflow 학습 요청은 `../mate-docs/docs/study/README.md`의 설명 구조를 따른다. 개념, component 위치, runtime 동작, Mate 적용, 확인 질문 순서로 설명한다.
+Airflow 학습 요청은 개념, component 위치, runtime 동작, Mate 적용, 확인 질문 순서로 설명한다. 개인 학습 폴더처럼 저장소 밖 경로에 의존하지 않는다.

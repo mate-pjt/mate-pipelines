@@ -9,7 +9,7 @@ description: Merge-safe Airflow PR slice design and approval
 3. `pipeline-conventions-check`로 DAG·Task·client·Backend 책임과 secret·logging·resource 경계를 검산한다.
 4. 설계가 승인되면 `to-issues`로 큰 capability는 parent, repository별 전달 단위는 child PR slice로 구성한다.
 5. 각 child가 단독 merge, DAG import, test, review, rollback 가능한지 확인한다.
-6. Child issue에 `done_when`, `non_goals`, `allowed_files`, `risk_checks`, `validation_commands`, dependency를 기록한다.
+6. Child issue에 `goal`, `done_when`, `non_goals`, `allowed_files`, `risk_checks`, `validation_commands`, dependency를 기록한다. 실제 Linear issue를 읽어 이 계약을 표로 보여주고 사용자 확인을 받으며, 계획서에 같은 필드를 범위 원천처럼 중복 저장하지 않는다.
 7. 선택한 child branch에 issue-specific `implementation_plan.md`를 작성한다. Worktree는 다른 미병합 child를 실제로 병렬 실행할 때만 만든다.
    - metadata: `status`, `readiness`, `active_track`, `linear_issue`, `repository`, `parent_issue`
    - 데이터 흐름과 DAG·Task 책임
@@ -19,5 +19,5 @@ description: Merge-safe Airflow PR slice design and approval
    - PR slice 내부 coding steps
    - focused implementation validation, inspect full QC
 8. 사용자 승인 후 plan을 `status: approved`, `readiness: ready`로 갱신하고 `.agents/bin/workflow approve plan`을 기록한다.
-9. Linear child와 dependency를 실행 가능 상태로 맞추고 Wiki Update Check를 수행한다.
+9. 장기 문서 영향 후보가 있으면 inspect 인계에 한 줄로 남기고 Linear child와 dependency를 실행 가능 상태로 맞춘다.
 10. 설계 결과와 implement workflow 시작 정보를 전달한다.
