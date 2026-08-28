@@ -11,7 +11,7 @@ PLAN_FILE="${MATE_IMPLEMENTATION_PLAN_FILE:-$ROOT_DIR/implementation_plan.md}"
 usage() {
   cat >&2 <<'USAGE'
 Usage:
-  .agents/bin/workflow {design|implement|test|review|inspect}
+  .agents/bin/workflow {design|implement|test|review|inspect|harness-maintenance}
   .agents/bin/workflow start {design|implement|test|review|inspect}
   .agents/bin/workflow status
   .agents/bin/workflow check
@@ -70,24 +70,34 @@ branch_name() {
 }
 
 branch_issue_key() {
-  branch_name | grep -Eo 'MAT-[0-9]+' | head -n 1 || true
+  local key
+  key="$(branch_name | grep -Eio 'MAT-?[0-9]+' | head -n 1 || true)"
+  [[ -n "$key" ]] || return 0
+  printf 'MAT-%s\n' "$(printf '%s' "$key" | grep -Eo '[0-9]+')"
 }
 
 plan_issue_key() {
   local key
   key="$(metadata_value "linear_issue")"
-  if [[ -n "$key" ]]; then
-    printf '%s\n' "$key"
-    return
-  fi
-  active_track | grep -Eo 'MAT-[0-9]+' | head -n 1 || true
+  [[ -n "$key" ]] || return 0
+  key="$(printf '%s' "$key" | grep -Eio 'MAT-?[0-9]+' | head -n 1 || true)"
+  [[ -n "$key" ]] || return 0
+  printf 'MAT-%s\n' "$(printf '%s' "$key" | grep -Eo '[0-9]+')"
 }
 
 validate_branch_track() {
   local branch_key plan_key
   branch_key="$(branch_issue_key)"
   plan_key="$(plan_issue_key)"
-  if [[ -n "$branch_key" && -n "$plan_key" && "$branch_key" != "$plan_key" ]]; then
+  [[ -n "$plan_key" ]] || {
+    echo "ERROR: implementation_plan.md requires linear_issue metadata." >&2
+    exit 1
+  }
+  [[ -n "$branch_key" ]] || {
+    echo "ERROR: product workflow branch must include its Linear issue key." >&2
+    exit 1
+  }
+  if [[ "$branch_key" != "$plan_key" ]]; then
     echo "ERROR: branch and implementation plan identify different Linear issues: branch=$branch_key plan=$plan_key" >&2
     exit 1
   fi
@@ -192,13 +202,23 @@ workflow_contract() {
       VALIDATION="airflow db migrate; PYTHONPATH=plugins python -m unittest discover -s tests -p 'test_*.py'"
       STOP_CONDITION="QC 결과와 commit·push·PR 승인 요청을 전달한다."
       ;;
+    harness-maintenance)
+      TITLE="하네스 유지보수"
+      FILE=""
+      PHASE="maintenance"
+      SKILLS=""
+      FIRST_ACTION="변경 경로 확인"
+      GATES="AGENTS.md, .agents/**, harness CI만 변경하며 제품 코드가 섞이면 중단한다."
+      VALIDATION="bash .agents/bin/workflow-self-test && bash -n .agents/bin/workflow .agents/bin/workflow-self-test"
+      STOP_CONDITION="하네스 self-test와 제한 경로 검증 결과를 전달한다."
+      ;;
     *)
       usage
       exit 2
       ;;
   esac
 
-  if [[ ! -f "$ROOT_DIR/$FILE" ]]; then
+  if [[ -n "$FILE" && ! -f "$ROOT_DIR/$FILE" ]]; then
     echo "Workflow file not found: $FILE" >&2
     exit 1
   fi
@@ -210,7 +230,7 @@ start_workflow() {
   ensure_state_dir
   workflow_contract "$workflow"
 
-  if [[ "$workflow" == "design" ]]; then
+  if [[ "$workflow" == "design" || "$workflow" == "harness-maintenance" ]]; then
     : > "$APPROVAL_FILE"
   else
     clear_transient_approvals
@@ -227,13 +247,17 @@ ERROR
     exit 1
   fi
 
-  if [[ "$workflow" != "design" ]]; then
+  if [[ "$workflow" != "design" && "$workflow" != "harness-maintenance" ]]; then
     plan_track="$(active_track)"
     [[ -n "$plan_track" ]] || {
       echo "ERROR: implementation_plan.md requires active_track metadata." >&2
       exit 1
     }
     validate_branch_track
+  fi
+
+  if [[ "$workflow" == "harness-maintenance" ]]; then
+    plan_track="harness-maintenance"
   fi
 
   cat > "$STATE_FILE" <<STATE
@@ -322,12 +346,18 @@ check_workflow() {
   plan_track="$(active_track)"
 
   case "$workflow" in
-    design|implement|test|review|inspect) ;;
+    design|implement|test|review|inspect|harness-maintenance) ;;
     *)
       echo "ERROR: no active workflow. Start one with .agents/bin/workflow {design|implement|test|review|inspect}." >&2
       exit 1
       ;;
   esac
+
+  if [[ "$workflow" == "harness-maintenance" ]]; then
+    validate_harness_diff
+    echo "Workflow check passed: workflow=$workflow track=$state_track"
+    return
+  fi
 
   if [[ "$workflow" != "design" && "$state_track" != "$plan_track" ]]; then
     echo "ERROR: active track changed after workflow start: state=$state_track plan=$plan_track" >&2
@@ -339,7 +369,39 @@ check_workflow() {
     exit 1
   fi
 
+  if [[ "$workflow" != "design" ]]; then
+    validate_branch_track
+  fi
+
   echo "Workflow check passed: workflow=$workflow track=${state_track:-design}"
+}
+
+harness_path_allowed() {
+  local path="$1"
+  path="${path#./}"
+  path="${path#"$ROOT_DIR"/}"
+  case "$path" in
+    AGENTS.md|.agents/*|.github/workflows/harness-ci.yml) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+validate_harness_paths() {
+  local path
+  for path in "$@"; do
+    harness_path_allowed "$path" || {
+      echo "ERROR: harness maintenance cannot change product path: $path" >&2
+      exit 1
+    }
+  done
+}
+
+validate_harness_diff() {
+  local path
+  while IFS= read -r path; do
+    [[ -n "$path" ]] || continue
+    validate_harness_paths "$path"
+  done < <({ git -C "$ROOT_DIR" diff --name-only; git -C "$ROOT_DIR" diff --cached --name-only; git -C "$ROOT_DIR" ls-files --others --exclude-standard; } | sort -u)
 }
 
 design_path_allowed() {
@@ -358,11 +420,6 @@ guard_edit() {
   local workflow label path
   ensure_state_dir
   workflow="$(current_workflow)"
-
-  if [[ "${ALLOW_HARNESS_EDIT:-false}" == "true" ]]; then
-    echo "Edit guard passed for harness maintenance."
-    return 0
-  fi
 
   check_workflow >/dev/null
 
@@ -408,6 +465,13 @@ guard_edit() {
       echo "ERROR: inspect scope is read-only QC and PR preparation." >&2
       exit 1
       ;;
+    harness-maintenance)
+      [[ $# -gt 0 ]] || {
+        echo "ERROR: harness maintenance edit guard requires target paths." >&2
+        exit 1
+      }
+      validate_harness_paths "$@"
+      ;;
   esac
 
   echo "Edit guard passed: workflow=$workflow track=$(active_track)"
@@ -417,6 +481,11 @@ guard_commit() {
   local label="${1:-}"
   ensure_state_dir
   check_workflow >/dev/null
+  if [[ "$(current_workflow)" == "harness-maintenance" ]]; then
+    validate_harness_diff
+    echo "Commit guard passed for harness maintenance."
+    return
+  fi
   [[ "$(current_workflow)" == "inspect" ]] || {
     echo "ERROR: commit guard belongs to inspect workflow." >&2
     exit 1
@@ -506,7 +575,7 @@ main() {
       }
       start_workflow "$2"
       ;;
-    design|implement|test|review|inspect)
+    design|implement|test|review|inspect|harness-maintenance)
       start_workflow "$command"
       ;;
     status)
