@@ -44,7 +44,7 @@ Ready
 
 - Linear child의 `goal`, `done_when`, `non_goals`, `allowed_files`, `risk_checks`, `validation_commands`를 실행 계약으로 사용한다.
 - Mate workspace의 다른 repository는 API·DTO·데이터 흐름 확인에 필요한 파일만 cross-repo read-only로 참조할 수 있다.
-- 파일 수정·생성·삭제·포맷은 현재 repository/worktree의 승인된 범위에서만 수행하고, cross-repo 변경은 해당 repository의 별도 Linear slice로 분리한다.
+- 파일 수정·생성·삭제·포맷은 현재 repository/worktree의 승인된 범위에서만 수행하고, 제품 cross-repo 변경은 해당 repository의 별도 Linear slice로 분리한다. 단, inspect가 `UPDATE_REQUIRED`로 판정하고 final QC가 통과한 장기 문서는 현재 issue를 근거로 `../mate-docs/llms.md` 또는 `../mate-docs/docs/**`만 직접 갱신하며, 문서 commit과 PR은 `mate-docs`에 분리한다.
 - 연동 검증에 필요한 로컬 의존 서비스는 해당 repository의 공식 launcher로 실행할 수 있다. Backend는 `.agents/bin/dev-server`를 사용하며, launcher가 만드는 build artifact와 local 개발 DB 변경만 실행 부수효과로 허용한다.
 - 참조 repository에서 임의 build·test·dependency 설치·format 명령은 실행하지 않는다. 기존 로컬 서비스를 우선 사용하고, 현재 작업이 직접 시작한 process만 종료하며 사용자가 시작한 process는 종료하지 않는다.
 - DAG 파일은 orchestration, reusable Python module은 task logic을 소유한다.
@@ -56,6 +56,7 @@ Ready
 - 현재 child 밖의 사용자 변경을 되돌리거나 삭제하거나 일괄 포맷하지 않는다.
 - 비밀값, 실제 환경값, access token, private payload를 읽거나 출력하거나 파일·로그·commit에 기록하지 않는다.
 - 공유 장기 맥락은 `../mate-docs/llms.md`에서 필요한 문서 하나를 선택한다.
+- 장기 문서 갱신 여부는 inspect만 최종 판정한다. `../mate-docs/llms.md`와 `../mate-docs/docs/engineering/documentation.md`의 Wiki Update Check를 적용하며 기본값은 `NOT_REQUIRED`다.
 - PR은 child에 `Fixes MAT-child`, parent에 `Refs MAT-parent`를 사용한다.
 - 사용자 승인 전에는 commit, push, PR 생성과 외부 상태 변경을 수행하지 않는다.
 - 구현 완료 보고 전 승인 계약과 실제 DAG graph·최종 diff를 `PASS`, `FAIL`, `N/A + 근거`로 대조하며, 미해결 `FAIL`이 있으면 test workflow로 인계하지 않는다.

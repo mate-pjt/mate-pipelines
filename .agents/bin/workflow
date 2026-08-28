@@ -404,15 +404,23 @@ validate_harness_diff() {
   done < <({ git -C "$ROOT_DIR" diff --name-only; git -C "$ROOT_DIR" diff --cached --name-only; git -C "$ROOT_DIR" ls-files --others --exclude-standard; } | sort -u)
 }
 
-design_path_allowed() {
+long_term_doc_path_allowed() {
   local path="$1"
   case "$path" in
-    implementation_plan.md|"$PLAN_FILE"|../mate-docs/llms.md|../mate-docs/docs/*|"$ROOT_DIR"/../mate-docs/llms.md|"$ROOT_DIR"/../mate-docs/docs/*)
+    ../mate-docs/llms.md|../mate-docs/docs/*|"$ROOT_DIR"/../mate-docs/llms.md|"$ROOT_DIR"/../mate-docs/docs/*)
       return 0
       ;;
     *)
       return 1
       ;;
+  esac
+}
+
+design_path_allowed() {
+  local path="$1"
+  case "$path" in
+    implementation_plan.md|"$PLAN_FILE") return 0 ;;
+    *) long_term_doc_path_allowed "$path" ;;
   esac
 }
 
@@ -462,8 +470,16 @@ guard_edit() {
       }
       ;;
     inspect)
-      echo "ERROR: inspect scope is read-only QC and PR preparation." >&2
-      exit 1
+      [[ $# -gt 0 ]] || {
+        echo "ERROR: inspect edit guard requires mate-docs target paths." >&2
+        exit 1
+      }
+      for path in "$@"; do
+        long_term_doc_path_allowed "$path" || {
+          echo "ERROR: inspect workflow may edit only mate-docs long-term documents after final QC: $path" >&2
+          exit 1
+        }
+      done
       ;;
     harness-maintenance)
       [[ $# -gt 0 ]] || {

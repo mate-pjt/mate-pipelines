@@ -19,5 +19,5 @@ description: Merge-safe Airflow PR slice design and approval
    - PR slice 내부 coding steps
    - focused implementation validation, inspect full QC
 8. 사용자 승인 후 plan을 `status: approved`, `readiness: ready`로 갱신하고 `.agents/bin/workflow approve plan`을 기록한다.
-9. 장기 문서 영향 후보가 있으면 inspect 인계에 한 줄로 남기고 Linear child와 dependency를 실행 가능 상태로 맞춘다.
+9. 장기 문서 영향 후보가 보이면 결론을 내리지 않고 Inspect 인계에 한 줄로 남긴 뒤 Linear child와 dependency를 실행 가능 상태로 맞춘다.
 10. 설계 결과와 implement workflow 시작 정보를 전달한다.
