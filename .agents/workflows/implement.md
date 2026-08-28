@@ -31,4 +31,4 @@ description: Approved Airflow PR slice implementation
    - 테스트 파일, 테스트 시나리오, 테스트 matrix는 제안하지 않는다.
    - 변경된 production 함수의 주석 적용 또는 자명함에 따른 생략 근거를 audit에 포함한다.
 9. `done_when`, `non_goals`, `allowed_files`, `risk_checks`와 self-audit 결과가 모두 닫힌 뒤 변경, focused validation, Backend 계약 영향, 남은 위험을 보고한다.
-10. 장기 문서 영향 후보가 있으면 inspect에 한 줄로 인계하고 Linear는 `In Progress`를 유지한다.
+10. 장기 문서 영향 후보가 보이면 결론을 내리지 않고 Inspect 인계에 한 줄로 남기며 Linear는 `In Progress`를 유지한다.

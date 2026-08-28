@@ -17,4 +17,4 @@ description: Independent multi-perspective Airflow diff review
 6. 작성자는 finding을 반영 또는 거절로 분류하고 근거를 PR decision document에 남긴다.
 7. 수정 승인 후 `.agents/bin/workflow approve review-fixes <label>`과 `guard edit <label>`을 실행한다.
 8. 수정된 unittest module과 해당 review 관점을 갱신한다.
-9. P0/P1 상태, finding 처리표, residual risk, inspect 인계를 보고한다.
+9. P0/P1 상태, finding 처리표, residual risk와 Inspect 인계를 보고한다. 문서 갱신 여부는 판정하지 않는다.

@@ -83,6 +83,12 @@ for skill in pipeline-conventions-check diagnose; do
   expect_file_contains "$ROOT_DIR/.agents/workflows/inspect.md" "$skill"
 done
 expect_file_contains "$ROOT_DIR/.agents/workflows/inspect.md" "개발자 인수 요약"
+expect_file_contains "$ROOT_DIR/.agents/workflows/inspect.md" '기본 판정은 `NOT_REQUIRED`'
+expect_file_contains "$ROOT_DIR/.agents/workflows/inspect.md" "../mate-docs/docs/engineering/documentation.md"
+expect_file_contains "$ROOT_DIR/.agents/workflows/inspect.md" "세 가지 증명 질문"
+expect_file_contains "$ROOT_DIR/.agents/workflows/inspect.md" "별도 Docs Linear issue를 만들거나"
+expect_file_contains "$ROOT_DIR/.agents/workflows/test.md" "문서 갱신 여부는 판정하지 않는다"
+expect_file_contains "$ROOT_DIR/.agents/workflows/review.md" "문서 갱신 여부는 판정하지 않는다"
 expect_file_contains "$ROOT_DIR/.agents/workflows/inspect.md" "핵심 비즈니스·도메인 규칙"
 expect_file_contains "$ROOT_DIR/.agents/workflows/inspect.md" "Airflow 운영·도메인 의미부터 설명"
 expect_file_contains "$ROOT_DIR/.agents/workflows/inspect.md" "핵심 운영 계약으로 대체"
@@ -179,6 +185,9 @@ TEST_BRANCH_NAME="codex/MAT-103-self-test"
 WORKFLOW_OUTPUT="$(run_workflow inspect)"
 expect_output_contains "$WORKFLOW_OUTPUT" "pipeline-conventions-check" "inspect"
 expect_output_contains "$WORKFLOW_OUTPUT" "diagnose" "inspect"
+run_workflow guard edit ../mate-docs/docs/runtime/collection/example.md >/dev/null
+expect_failure guard edit implementation_plan.md
+expect_failure guard edit dags/example.py
 run_workflow approve commit pr-1 >/dev/null
 run_workflow guard commit pr-1 >/dev/null
 expect_failure guard commit pr-2
