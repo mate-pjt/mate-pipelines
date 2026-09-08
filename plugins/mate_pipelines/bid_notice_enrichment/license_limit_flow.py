@@ -8,6 +8,9 @@ from mate_pipelines.bid_notice_enrichment.license_limit_runtime import (
     sync_license_limit_window_page,
 )
 from mate_pipelines.bid_notice_enrichment.page_lifecycle import wire_paginated_pages
+from mate_pipelines.bid_notice_enrichment.operation_finalization import (
+    CollectionBranch, MappedTask, OperationTasks,
+)
 from mate_pipelines.nara.airflow_config import build_nara_http_task_kwargs
 from mate_pipelines.nara.client import InqryDiv
 from mate_pipelines.nara.license_limit_collection import (
@@ -99,6 +102,7 @@ def build_license_limit_flow(
     bid_notice_complete_result: Any,
     readiness_task: Any,
 ) -> Any:
+    """공고 완료 결과로 면허 수집/정상 empty를 분기하고 operation을 완료한다."""
     collection_path = choose_license_limit_collection_path(
         bid_notice_complete_result,
     )
@@ -127,3 +131,18 @@ def build_license_limit_flow(
     complete_result = complete_license_limit_operation(collection_context)
     readiness >> complete_result
     return complete_result
+
+
+def license_limit_operation_tasks() -> OperationTasks:
+    """면허 필수 경로와 공고 0건일 때만 허용되는 skip 경로를 명시한다."""
+    collection_ids = ("build_first_license_limit_page_plan", "sync_first_license_limit_page",
+                      "build_remaining_license_limit_page_plans", "sync_remaining_license_limit_page")
+    return OperationTasks(
+        LICENSE_LIMIT_COLLECTION_OPERATION,
+        ("choose_license_limit_collection_path", "skip_license_limit_collection", *collection_ids,
+         "join_license_limit_collection", "wait_for_license_limit_readiness", "complete_license_limit_operation"),
+        "complete_license_limit_operation",
+        (MappedTask("sync_remaining_license_limit_page", "build_remaining_license_limit_page_plans"),),
+        (CollectionBranch("choose_license_limit_collection_path", collection_ids[0],
+                          "skip_license_limit_collection", collection_ids),),
+    )

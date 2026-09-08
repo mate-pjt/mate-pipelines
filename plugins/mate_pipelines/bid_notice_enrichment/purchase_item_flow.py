@@ -4,8 +4,12 @@ from typing import Any
 
 from airflow.sdk import PokeReturnValue, get_current_context, task, task_group
 from airflow.sdk.exceptions import AirflowFailException
-from airflow.utils.state import TaskInstanceState
-from mate_pipelines.backend.client import fail_collection_operation
+from mate_pipelines.bid_notice_enrichment.collection_run_flow import (
+    FAILURE_NOTIFICATION_TASK_KWARGS, notify_operation_failure,
+)
+from mate_pipelines.bid_notice_enrichment.operation_finalization import (
+    CollectionBranch, MappedTask, OperationTasks,
+)
 from mate_pipelines.backend.purchase_item_client import (
     MAX_AUTOMATIC_UNRESOLVED_TARGETS,
     complete_purchase_item_operation,
@@ -50,16 +54,7 @@ READINESS_TIMEOUT_SECONDS = 30 * 60
 PURCHASE_ITEM_WINDOW_PRIORITY_WEIGHT = 50
 PURCHASE_ITEM_DIRECT_PRIORITY_WEIGHT = 10
 PURCHASE_ITEM_EXECUTION_TIMEOUT = timedelta(minutes=30)
-PURCHASE_ITEM_FAILURE_ERROR_CODE = "PURCHASE_ITEM_PIPELINE_FAILED"
-PURCHASE_ITEM_FAILURE_ERROR_MESSAGE = (
-    "A required automatic purchase-item collection task failed"
-)
 PURCHASE_ITEM_SUCCESSFUL_OPERATION_STATUSES = {"COMPLETED", "PARTIALLY_FAILED"}
-PURCHASE_ITEM_FINALIZATION_TASK_IDS = {
-    "wait_for_purchase_item_final_readiness",
-    "complete_purchase_item_operation",
-    "assert_purchase_item_terminal_status",
-}
 LOGGER = get_pipeline_logger(__name__)
 
 
@@ -483,23 +478,12 @@ def assert_purchase_item_terminal_status(
     trigger_rule="all_done",
 )
 def choose_purchase_item_finalization_path() -> str:
+    """모든 구매품목 상태의 관찰 결과가 성공일 때만 실패 통지를 생략한다."""
     task_instance = get_current_context()["task_instance"]
-    task_states_by_run = task_instance.get_task_states(
-        dag_id=task_instance.dag_id,
-        task_ids=sorted(PURCHASE_ITEM_FINALIZATION_TASK_IDS),
-        run_ids=[task_instance.run_id],
-    )
-    run_task_states = task_states_by_run.get(task_instance.run_id)
-    if not isinstance(run_task_states, dict):
-        return "fail_purchase_item_operation"
-    if set(run_task_states) != PURCHASE_ITEM_FINALIZATION_TASK_IDS:
-        return "fail_purchase_item_operation"
-    if any(
-        task_state != TaskInstanceState.SUCCESS
-        for task_state in run_task_states.values()
-    ):
-        return "fail_purchase_item_operation"
-    return "skip_purchase_item_failure"
+    observed = task_instance.xcom_pull(task_ids="observe_purchase_item_operation")
+    if isinstance(observed, dict) and observed.get("operation") == PURCHASE_ITEM_COLLECTION_OPERATION and observed.get("status") == "SUCCESS":
+        return "skip_purchase_item_failure"
+    return "fail_purchase_item_operation"
 
 
 @task(task_id="skip_purchase_item_failure", do_xcom_push=False)
@@ -507,66 +491,17 @@ def skip_purchase_item_failure() -> None:
     return None
 
 
-@task(task_id="fail_purchase_item_operation", do_xcom_push=False)
-def fail_purchase_item_operation_task() -> None:
-    task_instance = get_current_context()["task_instance"]
-    collection_context = task_instance.xcom_pull(task_ids="create_collection_run")
-    if not isinstance(collection_context, dict):
-        raise AirflowFailException(
-            "Purchase-item collection failed before a Collection Run was created"
-        )
-    collection_run_id = collection_context.get("collectionRunId")
-    if (
-        isinstance(collection_run_id, bool)
-        or not isinstance(collection_run_id, int)
-        or collection_run_id < 1
-    ):
-        raise AirflowFailException(
-            "Purchase-item collection failed before a Collection Run was created"
-        )
-
-    complete_result = task_instance.xcom_pull(
-        task_ids="complete_purchase_item_operation"
-    )
-    if not (
-        isinstance(complete_result, dict)
-        and complete_result.get("operationStatus") == "FAILED"
-    ):
-        execute_remote_call(
-            action=lambda: fail_collection_operation(
-                endpoint_url=_collection_run_operation_url(
-                    collection_run_id,
-                    "failure",
-                ),
-                collection_run_id=collection_run_id,
-                operation=PURCHASE_ITEM_COLLECTION_OPERATION,
-                error_code=PURCHASE_ITEM_FAILURE_ERROR_CODE,
-                error_message=PURCHASE_ITEM_FAILURE_ERROR_MESSAGE,
-                timeout_seconds=get_env_int(
-                    "MATE_BACKEND_HTTP_TIMEOUT_SECONDS",
-                    DEFAULT_TIMEOUT_SECONDS,
-                ),
-                auth_token=get_optional_env("MATE_BACKEND_INGESTION_TOKEN"),
-            ),
-            logger=LOGGER,
-            success_event_code=PipelineEventCode.COLLECTION_OPERATION_FAILED,
-            success_message="purchase_item_operation_failed",
-            context=PipelineLogContext(
-                operation=PURCHASE_ITEM_COLLECTION_OPERATION,
-                remote_system="MATE_BACKEND",
-                collection_run_id=collection_run_id,
-            ),
-            success_context_builder=backend_response_log_context,
-        )
-    raise AirflowFailException(
-        "Purchase-item collection operation was finalized as failed"
-    )
+@task(task_id="fail_purchase_item_operation", **FAILURE_NOTIFICATION_TASK_KWARGS)
+def fail_purchase_item_operation_task() -> dict[str, object]:
+    """구매품목 실패를 통지하며 수집 실패 assertion은 별도 task에 맡긴다."""
+    return notify_operation_failure(PURCHASE_ITEM_COLLECTION_OPERATION, purchase_item_operation_tasks())
 
 
 def build_purchase_item_flow(
     collection_context: Any,
     bid_notice_complete_result: Any,
 ) -> None:
+    """구매품목 수집과 기존 통지 분기를 만들고 공통 관찰/결과 연결은 DAG에 맡긴다."""
     snapshot = create_purchase_item_snapshot(collection_context)
     bid_notice_complete_result >> snapshot
 
@@ -624,3 +559,25 @@ def build_purchase_item_flow(
     skipped_failure = skip_purchase_item_failure()
     finalization_path >> failure_finalizer
     finalization_path >> skipped_failure
+
+
+def purchase_item_operation_tasks() -> OperationTasks:
+    """구매품목 window 분기와 미해결 대상 mapping의 필수 증거를 명시한다."""
+    task_ids = ["create_purchase_item_target_snapshot", "join_purchase_item_windows",
+                "wait_for_purchase_item_window_processing", "fetch_unresolved_purchase_item_targets",
+                "sync_unresolved_purchase_item_target", "wait_for_purchase_item_final_readiness",
+                "complete_purchase_item_operation", "assert_purchase_item_terminal_status"]
+    mapped = [MappedTask("sync_unresolved_purchase_item_target", "fetch_unresolved_purchase_item_targets")]
+    branches = []
+    for source in PURCHASE_ITEM_SOURCE_CONFIGS:
+        group = source.task_group_id
+        collection_ids = tuple(f"{group}.{suffix}" for suffix in (
+            "build_first_window_page_plan", "sync_first_window_page",
+            "build_remaining_window_page_plans", "sync_remaining_window_page"))
+        task_ids.extend((f"{group}.choose_window_path", f"{group}.skip_window",
+                         *collection_ids, f"{group}.window_delivered"))
+        mapped.append(MappedTask(collection_ids[3], collection_ids[2]))
+        branches.append(CollectionBranch(f"{group}.choose_window_path", collection_ids[0],
+                                          f"{group}.skip_window", collection_ids))
+    return OperationTasks(PURCHASE_ITEM_COLLECTION_OPERATION, tuple(task_ids),
+                          "complete_purchase_item_operation", tuple(mapped), tuple(branches))

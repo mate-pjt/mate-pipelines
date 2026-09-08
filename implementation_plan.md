@@ -1,348 +1,155 @@
-# MAT-125 Airflow task runtime revision 일관성 구현 계획
+# MAT-203 통합 수집 실패 종료 설계
 
 status: approved
 readiness: ready
-active_track: MAT-125-runtime-stability
-linear_issue: MAT-125
+active_track: MAT-203-operation-finalization
+linear_issue: MAT-203
 repository: mate-pipelines
-parent_issue: MAT-42
+parent_issue: none
 workflow: design
 phase: approved
-baseline: origin/main@b4f0add
-branch: codex/MAT-125-runtime-stability
+baseline: d87fd67e6fd2bd77fc40106e8b47257007d0f94b
+branch: codex/MAT-203-operation-finalization
 
-## 1. 목적과 승인된 결정
+## 범위 원천과 승인 경계
 
-로컬 Airflow의 bind-mounted Python source가 갱신된 뒤에도 LocalExecutor task가 scheduler의 오래된 Python module graph를 fork로 상속하지 않도록 한다. MAT-125는 확인된 mixed-revision root cause만 제거하는 하나의 `mate-pipelines` PR slice다.
+실행 계약의 원천은 [MAT-203](https://linear.app/mate-pjt/issue/MAT-203)이다.
+goal, done_when, non_goals, allowed_files, risk_checks, validation_commands,
+dependency는 이 문서에 별도의 범위 원천으로 복제하지 않는다.
+사용자는 Backend 변경 없는 연결 보완, 독립 형제 수집 유지, 제한된 실패 통지
+재시도와 복구 후 통지 task 단독 재실행 정책을 승인했다.
+사용자는 Linear에 반영한 최종 계약 대조표를 확인하고 구현 단계 인계를 승인했다.
+이 승인은 구현 단계의 전체 전략·각 coding step 승인 또는 배포 승인을 대체하지 않는다.
+이 문서는 issue 전용 설계 산출물이며 진행 이력은 Linear에 기록한다.
 
-사용자와 다음 결정을 합의했다.
+## 데이터 흐름과 책임
 
-- `businessType` source·Backend 계약은 현재 구현을 유지한다.
-- `mate-base-amount-recheck`의 100개 mapped target, schedule, Pool과 retry를 유지한다.
-- NARA 호출과 Backend 접수를 묶은 현재 target task retry 경계를 유지한다.
-- 순차 controller, request-rate limiter, `Retry-After` 처리와 batch 크기 변경은 하지 않는다.
-- LocalExecutor worker는 scheduler를 fork하지 않고 새 Python interpreter로 spawn한다.
-- Airflow task supervisor의 내부 fork는 유지하되 scheduler의 stale module graph가 없는 clean worker에서 시작한다.
-- 실제 NARA에서 429가 coherent revision에서도 재발하면 응답 result code `22/23` 근거를 보존한 별도 이슈로 다시 판단한다. MAT-125에서 선제 구현하지 않는다.
+기존 공고 목록 수집 완료 뒤 면허제한·참가가능지역·구매품목을 실행하는 DAG를
+유지한다. 공고별 페이지와 독립 형제 수집의 병렬성은 유지한다.
+나라장터 호출, 원문 전달, Backend 정규화와 저장은 기존 경계를 그대로 사용한다.
 
-## 2. 확정된 원인과 반증
+각 operation의 필수 수집/전달/완료대기/완료 task가 끝난 뒤 최종 상태를 관찰하고
+정상 종료, 직접 실패, 선행 실패로 인한 미실행, 판정 불가를 구분한다.
+실제 실패가 확인된 operation만 기존 Backend failure API로 보고한다.
+미확인 상태는 성공으로 추정하지 않고 진단 가능한 Airflow 실패로 남긴다.
 
-관찰 환경은 Airflow 3.2.1 Docker Compose, LocalExecutor와 host `dags/`, `plugins/`, `config/`, `logs/` bind mount다.
+- DAG/flow: 필수 노드와 finalizer 의존 관계, retry, trigger rule, 결과 assertion.
+- operation_finalization.py 후보: operation별 판정과 안전한 종료 통지의 재사용 코드.
+  명시적 operation 정의만 다루며 범용 workflow 엔진을 만들지 않는다.
+- 기존 Backend client: 요청/응답 검증과 HTTP 오류 분류를 재사용한다.
+- Backend: terminal 보존, 멱등 종료, 의존 후속 항목과 Run 상태 확정을 소유한다.
 
-확정된 사건 흐름은 다음과 같다.
+## Task 설계 방향
 
-1. scheduler와 LocalExecutor worker parent가 source 변경 전 module을 `sys.modules`에 적재했다.
-2. host source가 `cc9768b` 계열에서 `ada310c`로 갱신됐지만 Airflow service 전체 recreate가 수행되지 않았다.
-3. task process가 parent memory를 fork로 상속한 뒤 bind-mounted 새 plugin 파일을 함께 import했다.
-4. 새 caller가 old cached callee에서 신규 함수를 찾으면서 다섯 plugin ImportError가 task attempt마다 반복됐다.
-5. 실제 old/new commit snapshot으로 같은 `sys.modules` 혼합을 만들었을 때 네 신규 함수의 ImportError가 로그와 1:1로 재현됐다.
-6. cached `mate_pipelines*` module을 제거하고 fresh import하면 모든 신규 함수가 존재했다.
+수집 결과 판정 → 필요 시 실패 통지 → 수집 결과 assertion을 논리적으로 분리한다.
+실패 통지 성공은 수집 성공이 아니다. 성공한 all_done leaf가 원래 실패를 숨기는
+구조를 허용하지 않는다. 정확한 task ID와 노드 조합은 implement 전략에서 제시한다.
 
-따라서 현재 디스크의 함수 결손, circular import와 단순 DAG parse 오류는 root cause가 아니다. checkout 중 짧은 비원자적 노출만으로도 source update가 끝난 뒤 수 시간 계속된 동일 오류를 설명할 수 없다.
+공고 종료 관찰/통지 노드가 자식 finalizer보다 먼저 끝나게 연결한다. 공고 실패로
+자식이 실행되지 않은 경우 자식을 직접 실패 원인으로 보고하지 않는다.
+Backend predecessor 규칙에 어긋나는 자식 failure 호출을 방지한다.
+독립적인 면허 실패가 지역·구매품목 수집에 새 의존 관계를 만들지 않는다.
 
-Airflow 3.2.1 production source를 대조한 결과 실제 실행 경로는 다음과 같다.
+필수 mapped instance의 실패는 일부 성공 또는 zero-length mapping의 skip에
+가려지지 않아야 한다. Airflow 3.2.1 task-state 조회의 실제 반환 형태와 map index
+보존 여부를 implement에서 확인하고 상태 관찰 방법을 선택한다.
+모든 skip을 실패 또는 정상으로 일괄 간주하지 않는다.
+구매품목의 기존 finalizer도 선행 실패 시나리오에서 함께 대조한다.
 
-1. `LocalExecutor.is_mp_using_fork`는 module import 시점의 `multiprocessing.get_start_method()`가 `fork`인지 저장한다.
-2. `LocalExecutor._spawn_worker()`는 `multiprocessing.Process(target=_run_worker)`로 persistent worker를 만든다.
-3. worker의 `_execute_work()`는 `supervise()`를 호출한다.
-4. `WatchedSubprocess.start()`와 `ActivitySubprocess.start()`는 `os.fork()`로 실제 task process를 만든다.
+## 외부·Backend 계약
 
-`AIRFLOW__CORE__EXECUTE_TASKS_NEW_PYTHON_INTERPRETER`는 이 LocalExecutor worker 생성 경로를 바꾸지 않는다. 따라서 MAT-125는 scheduler에서 worker를 만드는 multiprocessing start method를 `spawn`으로 고정한다. task supervisor의 내부 `os.fork()` 자체는 제거하지 않지만 그 parent를 scheduler의 오래된 `sys.modules`를 상속하지 않은 clean worker로 바꾼다.
-
-## 3. Business goal과 변경하지 않는 데이터 흐름
-
-이 PR의 사용자 가치와 운영 목표는 잘못된 pipeline revision이 NARA·Backend 요청을 수행하지 않게 하는 것이다. 외부 source, Backend 저장 경계와 도메인 결과는 변경하지 않는다.
+기존 endpoint:
 
 ```text
-Backend recheck snapshot
-→ mapped sync_recheck_target
-→ 업무유형별 NARA 단건 조회
-→ Backend raw payload ingestion
-→ readiness / complete
+POST /internal/v1/nara/collection-runs/{collectionRunId}/operations/{operation}/failure
 ```
 
-- NARA operation, parameter, pagination과 raw payload는 기존 계약을 유지한다.
-- Backend가 snapshot, canonical requestKey, ingestion 멱등성과 정규화를 계속 소유한다.
-- Airflow는 기존 DAG graph, retry, partial success와 finalization을 계속 소유한다.
-- DB schema, Backend API와 source envelope 필드는 변경하지 않는다.
+안전한 요청 예시(실제 환경값/원문 아님, 오류 코드 명칭은 implement에서 확정):
 
-## 4. Runtime revision 일관성 계약
-
-`docker-compose.yaml`은 scheduler service에만 다음 opt-in을 둔다.
-
-```yaml
-MATE_AIRFLOW_LOCAL_EXECUTOR_START_METHOD: spawn
+```json
+{"errorCode":"PIPELINE_OPERATION_FAILED","errorMessage":"Required collection task failed"}
 ```
 
-`config/airflow_local_settings.py`는 Airflow startup hook으로 이 opt-in을 적용한다.
+응답 예시(형태 설명용, runStatus는 형제 작업 상태에 따라 달라짐):
 
-- opt-in이 없으면 multiprocessing start method를 변경하지 않는다.
-- opt-in 값이 `spawn`이고 start method가 아직 선택되지 않았으면 `spawn`으로 설정한다.
-- 이미 `spawn`이면 spawned child의 module re-import에서도 idempotent하게 유지한다.
-- opt-in이 지원하지 않는 값이거나 이미 `fork`·`forkserver` 같은 non-spawn method가 선택됐으면 조용히 계속하지 않고 startup을 실패시킨다.
-- `__all__=()`로 hook 내부 symbol을 `airflow.settings` namespace에 export하지 않는다.
-
-API server, DAG processor와 init service에는 opt-in을 두지 않아 전역 multiprocessing 영향을 scheduler와 그 환경을 상속하는 worker로 제한한다. scheduler에서 spawn된 worker는 새 interpreter로 Airflow module을 다시 import하므로 scheduler의 stale `sys.modules`를 복제하지 않는다. task supervisor의 inner fork는 그 clean worker state를 task에 상속한다.
-
-이 정책은 service lifecycle을 대체하지 않는다.
-
-- 설정을 최초 적용하거나 `.env`, Compose environment 또는 bind-mounted Python source를 변경하면 API server, scheduler, DAG processor를 함께 recreate한다.
-- recreate는 Airflow metadata Postgres volume과 Backend 데이터를 삭제하지 않는다.
-- `down --volumes`, failed DagRun 삭제와 Backend snapshot 삭제는 MAT-125 복구 절차가 아니다.
-
-## 5. Schedule, backfill과 task graph
-
-모든 DAG 계약을 그대로 유지한다.
-
-- DAG ID와 schedule 변경 없음
-- `mate-base-amount-recheck.max_active_runs=1` 유지
-- recheck 기본 `limit=100` 유지
-- mapped `sync_recheck_target` 유지
-- `nara_api` Pool 4 slots 유지
-- NARA task `retries=2`, exponential backoff와 retry delay 유지
-- Window·Manual·Backfill graph 변경 없음
-
-신규 task, TaskGroup, sensor, branch와 XCom을 추가하지 않는다.
-
-## 6. Reliability와 복구
-
-### Retry와 멱등성
-
-- task의 논리 입력, canonical requestKey와 Backend duplicate 수렴을 변경하지 않는다.
-- scheduler-only spawn은 worker가 같은 입력을 처리할 때 scheduler의 stale module graph를 상속하지 않게 한다.
-- spawned worker가 module top-level을 다시 import하고 multiprocessing argument를 pickle하므로 worker 시작 비용은 fork보다 증가한다.
-- persistent clean worker에서 시작되는 task supervisor inner fork는 기존 task 실행·retry 의미를 유지한다.
-
-### 안전한 로컬 복구
-
-1. 현재 source revision을 고정한다.
-2. API server, scheduler, DAG processor를 `--force-recreate`한다.
-3. scheduler의 multiprocessing start method가 `spawn`이고 `LocalExecutor.is_mp_using_fork=False`인지 확인한다.
-4. API server와 DAG processor에는 scheduler opt-in이 없는지 확인한다.
-5. `airflow dags list-import-errors`가 0건인지 확인한다.
-6. metadata volume과 Backend 데이터를 보존한 상태에서 필요한 DagRun만 다시 실행한다.
-
-실패한 DagRun이나 unrelated Airflow run을 삭제하지 않는다. 기존 Backend snapshot과 source payload도 삭제하지 않는다.
-
-## 7. Configuration, security와 observability
-
-신규 secret 또는 외부 시스템 환경값을 추가하지 않는다. scheduler process policy를 고르는 Mate local opt-in만 추가한다.
-
-- `NARA_SERVICE_KEY`, Backend token, 실제 payload를 읽거나 출력하지 않는다.
-- 기존 structured logging과 safe identifier 경계를 유지한다.
-- plugin revision을 payload/log에 새로 기록하지 않는다.
-- scheduler start method, `LocalExecutor.is_mp_using_fork`와 DAG import result가 운영 검증 증거다.
-- ImportError 재발 여부는 기존 task/scheduler error log로 판단한다.
-
-## 8. PR slice와 coding steps
-
-MAT-125는 하나의 `mate-pipelines` PR slice로 유지한다. Backend 또는 mate-docs child가 필요하지 않다.
-
-### Step 1. Scheduler-only spawn policy
-
-파일:
-
-- `docker-compose.yaml`
-- `config/airflow_local_settings.py`
-
-변경:
-
-- 효과 없는 `AIRFLOW__CORE__EXECUTE_TASKS_NEW_PYTHON_INTERPRETER` 설정을 제거한다.
-- scheduler service에만 spawn opt-in을 추가한다.
-- startup hook은 no-op, spawn 설정, spawn idempotency와 non-spawn fail-fast 경계를 구현한다.
-- API server, DAG processor와 init service의 multiprocessing global state는 바꾸지 않는다.
-
-Focused validation:
-
-```bash
-docker compose --env-file .env config --quiet
-python3 -m compileall config/airflow_local_settings.py
-git diff --check
+```json
+{
+  "collectionRunId": 123,
+  "operation": "LICENSE_LIMIT",
+  "operationStatus": "FAILED",
+  "runStatus": "RUNNING",
+  "duplicate": false,
+  "skippedOperations": [],
+  "abortedOperations": []
+}
 ```
 
-### Step 2. Airflow 3.2.1 execution behavior oracle
+Pipelines가 Backend 결과를 재계산하지 않는다. terminal 요청은 duplicate=true와
+기존 결과를 반환할 수 있으므로 operationStatus=FAILED만 허용한다고 가정하지 않는다.
+NaraCollectionRunOperationSequence상 공고만 면허·지역·구매품목의 직접 선행이다.
+기초금액·개찰 결과는 이번 통합 DAG 밖에서 기존 동작을 유지한다.
+Backend의 ABORTED 기록은 진행 중인 프로세스나 HTTP 호출을 강제로 취소한다는 뜻이
+아니다. 이미 접수된 데이터의 삭제나 상태 강제 초기화는 하지 않는다.
 
-파일:
+## Retry·부분 실패·복구
 
-- `tests/test_mat125_runtime_config.py`
+기존 수집 schedule/window/Pool/retry/requestKey는 변경하지 않는다.
+신규 통지 task에는 유한 retry와 timeout을 명시한다. 횟수와 지연은 implement
+전략 승인 항목으로 제시한다. 기존 execute_remote_call의 retryable 분류를 재사용한다.
+무한 재시도나 통지 중 나라장터 재호출은 금지한다.
 
-변경:
+통지 성공과 수집 실패 assertion을 구분하여, 의도적인 assertion 실패 때문에
+통지 task 자체가 다시 실패하는 형태를 피한다. 최종 DagRun은 실제 수집 실패를 나타낸다.
+Backend가 완료를 기록하고 complete 응답만 유실한 경우에도 완료 결과를 보존하고
+Airflow 수송 오류와 Backend 확정 결과를 따로 설명한다.
 
-- scheduler-only opt-in과 다른 Airflow service opt-out을 구조적으로 검증한다.
-- LocalExecutor, plugin bind mount와 metadata named volume 불변을 유지한다.
-- hook no-op, idempotent spawn과 non-spawn fail-fast를 subprocess로 검증한다.
-- exact Airflow 3.2.1 subprocess에서 actual `LocalExecutor._spawn_worker()`와 `WatchedSubprocess.start()` 경로를 실행한다.
-- scheduler parent의 stale sentinel이 worker와 task에 없고, task가 clean worker marker는 inner fork로 상속하는지 검증한다.
-- oracle subprocess와 worker/task process에 timeout, exit-code 확인과 cleanup을 둬 hang이 test runner를 붙잡지 않게 한다.
+통지 재시도 소진 후 Backend 복구 시 동일 DagRun의 통지 task만 선택해 재실행한다.
+원문 수집 또는 전체 upstream/downstream clear를 복구 절차로 안내하지 않는다.
+최종 수집 결과는 실패로 유지될 수 있다. 통지 성공은 해당 task와 Backend로 확인한다.
+필요한 XCom/식별자는 통지 복구가 끝날 때까지 보존되어야 한다.
 
-Focused validation:
+Run 생성 전 실패 또는 생성 응답 유실/XCom 부재로 Run ID를 확보하지 못한 경우에는
+종료 통지를 보장할 수 없다. ID 추측·새 Run 생성을 하지 않고 기존 생성 요청의
+멱등성과 안전한 진단 근거를 확인하도록 남긴다. 상시 sweeper는 별도다.
+Airflow 전체 중단과 장기간 Backend 장애에서 즉시 terminal 수렴은 보장하지 않는다.
 
-```bash
-docker run --rm \
-  -v "$PWD:/workspace" \
-  -v "$PWD/config:/opt/airflow/config" \
-  -w /workspace apache/airflow:3.2.1 \
-  python -m unittest tests.test_mat125_runtime_config tests.test_mat87_runtime_config
-git diff --check
-```
+## 내부 coding steps (구현 전 전략 승인 필요)
 
-### Step 3. 지원되는 source update와 복구 절차 정렬
+1. failure-classification: 필수/선택/mapped/선행 실패 상태 판정과 표 기반 단위 검증.
+2. failure-notification-wiring: 공고·면허·지역 종료 연결, 구매품목 선행 종료 정합성,
+   bounded 통지 retry와 독립 최종 결과 assertion.
+3. failure-recovery-validation: Airflow 3.2.1 상태 전이, 통지 유실·회복, 중복·경합,
+   정상 empty·형제 독립성 검증 및 self-audit 인계.
 
-파일:
+각 step 상세 전략을 합의하고 focused validation 뒤 다음 step으로 넘어간다.
+Backend 변경이 필요하다는 증거가 나오면 범위를 몰래 넓히지 않고 별도 논의한다.
 
-- `docs/nara-local-runbook.md`
+## 검증과 conventions 대조
 
-변경:
+설정 정적 검증이 필요할 때에는 `docker compose --env-file .env config --quiet`를 사용해 해석된 환경값을 출력하지 않는다.
 
-- scheduler worker spawn과 task supervisor inner fork의 서로 다른 책임을 설명한다.
-- 설정 적용과 source/control-plane 갱신에 세 service recreate가 필수임을 명시한다.
-- metadata volume, DagRun과 Backend 데이터 비삭제 원칙을 유지한다.
-- scheduler start method, `LocalExecutor.is_mp_using_fork=False`와 zero import error 확인 명령을 기록한다.
+모듈/명령은 Linear 계약을 따른다. unit fixture만으로 실제 DagRun 상태나 Backend
+원자성까지 검증됐다고 하지 않는다. 실제 Airflow 3.2.1 격리 환경에서 leaf 상태,
+mapped 실패, zero-length skip, finalizer 재실행을 확인한다.
+기존 Backend 연동 검증은 test workflow에서 환경과 권한을 확인한 뒤 수행한다.
+참조 Backend repository의 임의 build/test/DB 초기화는 하지 않는다.
 
-Focused validation:
-
-```bash
-docker run --rm \
-  -v "$PWD:/workspace" \
-  -v "$PWD/config:/opt/airflow/config" \
-  -w /workspace apache/airflow:3.2.1 \
-  python -m unittest tests.test_mat125_runtime_config
-git diff --check
-```
-
-## 9. Allowed files
-
-- `docker-compose.yaml`
-- `config/airflow_local_settings.py`
-- `tests/test_mat125_runtime_config.py`
-- `docs/nara-local-runbook.md`
-- `implementation_plan.md`
-
-위 경로 밖의 production, DAG, plugin, Backend와 mate-docs 파일은 수정하지 않는다.
-
-## 10. Non-goals
-
-- base amount DAG 또는 Python task logic 변경
-- `businessType`·Backend API·DB schema 변경
-- mapped task 제거 또는 순차 controller 도입
-- NARA Pool, rate limiter, schedule, batch size와 retry 정책 변경
-- `Retry-After` 또는 429 result-code 처리 변경
-- raw payload의 XCom·파일·신규 저장소 보존
-- Airflow metadata 또는 Backend 데이터 삭제
-- immutable custom Airflow image 도입
-- 신규 alert·metrics infrastructure 도입
-
-## 11. Risk checks
-
-- 효과 없는 task-interpreter core flag가 Compose와 문서에 남지 않는다.
-- scheduler만 spawn opt-in을 갖고 API server, DAG processor와 init은 opt-out 상태를 유지한다.
-- opt-in 전에 non-spawn method가 선택되면 hook이 fail-fast한다.
-- spawned worker의 module re-import가 hook을 다시 실행해도 idempotent하다.
-- exact Airflow 3.2.1 oracle에서 `LocalExecutor.is_mp_using_fork=False`다.
-- scheduler parent의 stale module이 worker와 task에 없고, inner fork는 clean worker state에서 시작한다.
-- scheduler 전역 multiprocessing 변경과 spawn startup/pickling 비용이 기능 동시성이나 Pool 계약을 바꾸지 않는다.
-- oracle timeout과 process cleanup이 실패 시에도 test runner를 붙잡지 않는다.
-- runbook이 scheduler worker spawn, task supervisor inner fork와 service recreate 책임을 혼동하지 않는다.
-- 기존 DAG IDs, schedules, params, retries, Pools와 task graph가 diff에 포함되지 않는다.
-- secret, service key, payload와 실제 환경값이 test·log·commit에 포함되지 않는다.
-- 복구 절차가 volume 삭제 명령을 요구하지 않는다.
-
-## 12. Pipeline conventions check
-
-| 관점 | 결과 | 근거와 구현 확인 지점 |
+| 경계 | 설계 대조 | 근거 / 구현 검증 요구 |
 | --- | --- | --- |
-| DAG import·책임 | PASS | DAG/plugin production diff 없음, scheduler process startup 경계만 변경 |
-| 결정적 task 입력·Window | PASS | 기존 graph, params, schedule과 requestKey 유지 |
-| retry·idempotency | PASS | 기존 retry boundary와 Backend duplicate 수렴 유지 |
-| pagination·empty·backfill | N/A | 데이터 수집 계약 변경 없음 |
-| partial failure | N/A | task state와 Backend finalization 변경 없음 |
-| Backend·data 경계 | PASS | raw ingestion API와 Backend 책임 변경 없음 |
-| security·logging | PASS | secret이 아닌 scheduler-only local opt-in과 safe operational checks만 추가 |
-| resource | PASS WITH RISK CHECK | worker spawn은 fork보다 느리고 module re-import·pickle 비용이 있으므로 exact oracle와 full QC로 확인 |
-| worker restart | PASS | scheduler stale module 상속 차단, clean worker inner fork와 supported service recreate 절차 유지 |
+| Backend 소유권 | PASS (정적) | client.py failure 함수와 Backend failOperation/Sequence 재사용 |
+| DAG import / 책임 | 설계 적합, 실행 검증 대기 | finalization 모듈 top-level I/O 금지, DAG QC |
+| retry / 멱등 / 부분 성공 | 설계 적합, 실행 검증 대기 | 같은 Run/operation, terminal 보존·응답 유실 |
+| silent failure | 기존 결함, 구현 검증 대기 | all_done 성공으로 실패가 가려지지 않는 leaf 증거 |
+| secret / resource | 설계 적합, 실행 검증 대기 | 기존 안전한 로그/클라이언트, 유한 retry |
+| standalone merge / rollback | 설계 적합 | 기존 API 호환, 다른 repo/배포 변경 없음 |
 
-Implement 완료 시 실제 path:line과 validation 결과로 다시 대조한다. 미해결 FAIL이 있으면 Test workflow로 인계하지 않는다.
+실행 증거가 없는 행은 구현 PASS가 아니다. Inspect는 격리 metadata DB 기반
+전체 unittest/DAG QC를 수행한다. 운영 metadata DB migrate/삭제는 금지한다.
+롤백은 해당 코드 변경을 되돌리는 PR과 정상 배포 절차로 수행하며 데이터를 삭제하지 않는다.
 
-## 13. Validation
+## 후속 인계
 
-### Focused implementation validation
-
-```bash
-docker run --rm \
-  -v "$PWD:/workspace" \
-  -v "$PWD/config:/opt/airflow/config" \
-  -w /workspace apache/airflow:3.2.1 \
-  python -m unittest tests.test_mat125_runtime_config tests.test_mat87_runtime_config
-docker compose --env-file .env config --quiet
-python3 -m compileall config/airflow_local_settings.py tests/test_mat125_runtime_config.py
-git diff --check
-.agents/bin/workflow check
-```
-
-검증 반례:
-
-- scheduler spawn opt-in 누락 또는 다른 값
-- API server, DAG processor 또는 init에 opt-in이 잘못 전파됨
-- start method가 먼저 fork/forkserver로 선택됐는데 hook이 계속 실행됨
-- spawned worker와 inner-forked task가 scheduler parent stale sentinel을 상속함
-- LocalExecutor 또는 bind mount가 의도치 않게 제거됨
-- runbook이 source 변경 후 metadata volume 삭제를 요구함
-
-### Runtime validation
-
-실제 secret과 NARA 호출 없이 로컬 Airflow control-plane만 검증한다.
-
-```bash
-docker compose --env-file .env up -d --force-recreate \
-  airflow-api-server airflow-scheduler airflow-dag-processor
-docker compose --env-file .env exec airflow-scheduler \
-  python -c 'import multiprocessing; from airflow.executors.local_executor import LocalExecutor; print(multiprocessing.get_start_method()); print(LocalExecutor.is_mp_using_fork)'
-docker compose --env-file .env exec airflow-scheduler \
-  airflow dags list-import-errors
-```
-
-기대값:
-
-- scheduler start method: `spawn`
-- `LocalExecutor.is_mp_using_fork`: `False`
-- import errors: `No data found`
-- 기존 Airflow metadata volume 유지
-- 실제 NARA와 Backend mutation 없음
-
-### Inspect full QC
-
-```bash
-PYTHONPATH=plugins python3 -m unittest discover -s tests -p 'test_*.py'
-docker compose --env-file .env config --quiet
-docker compose --env-file .env exec airflow-scheduler airflow dags list-import-errors
-git diff --check
-git diff --name-only
-```
-
-## 14. Standalone merge와 rollback
-
-- Backend 배포나 schema migration 없이 단독 merge 가능하다.
-- 기존 DAG와 source/Backend 계약을 변경하지 않아 forward compatibility dependency가 없다.
-- rollback은 scheduler opt-in, startup hook, behavior oracle와 runbook diff를 함께 revert한다.
-- rollback하면 LocalExecutor worker가 다시 fork 기본값을 사용할 수 있으므로 live source 변경 전 세 service recreate가 필수다.
-- rollback에도 metadata DB와 Backend 데이터 삭제는 필요하지 않다.
-
-## 15. Linear 계약 정렬
-
-최종 plan 승인 뒤 MAT-125 설명을 확정 원인과 이 PR slice에 맞게 갱신한다.
-
-- `done_when`: scheduler-only spawn hook, exact Airflow 3.2.1 worker/task inheritance oracle, safe recreate, zero import errors
-- `non_goals`: DAG/plugin/Backend, mapping, retry, Pool, rate-control와 429 정책 변경
-- `allowed_files`: 이 plan의 다섯 경로
-- `risk_checks`: scheduler 전역 multiprocessing 영향, spawned child module re-import, clean worker inner fork, spawn 비용, 비삭제 복구
-- `validation_commands`: focused, runtime, inspect 명령
-
-현재 이슈의 기존 429 rate-control acceptance는 제거한다. 별도 follow-up은 coherent revision에서 독립적인 429가 재현될 때만 만든다.
-
-## 16. Wiki Update Check와 Implement 인계
-
-- shared domain/data contract 변경이 없으므로 `mate-docs` Wiki update는 N/A다.
-- branch: `codex/MAT-125-runtime-stability`
-- implement workflow: `.agents/bin/workflow implement`
-- implement 단계에서는 전체 전략 승인 후 Step 1, Step 2, Step 3을 각각 다시 승인받고 해당 step만 편집한다.
-- design 단계에서는 production/config 구현, commit, push와 PR을 수행하지 않는다.
+- plugin 패키지 분리·import 비용 개선은 독립 후속 설계/PR이다.
+- MAT-203에서 이미지/환경변수/API 계약은 변경하지 않는다.
+- 장기 runtime 문서의 실패 전파·수동 통지 복구 갱신 필요성은 Inspect가 판정한다.
+- commit/push/PR/배포는 별도 승인 전 수행하지 않는다.
