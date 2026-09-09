@@ -199,7 +199,7 @@ workflow_contract() {
       SKILLS="pipeline-conventions-check, diagnose"
       FIRST_ACTION=".agents/bin/refresh-rules"
       GATES="Pre-PR full QC와 PR decision document를 준비하고 승인 label로 commit/push/PR을 수행한다."
-      VALIDATION="airflow db migrate; PYTHONPATH=plugins python -m unittest discover -s tests -p 'test_*.py'"
+      VALIDATION="airflow db migrate; PYTHONPATH=components:plugins python -m unittest discover -s tests -p 'test_*.py'"
       STOP_CONDITION="QC 결과와 commit·push·PR 승인 요청을 전달한다."
       ;;
     harness-maintenance)
