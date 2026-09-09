@@ -16,7 +16,7 @@ description: Pre-PR Airflow full QC and PR preparation
 
 ```bash
 airflow db migrate
-PYTHONPATH=plugins python -m unittest discover -s tests -p 'test_*.py'
+PYTHONPATH=components:plugins python -m unittest discover -s tests -p 'test_*.py'
 ```
 
 7. final QC가 통과하고 Wiki Update Check가 `UPDATE_REQUIRED`이면 `../mate-docs/llms.md`에서 고른 기존 문서를 바로 갱신한다. 기존 문서로 답할 수 없을 때만 새 문서를 만들고, 편집 직전 `guard edit <mate-docs-path...>`를 실행한다. 별도 Docs Linear issue를 만들거나 Pipeline PR에 문서를 섞지 않고, 현재 issue를 근거로 `mate-docs`의 별도 commit과 PR로 전달한다. `mate-docs`가 다른 작업으로 변경 중이면 덮어쓰지 않고 갱신만 보류한다.
