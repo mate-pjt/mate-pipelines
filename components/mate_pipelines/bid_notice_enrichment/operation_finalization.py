@@ -9,6 +9,8 @@ OPERATIONS = frozenset({
     "BID_NOTICE_LIST", "LICENSE_LIMIT", "PARTICIPATION_REGION", "PURCHASE_ITEM"
 })
 TERMINAL_STATES = frozenset({"success", "failed", "upstream_failed", "skipped", "removed"})
+# Airflow의 분기 실행은 일반 반환값 없이 이 기록만 남기고 종료될 수 있다.
+BRANCH_EVIDENCE_KEY = "skipmixin_key"
 
 
 @dataclass(frozen=True)
@@ -98,18 +100,55 @@ def _normalize_states(definition: OperationTasks, states: object
     return normalized
 
 
+def _selected_branch(branch: CollectionBranch, evidence: object,
+                     returned: object) -> str | None:
+    """실제 분기 기록에서 한 경로만 인정하고, 반환값이 있으면 모순을 거부한다.
+
+    followed에는 선택 경로 외에 공통 후속 검사도 들어가므로 선언된 두 경로와
+    교집합을 구한다. 일반 반환값만으로 누락되거나 잘못된 기록을 보완하지 않는다.
+    """
+    if not isinstance(evidence, dict) or set(evidence) != {"followed"}:
+        return None
+    followed = evidence["followed"]
+    if (not isinstance(followed, list) or not followed
+            or any(not isinstance(task_id, str) or not task_id for task_id in followed)
+            or len(set(followed)) != len(followed)):
+        return None
+    selected = set(followed) & {branch.collect_id, branch.skip_id}
+    if len(selected) != 1:
+        return None
+    selected_id = selected.pop()
+    if returned is not None and returned != selected_id and returned != [selected_id]:
+        return None
+    return selected_id
+
+
+def _inactive_mapping_was_skipped(instances: Mapping[int, str]) -> bool:
+    """현재 생략 분기에서 미확장 또는 이전 확장 인스턴스 전체 생략만 인정한다.
+
+    같은 실행을 clear하면 기존 0..N-1 인스턴스가 남을 수 있다. 생략된 계획의
+    과거 XCom을 개수 증거로 쓰지 않고, 빈 집합·누락 index·혼합 placeholder와
+    생략되지 않은 인스턴스를 거부한다. 활성 수집의 계획 개수 검사는 별도 유지한다.
+    """
+    if instances == {-1: "skipped"}:
+        return True
+    return (bool(instances) and set(instances) == set(range(len(instances)))
+            and all(state == "skipped" for state in instances.values()))
+
+
 def classify_operation(
     definition: OperationTasks,
     run_task_states: object,
     xcom_values: Mapping[str, object],
     *,
+    branch_evidence: Mapping[str, object] | None = None,
     predecessor: Mapping[str, object] | None = None,
     predecessor_backend_status: str | None = None,
 ) -> dict[str, object]:
     """최종 상태와 계획 개수로 성공·직접 실패·선행 실패·미확인을 구별한다.
 
     실패 통지 여부는 이 결과를 받는 별도 task가 결정한다. 수집 재시도 중,
-    상태 누락, 선택/계획 XCom 부재는 성공이나 Backend 실패로 추측하지 않는다.
+    상태 누락, 실제 분기 기록/계획 XCom 부재는 성공이나 Backend 실패로 추측하지 않는다.
     선행 실패 결과는 Backend의 후속 종료가 확인됐다는 의미를 갖지 않는다.
     """
     operation = definition.operation
@@ -156,9 +195,10 @@ def classify_operation(
 
     allowed_skips: set[str] = set()
     for branch in definition.branches:
-        selected = xcom_values.get(branch.chooser_id)
         if normalized[branch.chooser_id] != {-1: "success"}:
             return _outcome(operation, "UNCONFIRMED", "BRANCH_UNCONFIRMED")
+        evidence = branch_evidence.get(branch.chooser_id) if isinstance(branch_evidence, Mapping) else None
+        selected = _selected_branch(branch, evidence, xcom_values.get(branch.chooser_id))
         if selected == branch.skip_id:
             if normalized[branch.skip_id] != {-1: "success"}:
                 return _outcome(operation, "UNCONFIRMED", "EMPTY_BRANCH_UNCONFIRMED")
@@ -172,7 +212,7 @@ def classify_operation(
     for item in definition.mapped:
         instances = normalized[item.task_id]
         if item.task_id in allowed_skips:
-            if instances != {-1: "skipped"}:
+            if not _inactive_mapping_was_skipped(instances):
                 return _outcome(operation, "UNCONFIRMED", "INACTIVE_MAPPING_INCONSISTENT")
             continue
         plans = xcom_values.get(item.producer_id)
@@ -202,7 +242,11 @@ def observe_operation(task_instance: object, definition: OperationTasks,
                       *, predecessor: Mapping[str, object] | None = None,
                       predecessor_backend_status: str | None = None,
                       ) -> dict[str, object]:
-    """같은 DagRun의 SDK 상태/필요 XCom만 읽고 조회 장애를 미확인으로 남긴다."""
+    """같은 실행의 상태와 비분할 task 기록만 읽고 조회 장애는 미확인으로 남긴다.
+
+    분기 증거는 일반 반환값과 분리해서 읽는다. 이전 실행이나 다른 map index의
+    기록이 현재 수집을 성공으로 승인하지 않도록 조회 범위를 명시한다.
+    """
     try:
         states_by_run = task_instance.get_task_states(
             dag_id=task_instance.dag_id, task_ids=list(definition.task_ids),
@@ -212,10 +256,18 @@ def observe_operation(task_instance: object, definition: OperationTasks,
         xcom_ids = {item.producer_id for item in definition.mapped}
         xcom_ids.update(branch.chooser_id for branch in definition.branches)
         xcom_ids.add(definition.complete_task_id)
-        xcom_values = {task_id: task_instance.xcom_pull(task_ids=task_id)
+        pull_scope = {"dag_id": task_instance.dag_id, "run_id": task_instance.run_id,
+                      "map_indexes": -1, "include_prior_dates": False}
+        xcom_values = {task_id: task_instance.xcom_pull(task_ids=task_id, **pull_scope)
                        for task_id in sorted(xcom_ids)}
+        branch_evidence = {
+            branch.chooser_id: task_instance.xcom_pull(
+                task_ids=branch.chooser_id, key=BRANCH_EVIDENCE_KEY, **pull_scope)
+            for branch in definition.branches
+        }
     except Exception:
         # SDK/백엔드 예외 문자열에 환경값이 포함될 수 있으므로 출력하지 않는다.
         return _outcome(definition.operation, "UNCONFIRMED", "STATE_OBSERVATION_FAILED")
-    return classify_operation(definition, states, xcom_values, predecessor=predecessor,
+    return classify_operation(definition, states, xcom_values, branch_evidence=branch_evidence,
+                              predecessor=predecessor,
                               predecessor_backend_status=predecessor_backend_status)

@@ -106,7 +106,8 @@ class AirflowFinalizationMetadataTests(unittest.TestCase):
         return SimpleNamespace(
             dag_id=self.dag.dag_id, run_id=self.run.run_id, try_number=1,
             get_task_states=lambda **kwargs: {self.run.run_id: self.states(kwargs["task_ids"])},
-            xcom_pull=lambda task_ids: values.get(task_ids),
+            xcom_pull=lambda task_ids, key="return_value", **kwargs: values.get(
+                task_ids if key == "return_value" else (task_ids, key)),
         )
 
     def operation_definitions(self):
@@ -128,7 +129,8 @@ class AirflowFinalizationMetadataTests(unittest.TestCase):
                 values[mapped.producer_id] = []
                 self.ti(mapped.task_id).state = "skipped"
             for branch in definition.branches:
-                values[branch.chooser_id] = branch.skip_id if empty_branches else branch.collect_id
+                values[(branch.chooser_id, "skipmixin_key")] = {
+                    "followed": [branch.skip_id if empty_branches else branch.collect_id]}
                 if empty_branches:
                     for task_id in branch.collection_task_ids:
                         self.ti(task_id).state = "skipped"
@@ -382,7 +384,8 @@ class AirflowFinalizationMetadataTests(unittest.TestCase):
                     self.ti(task_id).state = "success"
                 for task_id in definition.branches[0].collection_task_ids:
                     self.ti(task_id).state = "skipped"
-                values["choose_license_limit_collection_path"] = "skip_license_limit_collection"
+                values[("choose_license_limit_collection_path", "skipmixin_key")] = {
+                    "followed": ["skip_license_limit_collection"]}
                 values["complete_license_limit_operation"] = {"operationStatus": "COMPLETED"}
                 self.session.flush()
                 with patch.object(collection_run_flow, "get_current_context", return_value=context), \
@@ -403,7 +406,7 @@ class FailureClientBoundaryTests(unittest.TestCase):
             "create_collection_run": {"collectionRunId": 101},
             "observe_bid_notice_list_operation": {"operation": "BID_NOTICE_LIST", "status": "FAILED"},
         }
-        self.ti.xcom_pull.side_effect = lambda task_ids: self.values.get(task_ids)
+        self.ti.xcom_pull.side_effect = lambda task_ids, **kwargs: self.values.get(task_ids)
         context = {"task_instance": self.ti, "task": SimpleNamespace(retries=2)}
         for module in (collection_run_flow, task_execution):
             patcher = patch.object(module, "get_current_context", return_value=context)

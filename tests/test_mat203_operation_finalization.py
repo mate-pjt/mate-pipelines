@@ -89,7 +89,7 @@ class OperationClassificationTests(unittest.TestCase):
     def test_sdk_observation_keeps_current_run_and_map_indices(self):
         ti = Mock(dag_id="synthetic_dag", run_id="synthetic_run")
         ti.get_task_states.return_value = {"synthetic_run": self.states}
-        ti.xcom_pull.side_effect = lambda task_ids: self.xcom[task_ids]
+        ti.xcom_pull.side_effect = lambda task_ids, **kwargs: self.xcom[task_ids]
         self.assertEqual(observe_operation(ti, self.definition)["status"], "SUCCESS")
         ti.get_task_states.assert_called_once_with(
             dag_id="synthetic_dag", task_ids=list(self.definition.task_ids), run_ids=["synthetic_run"])
@@ -109,20 +109,118 @@ class BranchedOperationClassificationTests(unittest.TestCase):
         self.predecessor = {"operation": "BID_NOTICE_LIST", "status": "SUCCESS"}
         self.states = {"choose": "success", "first": "skipped", "plans": "skipped",
                        "pages": "skipped", "skip": "success", "join": "success", "complete": "success"}
-        self.xcom = {"choose": "skip", "complete": {"operationStatus": "COMPLETED"}}
+        self.xcom = {"complete": {"operationStatus": "COMPLETED"}}
+        self.evidence = {"choose": {"followed": ["skip", "join", "observer"]}}
 
     def classify(self):
-        return classify_operation(self.definition, self.states, self.xcom, predecessor=self.predecessor)
+        return classify_operation(self.definition, self.states, self.xcom,
+                                  branch_evidence=self.evidence, predecessor=self.predecessor)
 
     def test_confirmed_empty_branch_is_success(self):
         self.assertEqual(self.classify()["status"], "SUCCESS")
-        self.xcom.pop("choose")
+        self.evidence.pop("choose")
         self.assertEqual(self.classify()["status"], "UNCONFIRMED")
 
     def test_selected_collection_and_zero_remaining_mapping(self):
-        self.xcom.update(choose="first", plans=[])
+        self.xcom.update(plans=[])
+        self.evidence["choose"] = {"followed": ["first", "join", "observer"]}
         self.states.update(first="success", plans="success", skip="skipped")
         self.assertEqual(self.classify()["status"], "SUCCESS")
+
+    def test_inactive_mapping_accepts_retained_contiguous_skipped_instances_after_clear(self):
+        self.states.pop("pages")
+        self.states.update(pages_0="skipped", pages_1="skipped")
+        for old_plan in (None, [], [{}], [{}, {}, {}], {"stale": True}):
+            with self.subTest(old_plan=old_plan):
+                # 생략된 계획 task의 과거 결과는 현재 mapping 개수 증거가 아니다.
+                self.xcom["plans"] = old_plan
+                self.assertEqual(self.classify()["status"], "SUCCESS")
+
+    def test_inactive_mapping_rejects_mixed_placeholder_gaps_and_non_skipped_instances(self):
+        self.states.pop("pages")
+        for instances in ({"pages": "skipped", "pages_0": "skipped"},
+                          {"pages_1": "skipped"},
+                          {"pages_0": "skipped", "pages_2": "skipped"},
+                          {"pages_0": "skipped", "pages_1": "removed"},
+                          {"pages_0": "skipped", "pages_1": "failed"},
+                          {"pages_0": "skipped", "pages_1": "success"},
+                          {"pages_0": "skipped", "pages_1": "up_for_retry"},
+                          {}):
+            with self.subTest(instances=instances):
+                result = classify_operation(self.definition, {**self.states, **instances}, self.xcom,
+                    branch_evidence=self.evidence, predecessor=self.predecessor)
+                self.assertNotEqual(result["status"], "SUCCESS")
+
+    def test_retained_skipped_mapping_requires_current_skip_and_completion_evidence(self):
+        self.states.pop("pages")
+        self.states.update(pages_0="skipped", pages_1="skipped")
+        for task_id, state in (("choose", "up_for_retry"), ("skip", "skipped"),
+                               ("first", "success"), ("plans", "success")):
+            with self.subTest(task_id=task_id, state=state):
+                result = classify_operation(self.definition, {**self.states, task_id: state}, self.xcom,
+                    branch_evidence=self.evidence, predecessor=self.predecessor)
+                self.assertNotEqual(result["status"], "SUCCESS")
+        for evidence in ({}, {"choose": {"followed": ["first"]}}):
+            with self.subTest(evidence=evidence):
+                self.assertNotEqual(classify_operation(self.definition, self.states, self.xcom,
+                    branch_evidence=evidence, predecessor=self.predecessor)["status"], "SUCCESS")
+        self.xcom["complete"] = {"operationStatus": "RUNNING"}
+        self.assertNotEqual(self.classify()["status"], "SUCCESS")
+
+    def test_branch_evidence_rejects_missing_malformed_and_ambiguous_records(self):
+        for evidence in (None, "skip", {}, {"skipped": ["first"]},
+                         {"followed": "skip"}, {"followed": []},
+                         {"followed": ["join", "observer"]},
+                         {"followed": ["first", "skip"]},
+                         {"followed": ["skip", None]},
+                         {"followed": ["skip", ""]},
+                         {"followed": ["skip", "skip"]},
+                         {"followed": ["skip"], "skipped": ["skip"]}):
+            with self.subTest(evidence=evidence):
+                self.evidence["choose"] = evidence
+                self.xcom["choose"] = "skip"  # 일반 반환값은 증거 누락을 보완하지 못한다.
+                self.assertEqual(self.classify()["status"], "UNCONFIRMED")
+
+    def test_optional_return_value_must_agree_with_actual_branch(self):
+        for returned in (None, "skip", ["skip"]):
+            with self.subTest(returned=returned):
+                self.xcom["choose"] = returned
+                self.assertEqual(self.classify()["status"], "SUCCESS")
+        for returned in ("first", ["first"], ["skip", "first"], [], {}, 1):
+            with self.subTest(returned=returned):
+                self.xcom["choose"] = returned
+                self.assertEqual(self.classify()["status"], "UNCONFIRMED")
+
+    def test_old_branch_evidence_does_not_override_retry_or_cleared_state(self):
+        for state in (None, "queued", "running", "up_for_retry", "skipped", "failed"):
+            with self.subTest(state=state):
+                self.states["choose"] = state
+                self.assertNotEqual(self.classify()["status"], "SUCCESS")
+
+    def test_branch_evidence_must_match_actual_selected_path_states(self):
+        self.evidence["choose"] = {"followed": ["first", "join"]}
+        self.assertEqual(self.classify()["status"], "UNCONFIRMED")
+
+    def test_observer_reads_branch_evidence_from_exact_current_run_and_index(self):
+        ti = Mock(dag_id="synthetic_dag", run_id="current_run")
+        ti.get_task_states.return_value = {"current_run": self.states}
+        def pull(task_ids, **kwargs):
+            self.assertEqual(kwargs["dag_id"], "synthetic_dag")
+            self.assertEqual(kwargs["run_id"], "current_run")
+            self.assertEqual(kwargs["map_indexes"], -1)
+            self.assertFalse(kwargs["include_prior_dates"])
+            if kwargs.get("key") == "skipmixin_key":
+                return self.evidence.get(task_ids)
+            return self.xcom.get(task_ids)
+        ti.xcom_pull.side_effect = pull
+        self.assertEqual(observe_operation(ti, self.definition,
+                         predecessor=self.predecessor)["status"], "SUCCESS")
+        ti.xcom_pull.assert_any_call(task_ids="choose", key="skipmixin_key",
+            dag_id="synthetic_dag", run_id="current_run", map_indexes=-1,
+            include_prior_dates=False)
+        ti.get_task_states.return_value = {"previous_run": self.states}
+        self.assertEqual(observe_operation(ti, self.definition,
+                         predecessor=self.predecessor)["status"], "UNCONFIRMED")
 
     def test_parent_failure_does_not_claim_backend_propagation(self):
         self.predecessor["status"] = "FAILED"
@@ -142,7 +240,8 @@ class BranchedOperationClassificationTests(unittest.TestCase):
         for backend_status in ("COMPLETED", "PARTIALLY_FAILED"):
             with self.subTest(backend_status=backend_status):
                 self.assertEqual(classify_operation(self.definition, self.states, self.xcom,
-                    predecessor=self.predecessor, predecessor_backend_status=backend_status)["status"], "SUCCESS")
+                    branch_evidence=self.evidence, predecessor=self.predecessor,
+                    predecessor_backend_status=backend_status)["status"], "SUCCESS")
                 blocked = {task_id: "upstream_failed" for task_id in self.definition.task_ids}
                 result = classify_operation(self.definition, blocked, {},
                     predecessor=self.predecessor, predecessor_backend_status=backend_status)
@@ -168,7 +267,7 @@ class FailureNotificationBoundaryTests(unittest.TestCase):
             "create_collection_run": {"collectionRunId": 101},
             "observe_bid_notice_list_operation": {"operation": "BID_NOTICE_LIST", "status": "FAILED"},
         }
-        self.ti.xcom_pull.side_effect = lambda task_ids: self.values.get(task_ids)
+        self.ti.xcom_pull.side_effect = lambda task_ids, **kwargs: self.values.get(task_ids)
         self.backend = Mock(return_value={"operationStatus": "FAILED", "runStatus": "RUNNING", "duplicate": False})
         self.patch = patch.multiple(self.runtime,
                                     get_current_context=Mock(return_value={"task_instance": self.ti}),
