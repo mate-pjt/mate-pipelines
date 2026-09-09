@@ -6,16 +6,17 @@ mock/주입하지 않는다. 테스트 전용 DAG만 실행하고 그 Run만 cle
 """
 
 import json
+import os
 from pathlib import Path
 import time
 import unittest
+from unittest.mock import patch
 from uuid import uuid4
 
 import pendulum
 from sqlalchemy import select
 
 from airflow import settings
-from airflow.configuration import conf
 from airflow.dag_processing.dagbag import DagBag
 from airflow.models.dagrun import DagRun
 from airflow.models.taskinstance import TaskInstance, clear_task_instances
@@ -28,10 +29,20 @@ class BranchFinalizationRuntimeTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.fixture_dir = Path(__file__).resolve().parent / "fixtures"
-        # DAG.test bundle discovery가 테스트 fixture만 읽게 한정한다. API 키는 필요 없다.
-        cls.previous_folder = conf.get("core", "dags_folder")
-        conf.set("core", "dags_folder", str(cls.fixture_dir))
-        cls.addClassCleanup(conf.set, "core", "dags_folder", cls.previous_folder)
+        # LocalDagBundle의 path 기본값은 초기 settings.DAGS_FOLDER 캐시다.
+        # core 설정만 바꾸면 깨끗한 CI에서 fixture를 찾지 못하므로 공식 bundle
+        # 설정에 경로를 명시한다. 환경 우선순위도 처리하고 class 종료 시 원복한다.
+        bundle_config = json.dumps([{
+            "name": "mat222-runtime-fixture",
+            "classpath": "airflow.dag_processing.bundles.local.LocalDagBundle",
+            "kwargs": {"path": str(cls.fixture_dir)},
+        }])
+        bundle_environment = patch.dict(os.environ, {
+            "AIRFLOW__DAG_PROCESSOR__DAG_BUNDLE_CONFIG_LIST": bundle_config,
+            "AIRFLOW__CORE__LOAD_EXAMPLES": "false",
+        })
+        bundle_environment.start()
+        cls.addClassCleanup(bundle_environment.stop)
         bag = DagBag(dag_folder=str(cls.fixture_dir / "branch_finalization_runtime_dag.py"),
                      include_examples=False)
         if bag.import_errors:
