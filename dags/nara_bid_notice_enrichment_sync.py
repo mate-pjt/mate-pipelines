@@ -4,21 +4,26 @@ from airflow.sdk import DAG
 from mate_pipelines.bid_notice_enrichment.bid_notice_flow import (
     BID_NOTICE_COLLECTION_OPERATION,
     build_bid_notice_flow,
+    bid_notice_operation_tasks,
 )
 from mate_pipelines.bid_notice_enrichment.collection_run_flow import (
     build_collection_run_flow,
+    build_operation_finalization,
 )
 from mate_pipelines.bid_notice_enrichment.license_limit_flow import (
     LICENSE_LIMIT_COLLECTION_OPERATION,
     build_license_limit_flow,
+    license_limit_operation_tasks,
 )
 from mate_pipelines.bid_notice_enrichment.participation_region_flow import (
     PARTICIPATION_REGION_COLLECTION_OPERATION,
     build_participation_region_flow,
+    participation_region_operation_tasks,
 )
 from mate_pipelines.bid_notice_enrichment.purchase_item_flow import (
     PURCHASE_ITEM_COLLECTION_OPERATION,
     build_purchase_item_flow,
+    purchase_item_operation_tasks,
 )
 
 
@@ -88,3 +93,9 @@ with DAG(
         collection_run.collection_context,
         bid_notice_complete_result,
     )
+
+    bid_notice_notification = build_operation_finalization(bid_notice_operation_tasks(), dag)
+    for operation_tasks in (
+        license_limit_operation_tasks(), participation_region_operation_tasks(), purchase_item_operation_tasks(),
+    ):
+        build_operation_finalization(operation_tasks, dag, predecessor_notification=bid_notice_notification)

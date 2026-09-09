@@ -242,6 +242,12 @@ class NaraBidNoticeEnrichmentDagTests(unittest.TestCase):
             "fail_purchase_item_operation",
         }
         expected_tasks.update(
+            f"{prefix}_{operation}_operation{suffix}"
+            for operation in ("bid_notice_list", "license_limit", "participation_region")
+            for prefix, suffix in (("observe", ""), ("notify", "_failure"), ("assert", "_result"))
+        )
+        expected_tasks.update({"observe_purchase_item_operation", "assert_purchase_item_operation_result"})
+        expected_tasks.update(
             grouped_task_id(group_id, suffix)
             for group_id in BUSINESS_GROUP_IDS
             for suffix in BUSINESS_TASK_SUFFIXES
@@ -331,7 +337,7 @@ class NaraBidNoticeEnrichmentDagTests(unittest.TestCase):
         )
         self.assertEqual(
             tasks["wait_for_bid_notice_list_readiness"].downstream_task_ids,
-            {"complete_bid_notice_list_operation"},
+            {"complete_bid_notice_list_operation", "observe_bid_notice_list_operation"},
         )
         self.assertEqual(
             tasks["complete_bid_notice_list_operation"].downstream_task_ids,
@@ -339,11 +345,12 @@ class NaraBidNoticeEnrichmentDagTests(unittest.TestCase):
                 "choose_license_limit_collection_path",
                 "choose_participation_region_collection_path",
                 "create_purchase_item_target_snapshot",
+                "observe_bid_notice_list_operation",
             },
         )
         self.assertEqual(
             tasks["choose_license_limit_collection_path"].downstream_task_ids,
-            {"build_first_license_limit_page_plan", "skip_license_limit_collection"},
+            {"build_first_license_limit_page_plan", "skip_license_limit_collection", "observe_license_limit_operation"},
         )
         self.assertEqual(
             tasks["join_license_limit_collection"].upstream_task_ids,
@@ -359,17 +366,18 @@ class NaraBidNoticeEnrichmentDagTests(unittest.TestCase):
         )
         self.assertEqual(
             tasks["join_license_limit_collection"].downstream_task_ids,
-            {"wait_for_license_limit_readiness"},
+            {"wait_for_license_limit_readiness", "observe_license_limit_operation"},
         )
         self.assertEqual(
             tasks["wait_for_license_limit_readiness"].downstream_task_ids,
-            {"complete_license_limit_operation"},
+            {"complete_license_limit_operation", "observe_license_limit_operation"},
         )
         self.assertEqual(
             tasks["choose_participation_region_collection_path"].downstream_task_ids,
             {
                 "build_first_participation_region_page_plan",
                 "skip_participation_region_collection",
+                "observe_participation_region_operation",
             },
         )
         self.assertEqual(
@@ -386,11 +394,11 @@ class NaraBidNoticeEnrichmentDagTests(unittest.TestCase):
         )
         self.assertEqual(
             tasks["join_participation_region_collection"].downstream_task_ids,
-            {"wait_for_participation_region_readiness"},
+            {"wait_for_participation_region_readiness", "observe_participation_region_operation"},
         )
         self.assertEqual(
             tasks["wait_for_participation_region_readiness"].downstream_task_ids,
-            {"complete_participation_region_operation"},
+            {"complete_participation_region_operation", "observe_participation_region_operation"},
         )
         self.assertTrue(
             tasks["complete_license_limit_operation"].downstream_task_ids.isdisjoint(
@@ -400,6 +408,28 @@ class NaraBidNoticeEnrichmentDagTests(unittest.TestCase):
                 }
             )
         )
+
+    def test_finalization_preserves_leaf_failures_and_sibling_collection_independence(self):
+        tasks = self.dag.task_dict
+        expected_leaves = {f"assert_{name}_operation_result" for name in (
+            "bid_notice_list", "license_limit", "participation_region", "purchase_item")}
+        self.assertEqual({item.task_id for item in self.dag.leaves}, expected_leaves)
+        for name in ("license_limit", "participation_region", "purchase_item"):
+            observer = tasks[f"observe_{name}_operation"]
+            self.assertEqual(observer.trigger_rule.value, "all_done")
+            self.assertIn("notify_bid_notice_list_operation_failure", observer.upstream_task_ids)
+            self.assertNotIn("notify_bid_notice_list_operation_failure",
+                             tasks["create_purchase_item_target_snapshot" if name == "purchase_item" else f"choose_{name}_collection_path"].upstream_task_ids)
+        for name in ("bid_notice_list", "license_limit", "participation_region", "purchase_item"):
+            notification_id = "fail_purchase_item_operation" if name == "purchase_item" else f"notify_{name}_operation_failure"
+            notification = tasks[notification_id]
+            self.assertEqual(notification.retries, 2)
+            self.assertEqual(notification.retry_delay.total_seconds(), 60)
+            self.assertEqual(notification.execution_timeout.total_seconds(), 60)
+            self.assertFalse(notification.retry_exponential_backoff)
+            assertion = tasks[f"assert_{name}_operation_result"]
+            self.assertEqual(assertion.trigger_rule.value, "all_done")
+            self.assertEqual(assertion.retries, 0)
 
     def test_readiness_sensors_use_the_same_callable_with_distinct_operations(self):
         bid_notice_sensor = self.dag.task_dict["wait_for_bid_notice_list_readiness"]

@@ -7,6 +7,7 @@ from airflow.dag_processing.dagbag import DagBag
 from airflow.sdk.exceptions import AirflowFailException
 from airflow.utils.state import TaskInstanceState
 from mate_pipelines.purchase_item import manual_runtime
+from mate_pipelines.bid_notice_enrichment import collection_run_flow
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
@@ -386,69 +387,46 @@ class PurchaseItemDagCallableTests(unittest.TestCase):
         callable_ = self.main.task_dict[
             "choose_purchase_item_finalization_path"
         ].python_callable
-        terminal_ids = {
-            "wait_for_purchase_item_final_readiness",
-            "complete_purchase_item_operation",
-            "assert_purchase_item_terminal_status",
-        }
-        for failed_id in terminal_ids:
-            states = {task_id: TaskInstanceState.SUCCESS for task_id in terminal_ids}
-            states[failed_id] = TaskInstanceState.FAILED
+        for status in ("FAILED", "UPSTREAM_FAILED", "UNCONFIRMED", "SUCCESS"):
             task_instance = Mock(dag_id=self.main.dag_id, run_id="run-1")
-            task_instance.get_task_states.return_value = {"run-1": states}
-            with self.subTest(failed_id=failed_id), patch.dict(
+            task_instance.xcom_pull.return_value = {"operation": "PURCHASE_ITEM", "status": status}
+            with self.subTest(status=status), patch.dict(
                 callable_.__globals__,
                 {"get_current_context": Mock(return_value={"task_instance": task_instance})},
             ):
-                self.assertEqual(callable_(), "fail_purchase_item_operation")
-
-        task_instance = Mock(dag_id=self.main.dag_id, run_id="run-1")
-        task_instance.get_task_states.return_value = {
-            "run-1": {task_id: TaskInstanceState.SUCCESS for task_id in terminal_ids}
-        }
-        with patch.dict(
-            callable_.__globals__,
-            {"get_current_context": Mock(return_value={"task_instance": task_instance})},
-        ):
-            self.assertEqual(callable_(), "skip_purchase_item_failure")
+                self.assertEqual(callable_(), "skip_purchase_item_failure" if status == "SUCCESS" else "fail_purchase_item_operation")
 
     def test_failure_task_records_nonterminal_operation_and_never_masks_failed_status(self):
         callable_ = self.main.task_dict["fail_purchase_item_operation"].python_callable
-        task_instance = Mock()
-        task_instance.xcom_pull.side_effect = lambda task_ids: (
-            {"collectionRunId": 101}
-            if task_ids == "create_collection_run"
-            else None
-        )
-        backend_fail = Mock(return_value={"operationStatus": "FAILED"})
+        task_instance = Mock(dag_id=self.main.dag_id, run_id="run-1")
+        task_instance.get_task_states.side_effect = lambda **kwargs: {
+            "run-1": {task_id: "success" for task_id in kwargs["task_ids"]}}
+        values = {"create_collection_run": {"collectionRunId": 101},
+                  "observe_purchase_item_operation": {"operation": "PURCHASE_ITEM", "status": "FAILED"},
+                  "notify_bid_notice_list_operation_failure": {"notificationStatus": "NOT_REQUIRED"}}
+        task_instance.xcom_pull.side_effect = lambda task_ids: values.get(task_ids)
+        backend_fail = Mock(return_value={"operationStatus": "COMPLETED", "runStatus": "RUNNING", "duplicate": True})
         with patch.dict(
-            callable_.__globals__,
+            collection_run_flow.__dict__,
             {
                 "get_current_context": Mock(return_value={"task_instance": task_instance}),
                 "fail_collection_operation": backend_fail,
                 "execute_remote_call": lambda **kwargs: kwargs["action"](),
             },
         ):
-            with self.assertRaises(AirflowFailException):
-                callable_()
+            self.assertEqual(callable_()["backendOperationStatus"], "COMPLETED")
         backend_fail.assert_called_once()
-
-        backend_fail.reset_mock()
-        task_instance.xcom_pull.side_effect = lambda task_ids: (
-            {"collectionRunId": 101}
-            if task_ids == "create_collection_run"
-            else {"operationStatus": "FAILED"}
-        )
+        # 통지 성공과 별도로 실제 수집 실패는 마지막 task에서 유지된다.
+        assertion = self.main.task_dict["assert_purchase_item_operation_result"].python_callable
         with patch.dict(
-            callable_.__globals__,
+            collection_run_flow.__dict__,
             {
                 "get_current_context": Mock(return_value={"task_instance": task_instance}),
                 "fail_collection_operation": backend_fail,
             },
         ):
             with self.assertRaises(AirflowFailException):
-                callable_()
-        backend_fail.assert_not_called()
+                assertion()
 
     def test_manual_claim_token_flows_to_collection_and_complete(self):
         claim_callable = self.manual.task_dict["claim_manual_request"].python_callable

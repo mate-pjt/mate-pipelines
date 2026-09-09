@@ -3,6 +3,9 @@ from typing import Any
 from airflow.sdk import task, task_group
 from mate_pipelines.backend.client import get_total_notice_count
 from mate_pipelines.bid_notice_enrichment.page_lifecycle import wire_paginated_pages
+from mate_pipelines.bid_notice_enrichment.operation_finalization import (
+    CollectionBranch, MappedTask, OperationTasks,
+)
 from mate_pipelines.bid_notice_enrichment.participation_region_runtime import (
     PARTICIPATION_REGION_COLLECTION_OPERATION,
     complete_participation_region_operation_runtime,
@@ -99,6 +102,7 @@ def build_participation_region_flow(
     bid_notice_complete_result: Any,
     readiness_task: Any,
 ) -> Any:
+    """공고 완료 결과로 지역 수집/정상 empty를 분기하고 operation을 완료한다."""
     collection_path = choose_participation_region_collection_path(
         bid_notice_complete_result,
     )
@@ -127,3 +131,19 @@ def build_participation_region_flow(
     complete_result = complete_participation_region_operation(collection_context)
     readiness >> complete_result
     return complete_result
+
+
+def participation_region_operation_tasks() -> OperationTasks:
+    """지역 필수 경로와 공고 0건일 때만 허용되는 skip 경로를 명시한다."""
+    collection_ids = ("build_first_participation_region_page_plan", "sync_first_participation_region_page",
+                      "build_remaining_participation_region_page_plans", "sync_remaining_participation_region_page")
+    return OperationTasks(
+        PARTICIPATION_REGION_COLLECTION_OPERATION,
+        ("choose_participation_region_collection_path", "skip_participation_region_collection", *collection_ids,
+         "join_participation_region_collection", "wait_for_participation_region_readiness",
+         "complete_participation_region_operation"),
+        "complete_participation_region_operation",
+        (MappedTask("sync_remaining_participation_region_page", "build_remaining_participation_region_page_plans"),),
+        (CollectionBranch("choose_participation_region_collection_path", collection_ids[0],
+                          "skip_participation_region_collection", collection_ids),),
+    )

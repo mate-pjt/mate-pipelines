@@ -1,4 +1,5 @@
 from dataclasses import dataclass
+from datetime import timedelta
 from typing import Any, Sequence
 
 import pendulum
@@ -8,7 +9,9 @@ from airflow.sdk.exceptions import AirflowFailException
 from mate_pipelines.backend.client import (
     create_collection_run,
     fetch_collection_operation_readiness,
+    fail_collection_operation,
 )
+from mate_pipelines.bid_notice_enrichment.operation_finalization import OperationTasks, observe_operation
 from mate_pipelines.nara.license_limit_payloads import (
     DEFAULT_LICENSE_LIMIT_NUM_OF_ROWS,
 )
@@ -40,6 +43,172 @@ READINESS_POKE_INTERVAL_SECONDS = 60
 READINESS_TIMEOUT_SECONDS = 30 * 60
 COLLECTION_RUN_ENDPOINT_PATH = "/internal/v1/nara/collection-runs"
 LOGGER = get_pipeline_logger(__name__)
+FAILURE_NOTIFICATION_TASK_KWARGS = {
+    "retries": 2,
+    "retry_delay": timedelta(seconds=60),
+    "retry_exponential_backoff": False,
+    "execution_timeout": timedelta(seconds=60),
+}
+
+
+def _successful_task_result(task_instance: Any, task_id: str) -> dict[str, object] | None:
+    """남아 있는 XCom을 task 성공의 증거로 오인하지 않도록 실제 상태를 함께 읽는다."""
+    states = task_instance.get_task_states(
+        dag_id=task_instance.dag_id, task_ids=[task_id], run_ids=[task_instance.run_id],
+    )
+    current = states.get(task_instance.run_id) if isinstance(states, dict) else None
+    if current != {task_id: "success"}:
+        return None
+    value = task_instance.xcom_pull(task_ids=task_id)
+    return value if isinstance(value, dict) else None
+
+
+def notify_operation_failure(operation: str, definition: OperationTasks | None = None) -> dict[str, object]:
+    """확인된 수집 실패만 같은 Run에 통지하며 통신 성공 뒤에는 정상 반환한다.
+
+    수동 복구는 이 task만 재실행하므로 자신의 이전 XCom에 의존하지 않는다.
+    관찰/Run 식별자가 없거나 선행 통지가 미확인인 경우에는 API를 호출하지 않는다.
+    """
+    ti = get_current_context()["task_instance"]
+    observed = _successful_task_result(ti, f"observe_{operation.lower()}_operation")
+    if not isinstance(observed, dict) or observed.get("operation") != operation:
+        raise AirflowFailException(f"operation={operation} observation_unconfirmed")
+    status = observed.get("status")
+    if operation != "BID_NOTICE_LIST":
+        predecessor_notification = _successful_task_result(ti, "notify_bid_notice_list_operation_failure")
+        if not isinstance(predecessor_notification, dict) or predecessor_notification.get("notificationStatus") not in {
+            "NOT_REQUIRED", "NOTIFIED"
+        }:
+            raise AirflowFailException(f"operation={operation} predecessor_notification_unconfirmed")
+        parent_backend_status = predecessor_notification.get("backendOperationStatus")
+        parent_recovered = predecessor_notification["notificationStatus"] == "NOT_REQUIRED" or parent_backend_status in {
+            "COMPLETED", "PARTIALLY_FAILED", "FAILED", "SKIPPED", "ABORTED"
+        }
+        if (status == "UNCONFIRMED" and parent_recovered) or (
+            status == "UPSTREAM_FAILED" and parent_backend_status in {"COMPLETED", "PARTIALLY_FAILED"}
+        ):
+            if definition is None or definition.operation != operation:
+                raise AirflowFailException(f"operation={operation} recovery_definition_unconfirmed")
+            # 공고 통지만 복구된 뒤 자식 통지를 재실행하면 과거 관찰이 낡았을 수 있다.
+            # 수집은 재실행하지 않고 현재 task 상태만 다시 읽어 종료 가능성을 확인한다.
+            predecessor = _successful_task_result(ti, "observe_bid_notice_list_operation")
+            observed = observe_operation(ti, definition, predecessor=predecessor,
+                                         predecessor_backend_status=parent_backend_status)
+            status = observed["status"]
+    if status == "UNCONFIRMED":
+        raise AirflowFailException(f"operation={operation} collection_state_unconfirmed")
+    if status in {"SUCCESS", "UPSTREAM_FAILED"}:
+        return {"operation": operation, "notificationStatus": "NOT_REQUIRED",
+                "reason": "PREDECESSOR_COLLECTION_FAILED" if status == "UPSTREAM_FAILED" else "COLLECTION_SUCCEEDED"}
+    if status != "FAILED":
+        raise AirflowFailException(f"operation={operation} collection_state_unconfirmed")
+    if operation != "BID_NOTICE_LIST" and predecessor_notification.get("notificationStatus") == "NOTIFIED" and predecessor_notification.get("backendOperationStatus") not in {"COMPLETED", "PARTIALLY_FAILED"}:
+        raise AirflowFailException(f"operation={operation} predecessor_not_completed")
+    collection_context = ti.xcom_pull(task_ids="create_collection_run")
+    collection_run_id = collection_context.get("collectionRunId") if isinstance(collection_context, dict) else None
+    if isinstance(collection_run_id, bool) or not isinstance(collection_run_id, int) or collection_run_id < 1:
+        raise AirflowFailException(f"operation={operation} collection_run_id_unconfirmed")
+    response = execute_remote_call(
+        action=lambda: fail_collection_operation(
+            endpoint_url=join_url(get_required_env("MATE_BACKEND_BASE_URL"),
+                                  f"/internal/v1/nara/collection-runs/{collection_run_id}/operations/{operation}/failure"),
+            collection_run_id=collection_run_id, operation=operation,
+            error_code="PIPELINE_OPERATION_FAILED", error_message="A required collection task failed",
+            timeout_seconds=10, auth_token=get_optional_env("MATE_BACKEND_INGESTION_TOKEN"),
+        ),
+        logger=LOGGER, success_event_code=PipelineEventCode.COLLECTION_OPERATION_FAILED,
+        success_message="collection_operation_failure_notified",
+        context=PipelineLogContext(operation=operation, remote_system="MATE_BACKEND", collection_run_id=collection_run_id),
+    )
+    # 중복 요청은 기존 COMPLETED/PARTIALLY_FAILED 등을 반환할 수 있다.
+    if response.get("operationStatus") not in {"COMPLETED", "PARTIALLY_FAILED", "FAILED", "SKIPPED", "ABORTED"}:
+        raise AirflowFailException(f"operation={operation} backend_terminal_status_unconfirmed")
+    return {"operation": operation, "collectionRunId": collection_run_id,
+            "notificationStatus": "NOTIFIED", "backendOperationStatus": response["operationStatus"],
+            "backendRunStatus": response.get("runStatus"), "duplicate": response.get("duplicate")}
+
+
+def assert_operation_result(operation: str, notification_task_id: str,
+                            *, skip_task_id: str | None = None) -> None:
+    """실패 통지의 성공과 수집 성공을 구별해 DagRun의 마지막 실패 증거를 보존한다."""
+    ti = get_current_context()["task_instance"]
+    observed = _successful_task_result(ti, f"observe_{operation.lower()}_operation")
+    if not isinstance(observed, dict) or observed.get("operation") != operation or observed.get("status") != "SUCCESS":
+        raise AirflowFailException(f"operation={operation} collection_did_not_succeed")
+    notification = ti.xcom_pull(task_ids=notification_task_id)
+    task_ids = [notification_task_id] + ([skip_task_id] if skip_task_id else [])
+    states = ti.get_task_states(dag_id=ti.dag_id, task_ids=task_ids, run_ids=[ti.run_id])
+    current = states.get(ti.run_id) if isinstance(states, dict) else None
+    if isinstance(current, dict) and current.get(notification_task_id) == "success" and isinstance(notification, dict) and notification.get("notificationStatus") == "NOT_REQUIRED":
+        return
+    if skip_task_id:
+        if current == {notification_task_id: "skipped", skip_task_id: "success"}:
+            return
+    raise AirflowFailException(f"operation={operation} notification_result_unconfirmed")
+
+
+def build_operation_finalization(definition: OperationTasks, dag: Any,
+                                 *, predecessor_notification: Any = None) -> Any:
+    """필수 수집 노드 뒤에 관찰·통지·결과 확인을 놓고 형제 수집 edge를 추가하지 않는다."""
+    operation = definition.operation
+    name = operation.lower()
+
+    @task(task_id=f"observe_{name}_operation", trigger_rule="all_done", retries=0)
+    def observe() -> dict[str, object]:
+        """현재 operation의 모든 최종 상태를 읽고 Run 식별자 없는 종료는 미확인으로 남긴다."""
+        ti = get_current_context()["task_instance"]
+        predecessor = None
+        predecessor_backend_status = None
+        if operation != "BID_NOTICE_LIST":
+            try:
+                predecessor = _successful_task_result(ti, "observe_bid_notice_list_operation")
+                notified = _successful_task_result(ti, "notify_bid_notice_list_operation_failure")
+            except Exception:
+                return {"operation": operation, "status": "UNCONFIRMED", "reason": "PREDECESSOR_OBSERVATION_FAILED", "taskIds": []}
+            if not isinstance(notified, dict) or notified.get("notificationStatus") not in {"NOT_REQUIRED", "NOTIFIED"}:
+                return {"operation": operation, "status": "UNCONFIRMED", "reason": "PREDECESSOR_NOTIFICATION_UNCONFIRMED", "taskIds": []}
+            if notified["notificationStatus"] == "NOTIFIED":
+                predecessor_backend_status = notified.get("backendOperationStatus")
+        result = observe_operation(ti, definition, predecessor=predecessor,
+                                   predecessor_backend_status=predecessor_backend_status)
+        context = ti.xcom_pull(task_ids="create_collection_run")
+        run_id = context.get("collectionRunId") if isinstance(context, dict) else None
+        if isinstance(run_id, bool) or not isinstance(run_id, int) or run_id < 1:
+            return {"operation": operation, "status": "UNCONFIRMED", "reason": "COLLECTION_RUN_ID_UNCONFIRMED", "taskIds": []}
+        return result
+
+    observation = observe()
+    for task_id in definition.task_ids:
+        dag.task_dict[task_id] >> observation
+    if predecessor_notification is not None:
+        predecessor_notification >> observation
+
+    if operation == "PURCHASE_ITEM":
+        # 기존 branch/task ID를 유지하며 통지만 단독 재실행할 수 있게 한다.
+        observation >> dag.task_dict["choose_purchase_item_finalization_path"]
+        notification = dag.task_dict["fail_purchase_item_operation"]
+        skipped = dag.task_dict["skip_purchase_item_failure"]
+    else:
+        @task(task_id=f"notify_{name}_operation_failure", trigger_rule="all_done", **FAILURE_NOTIFICATION_TASK_KWARGS)
+        def notify() -> dict[str, object]:
+            """수집 판정만 전달하며 수집 실패를 통신 실패로 바꾸지 않는다."""
+            return notify_operation_failure(operation, definition)
+
+        notification = notify()
+        observation >> notification
+        skipped = None
+
+    @task(task_id=f"assert_{name}_operation_result", trigger_rule="all_done", retries=0, do_xcom_push=False)
+    def assert_result() -> None:
+        """통지 경로가 끝나면 실제 수집 성공 여부를 최종 leaf에 반영한다."""
+        assert_operation_result(operation, "fail_purchase_item_operation" if operation == "PURCHASE_ITEM" else f"notify_{name}_operation_failure",
+                                skip_task_id="skip_purchase_item_failure" if operation == "PURCHASE_ITEM" else None)
+
+    assertion = assert_result()
+    notification >> assertion
+    if skipped is not None:
+        skipped >> assertion
+    return notification
 
 
 @dataclass(frozen=True)
