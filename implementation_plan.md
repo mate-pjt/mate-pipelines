@@ -1,155 +1,135 @@
-# MAT-203 통합 수집 실패 종료 설계
+# MAT-219 일반 실행 패키지 로딩 경계 분리
 
 status: approved
 readiness: ready
-active_track: MAT-203-operation-finalization
-linear_issue: MAT-203
+active_track: MAT-219-component-package-loading
+linear_issue: MAT-219
 repository: mate-pipelines
 parent_issue: none
 workflow: design
 phase: approved
-baseline: d87fd67e6fd2bd77fc40106e8b47257007d0f94b
-branch: codex/MAT-203-operation-finalization
+baseline: 605a19d
+branch: codex/MAT-219-component-package-loading
 
-## 범위 원천과 승인 경계
+## 계약 원천과 승인 경계
 
-실행 계약의 원천은 [MAT-203](https://linear.app/mate-pjt/issue/MAT-203)이다.
-goal, done_when, non_goals, allowed_files, risk_checks, validation_commands,
-dependency는 이 문서에 별도의 범위 원천으로 복제하지 않는다.
-사용자는 Backend 변경 없는 연결 보완, 독립 형제 수집 유지, 제한된 실패 통지
-재시도와 복구 후 통지 task 단독 재실행 정책을 승인했다.
-사용자는 Linear에 반영한 최종 계약 대조표를 확인하고 구현 단계 인계를 승인했다.
-이 승인은 구현 단계의 전체 전략·각 coding step 승인 또는 배포 승인을 대체하지 않는다.
-이 문서는 issue 전용 설계 산출물이며 진행 이력은 Linear에 기록한다.
+실행 범위의 원천은 [MAT-219](https://linear.app/mate-pjt/issue/MAT-219)이다.
+goal/done_when/non_goals/allowed_files/risk_checks/validation_commands는
+Linear 계약을 사용하며 이 문서에 별도 범위 원천으로 복제하지 않는다.
+사용자는 기존 plugin 중복 로딩 문제 해결에 필요한 내용 보존 이동과 경로
+정합화를 선택했다. MAT-218 호출량 보호는 Backlog이며 Provider 신규 도입,
+알림, 모니터링, 추가 lazy import 최적화는 이번 변경에 넣지 않는다.
 
-## 데이터 흐름과 책임
+사용자는 이 상세 계획과 전체 구현 전략을 승인했고, 검증 명령 두 곳의 정합화를
+포함하여 현재 component-package-loading step을 계속 진행하도록 승인했다.
+구현 서브에이전트는 승인 근거에 따라 전략/step 승인을 기록한다.
+commit/push/PR/운영 배포는 각 별도 승인 gate를 따른다.
+진행 기록은 Linear에만 남긴다.
 
-기존 공고 목록 수집 완료 뒤 면허제한·참가가능지역·구매품목을 실행하는 DAG를
-유지한다. 공고별 페이지와 독립 형제 수집의 병렬성은 유지한다.
-나라장터 호출, 원문 전달, Backend 정규화와 저장은 기존 경계를 그대로 사용한다.
+## 실행 흐름과 코드 소유권
 
-각 operation의 필수 수집/전달/완료대기/완료 task가 끝난 뒤 최종 상태를 관찰하고
-정상 종료, 직접 실패, 선행 실패로 인한 미실행, 판정 불가를 구분한다.
-실제 실패가 확인된 operation만 기존 Backend failure API로 보고한다.
-미확인 상태는 성공으로 추정하지 않고 진단 가능한 Airflow 실패로 남긴다.
+현재 DAG가 mate_pipelines flow/runtime/client를 import하고 기존
+나라장터 조회 → Backend 원문 접수 → readiness → 완료/실패 종료를 실행하는
+흐름은 유지한다. Backend의 정규화와 DB 소유권도 변경하지 않는다.
 
-- DAG/flow: 필수 노드와 finalizer 의존 관계, retry, trigger rule, 결과 assertion.
-- operation_finalization.py 후보: operation별 판정과 안전한 종료 통지의 재사용 코드.
-  명시적 operation 정의만 다루며 범용 workflow 엔진을 만들지 않는다.
-- 기존 Backend client: 요청/응답 검증과 HTTP 오류 분류를 재사용한다.
-- Backend: terminal 보존, 멱등 종료, 의존 후속 항목과 Run 상태 확정을 소유한다.
+- dags/: 기존 일정, task graph, task 정책과 입력 선언 유지.
+- components/mate_pipelines/: 현재 plugins/mate_pipelines 파일의 내용 보존 이동.
+  namespace는 mate_pipelines.* 그대로이며 추가 래퍼를 만들지 않는다.
+- plugins/: 실제 AirflowPlugin 전용 빈 위치. 코드 복제, shim, symlink를 남기지 않는다.
+- config/: 기존 logging과 scheduler-only spawn 설정 유지.
 
-## Task 설계 방향
+PYTHONPATH는 Python이 모듈을 찾는 위치만 지정한다. components를 plugin
+탐색 경로로 설정하지 않는다. 필요한 DAG import와 별도 프로세스 초기 로딩은
+남으며, 이번 변경으로 이 비용까지 모두 제거됐다고 주장하지 않는다.
 
-수집 결과 판정 → 필요 시 실패 통지 → 수집 결과 assertion을 논리적으로 분리한다.
-실패 통지 성공은 수집 성공이 아니다. 성공한 all_done leaf가 원래 실패를 숨기는
-구조를 허용하지 않는다. 정확한 task ID와 노드 조합은 implement 전략에서 제시한다.
+## 런타임·CI 연결 전략
 
-공고 종료 관찰/통지 노드가 자식 finalizer보다 먼저 끝나게 연결한다. 공고 실패로
-자식이 실행되지 않은 경우 자식을 직접 실패 원인으로 보고하지 않는다.
-Backend predecessor 규칙에 어긋나는 자식 failure 호출을 방지한다.
-독립적인 면허 실패가 지역·구매품목 수집에 새 의존 관계를 만들지 않는다.
+Compose 공통 서비스와 init에 components bind mount를 추가하고 동일한
+컨테이너 경로 /opt/airflow/components를 import 경로에 연결한다.
+공식 Airflow 3.2.1 이미지, DAG/config/plugins 경로, scheduler-only spawn을 유지한다.
+init 디렉터리 준비와 권한 처리가 새 경로를 누락하지 않게 맞춘다.
+기존/공식 이미지의 필수 Python 경로가 가려지지 않는지 새 프로세스로 확인한다.
 
-필수 mapped instance의 실패는 일부 성공 또는 zero-length mapping의 skip에
-가려지지 않아야 한다. Airflow 3.2.1 task-state 조회의 실제 반환 형태와 map index
-보존 여부를 implement에서 확인하고 상태 관찰 방법을 선택한다.
-모든 skip을 실패 또는 정상으로 일괄 간주하지 않는다.
-구매품목의 기존 finalizer도 선행 실패 시나리오에서 함께 대조한다.
+CI는 components 변경 시 실행되어야 하며 기존 site-packages 경로를 보존한다.
+테스트 bootstrap과 소스 위치 assertion을 새 위치에 맞추되, runtime 검증은
+tests bootstrap 없이 별도로 수행한다. 기존 PYTHONPATH=plugins 단독 명령이
+bootstrap으로 호환된다는 가정은 재현 결과 폐기했다. MAT-220이 별도
+harness-maintenance worktree에서 두 QC 참조를 PYTHONPATH=components:plugins로
+정합화한다. components 우선, plugins는 이동 전 코드 호환용이며 새 shim은 없다.
 
-## 외부·Backend 계약
+## 운영 불변식
 
-기존 endpoint:
+일정, window, 공고/API 대상, 페이지 계획, task ID/graph, requestKey,
+Pool, retries, timeout, mapping, trigger rule, XCom과 원문 전달을 변경하지 않는다.
+MAT-203 실패 통지·최종 assertion과 MAT-125 spawn 정책을 보존한다.
+실제 환경파일/키/원문은 읽거나 출력하지 않는다. 운영 DB migrate와 실 API 요청은 금지한다.
 
-```text
-POST /internal/v1/nara/collection-runs/{collectionRunId}/operations/{operation}/failure
-```
+## 전체 구현 전략과 coding step 제안
 
-안전한 요청 예시(실제 환경값/원문 아님, 오류 코드 명칭은 implement에서 확정):
+한 coding step component-package-loading으로 구성한다. 파일 이동과 runtime
+경로 연결은 하나의 로딩 계약이므로 깨진 중간 상태로 나누어 전달하지 않는다.
 
-```json
-{"errorCode":"PIPELINE_OPERATION_FAILED","errorMessage":"Required collection task failed"}
-```
+1. Git 추적 Python 파일을 내용 보존 이동한다. byte 단위 대조로 로직 변경이
+   없음을 확인하고 pycache/임시 파일은 옮기지 않는다.
+2. Compose 공통/init mount, import 환경, CI trigger/검증 경로를 함께 맞춘다.
+3. 승인된 테스트 bootstrap/소스 경로 참조를 정합화하고 신규 로딩 경계 검증은
+   tests/test_component_package_loading.py 승인 범위에서 수행한다.
+4. focused 검증, 동일 환경 전후 측정과 conventions/self-audit을 수행한다.
 
-응답 예시(형태 설명용, runStatus는 형제 작업 상태에 따라 달라짐):
+예상 제품 변경은 Linear allowed_files에 한정한다. dags와 일반 모듈의 실행 로직,
+무관한 formatting은 변경하지 않는다. 추가 변경 필요 시 원인과 범위를 먼저 보고한다.
+대안인 plugins ignore 또는 설치형 package 대신, 새 이미지/의존성을 추가하지 않고
+일반 코드와 plugin 책임을 분리하는 components + 명시적 import 경로를 선택한다.
 
-```json
-{
-  "collectionRunId": 123,
-  "operation": "LICENSE_LIMIT",
-  "operationStatus": "FAILED",
-  "runStatus": "RUNNING",
-  "duplicate": false,
-  "skippedOperations": [],
-  "abortedOperations": []
-}
-```
+## 검증 실행 경계
 
-Pipelines가 Backend 결과를 재계산하지 않는다. terminal 요청은 duplicate=true와
-기존 결과를 반환할 수 있으므로 operationStatus=FAILED만 허용한다고 가정하지 않는다.
-NaraCollectionRunOperationSequence상 공고만 면허·지역·구매품목의 직접 선행이다.
-기초금액·개찰 결과는 이번 통합 DAG 밖에서 기존 동작을 유지한다.
-Backend의 ABORTED 기록은 진행 중인 프로세스나 HTTP 호출을 강제로 취소한다는 뜻이
-아니다. 이미 접수된 데이터의 삭제나 상태 강제 초기화는 하지 않는다.
+Python/Airflow 검증은 Airflow 3.2.1 일회성 컨테이너에서 수행한다.
+네트워크 차단, 저장소 read-only mount, AIRFLOW_HOME=/tmp/airflow를 사용하며
+SQLite metadata와 로그는 tmpfs에만 만든다. 기존 사용자 컨테이너는 변경하지 않는다.
 
-## Retry·부분 실패·복구
+Focused 명령 예시:
 
-기존 수집 schedule/window/Pool/retry/requestKey는 변경하지 않는다.
-신규 통지 task에는 유한 retry와 timeout을 명시한다. 횟수와 지연은 implement
-전략 승인 항목으로 제시한다. 기존 execute_remote_call의 retryable 분류를 재사용한다.
-무한 재시도나 통지 중 나라장터 재호출은 금지한다.
+    docker run --rm --network none --read-only \
+      --tmpfs /tmp:rw,exec,size=512m \
+      -v "$PWD:/workspace:ro" -w /workspace \
+      -e AIRFLOW_HOME=/tmp/airflow \
+      -e AIRFLOW__CORE__LOAD_EXAMPLES=false \
+      -e AIRFLOW__CORE__PLUGINS_FOLDER=/workspace/plugins \
+      -e PYTHONPATH=/workspace/components \
+      -e MATE_BACKEND_BASE_URL=http://backend.test \
+      -e MATE_BACKEND_INGESTION_TOKEN=test-token \
+      --entrypoint /bin/bash apache/airflow:3.2.1 -c \
+      'airflow db migrate && python -m unittest tests.test_component_package_loading \
+      tests.test_mat125_runtime_config \
+      tests.test_nara_bid_notice_enrichment_dag \
+      tests.test_mat203_operation_finalization'
 
-통지 성공과 수집 실패 assertion을 구분하여, 의도적인 assertion 실패 때문에
-통지 task 자체가 다시 실패하는 형태를 피한다. 최종 DagRun은 실제 수집 실패를 나타낸다.
-Backend가 완료를 기록하고 complete 응답만 유실한 경우에도 완료 결과를 보존하고
-Airflow 수송 오류와 Backend 확정 결과를 따로 설명한다.
+Inspect full QC는 같은 격리 옵션의 /bin/bash -c 안에서 다음을 실행한다:
 
-통지 재시도 소진 후 Backend 복구 시 동일 DagRun의 통지 task만 선택해 재실행한다.
-원문 수집 또는 전체 upstream/downstream clear를 복구 절차로 안내하지 않는다.
-최종 수집 결과는 실패로 유지될 수 있다. 통지 성공은 해당 task와 Backend로 확인한다.
-필요한 XCom/식별자는 통지 복구가 끝날 때까지 보존되어야 한다.
+    airflow db migrate &&
+    PYTHONPATH=/workspace/components python -m unittest discover -s tests -p 'test_*.py' &&
+    PYTHONPATH=/workspace/components:/workspace/plugins python -m unittest discover -s tests -p 'test_*.py'
 
-Run 생성 전 실패 또는 생성 응답 유실/XCom 부재로 Run ID를 확보하지 못한 경우에는
-종료 통지를 보장할 수 없다. ID 추측·새 Run 생성을 하지 않고 기존 생성 요청의
-멱등성과 안전한 진단 근거를 확인하도록 남긴다. 상시 sweeper는 별도다.
-Airflow 전체 중단과 장기간 Backend 장애에서 즉시 terminal 수렴은 보장하지 않는다.
+정적 검증은 git diff --check, 소스 내용 보존 및 경로 제한 대조를 포함한다.
+기존 운영자용 quiet 명령은 docker compose --env-file .env config --quiet 이다.
+이번 agent 실행에서는 실제 .env 대신 /dev/null과 dummy 환경으로 구성만 확인한다.
 
-## 내부 coding steps (구현 전 전략 승인 필요)
+Plugin loader 전후 측정은 같은 이미지/진입점, 새 Python 프로세스에서 반복한다.
+프로젝트 파일 탐색/실행과 중복 모듈 개수를 주 기준으로 보고하며 시간은 참고값이다.
+tests bootstrap 없는 전체 DagBag와 spawn 자식 import를 별도로 확인해 테스트의
+경로 보정이 실제 배포 문제를 숨기지 않게 한다. 세부 독립 테스트 전략은 test workflow에서
+실제 diff를 보고 확정하며 구현 설명을 정답으로 취급하지 않는다.
 
-1. failure-classification: 필수/선택/mapped/선행 실패 상태 판정과 표 기반 단위 검증.
-2. failure-notification-wiring: 공고·면허·지역 종료 연결, 구매품목 선행 종료 정합성,
-   bounded 통지 retry와 독립 최종 결과 assertion.
-3. failure-recovery-validation: Airflow 3.2.1 상태 전이, 통지 유실·회복, 중복·경합,
-   정상 empty·형제 독립성 검증 및 self-audit 인계.
+## 전달·배포·되돌리기
 
-각 step 상세 전략을 합의하고 focused validation 뒤 다음 step으로 넘어간다.
-Backend 변경이 필요하다는 증거가 나오면 범위를 몰래 넓히지 않고 별도 논의한다.
+패키지 이동과 해당 경로를 읽는 구성 변경을 함께 전달한다.
+운영 반영 승인 후 scheduler, DAG processor, API server를 같은 revision과
+components mount로 재생성해야 한다. 소스만 실시간 교체하지 않는다.
+재생성 전 진행 중 task 처리와 유지보수 시점은 배포 담당과 별도로 확정한다.
+Rollback은 패키지 위치와 Compose/CI 설정을 함께 되돌리는 PR 단위이며
+데이터 삭제나 DB rollback을 요구하지 않는다. 이번 작업에서는 운영 배포하지 않는다.
 
-## 검증과 conventions 대조
+## Inspect 인계 후보
 
-설정 정적 검증이 필요할 때에는 `docker compose --env-file .env config --quiet`를 사용해 해석된 환경값을 출력하지 않는다.
-
-모듈/명령은 Linear 계약을 따른다. unit fixture만으로 실제 DagRun 상태나 Backend
-원자성까지 검증됐다고 하지 않는다. 실제 Airflow 3.2.1 격리 환경에서 leaf 상태,
-mapped 실패, zero-length skip, finalizer 재실행을 확인한다.
-기존 Backend 연동 검증은 test workflow에서 환경과 권한을 확인한 뒤 수행한다.
-참조 Backend repository의 임의 build/test/DB 초기화는 하지 않는다.
-
-| 경계 | 설계 대조 | 근거 / 구현 검증 요구 |
-| --- | --- | --- |
-| Backend 소유권 | PASS (정적) | client.py failure 함수와 Backend failOperation/Sequence 재사용 |
-| DAG import / 책임 | 설계 적합, 실행 검증 대기 | finalization 모듈 top-level I/O 금지, DAG QC |
-| retry / 멱등 / 부분 성공 | 설계 적합, 실행 검증 대기 | 같은 Run/operation, terminal 보존·응답 유실 |
-| silent failure | 기존 결함, 구현 검증 대기 | all_done 성공으로 실패가 가려지지 않는 leaf 증거 |
-| secret / resource | 설계 적합, 실행 검증 대기 | 기존 안전한 로그/클라이언트, 유한 retry |
-| standalone merge / rollback | 설계 적합 | 기존 API 호환, 다른 repo/배포 변경 없음 |
-
-실행 증거가 없는 행은 구현 PASS가 아니다. Inspect는 격리 metadata DB 기반
-전체 unittest/DAG QC를 수행한다. 운영 metadata DB migrate/삭제는 금지한다.
-롤백은 해당 코드 변경을 되돌리는 PR과 정상 배포 절차로 수행하며 데이터를 삭제하지 않는다.
-
-## 후속 인계
-
-- plugin 패키지 분리·import 비용 개선은 독립 후속 설계/PR이다.
-- MAT-203에서 이미지/환경변수/API 계약은 변경하지 않는다.
-- 장기 runtime 문서의 실패 전파·수동 통지 복구 갱신 필요성은 Inspect가 판정한다.
-- commit/push/PR/배포는 별도 승인 전 수행하지 않는다.
+실행 패키지 경로 및 같은 revision 서비스 재생성 안내의 장기 문서 영향은
+inspect가 mate-docs 정책에 따라 판정한다. 여기서 갱신 여부를 확정하지 않는다.

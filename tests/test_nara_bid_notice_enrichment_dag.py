@@ -141,7 +141,7 @@ class NaraBidNoticeEnrichmentDagTests(unittest.TestCase):
 
         page_lifecycle_imports = imported_modules(
             PROJECT_ROOT
-            / "plugins"
+            / "components"
             / "mate_pipelines"
             / "bid_notice_enrichment"
             / "page_lifecycle.py"

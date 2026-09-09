@@ -1,6 +1,7 @@
 x-airflow-common: &airflow-common
   image: ${AIRFLOW_IMAGE_NAME:-apache/airflow:3.2.1}
   environment: &airflow-common-env
+    PYTHONPATH: /opt/airflow/components:/home/airflow/.local/lib/python3.13/site-packages
     AIRFLOW__CORE__EXECUTOR: LocalExecutor
     AIRFLOW__CORE__LOAD_EXAMPLES: "false"
     AIRFLOW__CORE__DAGS_ARE_PAUSED_AT_CREATION: "true"
@@ -45,6 +46,7 @@ x-airflow-common: &airflow-common
     - ${AIRFLOW_PROJ_DIR:-.}/logs:/opt/airflow/logs
     - ${AIRFLOW_PROJ_DIR:-.}/config:/opt/airflow/config
     - ${AIRFLOW_PROJ_DIR:-.}/plugins:/opt/airflow/plugins
+    - ${AIRFLOW_PROJ_DIR:-.}/components:/opt/airflow/components
   user: "${AIRFLOW_UID:-50000}:0"
 
 services:
@@ -69,8 +71,8 @@ services:
     command:
       - -c
       - |
-        mkdir -p /sources/dags /sources/logs /sources/plugins /sources/config
-        chown -R "${AIRFLOW_UID:-50000}:0" /sources/dags /sources/logs /sources/plugins /sources/config
+        mkdir -p /sources/dags /sources/logs /sources/plugins /sources/config /sources/components
+        chown -R "${AIRFLOW_UID:-50000}:0" /sources/dags /sources/logs /sources/plugins /sources/config /sources/components
         exec /entrypoint airflow pools set nara_api 4 "Shared Nara OpenAPI request pool"
     environment:
       <<: *airflow-common-env
@@ -82,6 +84,7 @@ services:
       - ${AIRFLOW_PROJ_DIR:-.}/logs:/opt/airflow/logs
       - ${AIRFLOW_PROJ_DIR:-.}/config:/opt/airflow/config
       - ${AIRFLOW_PROJ_DIR:-.}/plugins:/opt/airflow/plugins
+      - ${AIRFLOW_PROJ_DIR:-.}/components:/opt/airflow/components
     user: "0:0"
     depends_on:
       airflow-postgres:
