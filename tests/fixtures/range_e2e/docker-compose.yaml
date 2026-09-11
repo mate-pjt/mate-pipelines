@@ -1,0 +1,115 @@
+# 실행 시 --env-file /dev/null과 고정 project 이름을 반드시 사용한다.
+name: mate-mat224-e2e-20260911
+
+x-airflow: &airflow
+  image: apache/airflow:3.2.1
+  user: "50000:0"
+  networks: [isolated]
+  environment: &airflow-env
+    AIRFLOW__CORE__EXECUTOR: LocalExecutor
+    AIRFLOW__CORE__LOAD_EXAMPLES: "false"
+    AIRFLOW__CORE__DAGS_ARE_PAUSED_AT_CREATION: "true"
+    AIRFLOW__CORE__AUTH_MANAGER: airflow.api_fastapi.auth.managers.simple.simple_auth_manager.SimpleAuthManager
+    AIRFLOW__CORE__SIMPLE_AUTH_MANAGER_ALL_ADMINS: "true"
+    AIRFLOW__API_AUTH__JWT_SECRET: mat224-isolated-jwt-fixture-not-for-production
+    AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg2://airflow:airflow@metadata/airflow
+    AIRFLOW__CORE__EXECUTION_API_SERVER_URL: http://airflow-api-server:8080/execution/
+    AIRFLOW__CORE__PARALLELISM: "1"
+    AIRFLOW__CORE__MAX_ACTIVE_TASKS_PER_DAG: "1"
+    AIRFLOW__CORE__MAX_ACTIVE_RUNS_PER_DAG: "1"
+    PYTHONPATH: /opt/airflow/e2e-startup:/opt/airflow/components:/opt/airflow/plugins:/opt/airflow/config
+    MATE_E2E_RESULT_TRANSPORT: fixed-source-relay
+    NARA_RANGE_BACKFILL_ENABLED: "true"
+    NARA_SERVICE_KEY: fixture-only
+    MATE_BACKEND_BASE_URL: http://backend-gateway:8080
+    MATE_BACKEND_INGESTION_TOKEN: ${MATE_E2E_INGESTION_TOKEN:?explicit synthetic test token required}
+    NARA_BID_NOTICE_CONSTRUCTION_LIST_URL: http://source-fixture:8080/construction
+    NARA_BID_NOTICE_GOODS_LIST_URL: http://source-fixture:8080/goods
+    NARA_BID_NOTICE_SERVICE_LIST_URL: http://source-fixture:8080/service
+    NARA_LICENSE_LIMIT_URL: http://source-fixture:8080/license
+    NARA_PARTICIPATION_REGION_URL: http://source-fixture:8080/region
+    NARA_GOODS_PURCHASE_ITEM_URL: http://source-fixture:8080/unsupported
+    NARA_SERVICE_PURCHASE_ITEM_URL: http://source-fixture:8080/unsupported
+    NARA_INDUSTRY_MASTER_URL: http://source-fixture:8080/unsupported
+    NARA_CONSTRUCTION_BASE_AMOUNT_URL: http://source-fixture:8080/base-amount
+    NARA_GOODS_BASE_AMOUNT_URL: http://source-fixture:8080/unsupported
+    NARA_SERVICE_BASE_AMOUNT_URL: http://source-fixture:8080/unsupported
+    NARA_BID_PRICE_CALCULATION_A_URL: http://source-fixture:8080/a-value
+    NARA_BID_RESULT_SERVICE_BASE_URL: https://apis.data.go.kr/1230000/as/ScsbidInfoService
+    HTTP_PROXY: ""
+    HTTPS_PROXY: ""
+    ALL_PROXY: ""
+    NO_PROXY: "*"
+  volumes:
+    - ../../../dags/nara_bid_backfill_sync.py:/opt/airflow/dags/nara_bid_backfill_sync.py:ro
+    - ../../../components:/opt/airflow/components:ro
+    - ../../../plugins:/opt/airflow/plugins:ro
+    - ../../../config/airflow_local_settings.py:/opt/airflow/config/airflow_local_settings.py:ro
+    - ./sitecustomize.py:/opt/airflow/e2e-startup/sitecustomize.py:ro
+    - e2e-airflow-logs:/opt/airflow/logs
+  depends_on:
+    metadata:
+      condition: service_healthy
+
+services:
+  metadata:
+    image: postgres:16
+    networks: [isolated]
+    environment:
+      POSTGRES_USER: airflow
+      POSTGRES_PASSWORD: airflow
+      POSTGRES_DB: airflow
+    volumes:
+      - e2e-airflow-db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U airflow -d airflow"]
+      interval: 2s
+      timeout: 2s
+      retries: 30
+
+  airflow-init:
+    <<: *airflow
+    command: ["bash", "-ec", "airflow db migrate && airflow pools set nara_api 1 'Isolated fixture source'"]
+
+  airflow-api-server:
+    <<: *airflow
+    command: api-server
+
+  airflow-scheduler:
+    <<: *airflow
+    command: scheduler
+    environment:
+      <<: *airflow-env
+      MATE_AIRFLOW_LOCAL_EXECUTOR_START_METHOD: spawn
+
+  airflow-dag-processor:
+    <<: *airflow
+    command: dag-processor
+
+  source-fixture:
+    image: python:3.14-alpine
+    networks: [isolated, backend-egress]
+    environment:
+      MATE_E2E_NARA_PRIMARY_KEY: ${MATE_E2E_NARA_PRIMARY_KEY:?explicit primary source key required}
+      MATE_E2E_ALLOWED_NOTICE_KEYS: ${MATE_E2E_ALLOWED_NOTICE_KEYS:?explicit notice scope required}
+    read_only: true
+    command: ["python", "-B", "/fixture/source_server.py"]
+    volumes: ["./source_server.py:/fixture/source_server.py:ro"]
+
+  backend-gateway:
+    image: python:3.14-alpine
+    networks: [isolated, backend-egress]
+    read_only: true
+    command: ["python", "-B", "/fixture/backend_gateway.py"]
+    volumes: ["./backend_gateway.py:/fixture/backend_gateway.py:ro"]
+    extra_hosts: ["host.docker.internal:host-gateway"]
+    ports: ["127.0.0.1:18181:8081", "127.0.0.1:18182:8082"]
+
+networks:
+  isolated:
+    internal: true
+  backend-egress: {}
+
+volumes:
+  e2e-airflow-db: {}
+  e2e-airflow-logs: {}

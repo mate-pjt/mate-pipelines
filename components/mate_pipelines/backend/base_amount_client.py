@@ -11,6 +11,7 @@ from mate_pipelines.backend.client import (
     complete_collection_operation,
 )
 from mate_pipelines.remote_errors import RemoteErrorType
+from mate_pipelines.backend.range_ownership import range_owner_body
 
 
 BASE_AMOUNT_TARGET_TYPES = {"BASE_AMOUNT", "A_VALUE"}
@@ -779,13 +780,14 @@ def report_base_amount_automatic_collection_failure(
     bid_notice_id: int,
     business_type: str,
     target_type: str,
-    next_check_at: str,
+    next_check_at: str | None,
     error_code: str,
     error_message: str,
     timeout_seconds: int = 10,
     auth_token: str | None = None,
+    range_ownership: dict | None = None,
 ) -> dict[str, object]:
-    """최종 Nara 실패를 같은 업무의 자동 snapshot target에 귀속한다."""
+    """최종 원천 실패를 snapshot에 귀속한다. INITIAL은 owner와 null 예약을, 기존 재확인은 실제 예약을 요구한다."""
 
     _validate_safe_failure(
         request_key=request_key,
@@ -796,7 +798,11 @@ def report_base_amount_automatic_collection_failure(
         error_code=error_code,
         error_message=error_message,
     )
-    if not next_check_at.strip():
+    owner = range_owner_body(range_ownership)
+    if owner:
+        if next_check_at is not None:
+            raise ValueError("Initial target next_check_at must be null")
+    elif type(next_check_at) is not str or not next_check_at.strip():
         raise ValueError("next_check_at must be a non-empty string")
 
     response_payload = _request_backend_json(
@@ -813,6 +819,7 @@ def report_base_amount_automatic_collection_failure(
             "nextCheckAt": next_check_at,
             "errorCode": error_code,
             "errorMessage": error_message,
+            **owner,
         },
         headers=_build_json_headers(auth_token),
     )

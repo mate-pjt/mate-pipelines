@@ -33,6 +33,7 @@ EXPECTED_POOLED_TASKS = {
     },
     "nara_bid_backfill_sync": {
         "collect_bid_notice_page",
+        "execute_bound_attempt",
     },
     "nara_bid_notice_enrichment_sync": {
         *{

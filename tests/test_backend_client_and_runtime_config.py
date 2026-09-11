@@ -1,4 +1,5 @@
 import os
+import json
 import unittest
 from unittest.mock import Mock, patch
 
@@ -8,6 +9,7 @@ from mate_pipelines.backend.client import (
     BackendCollectionRunError,
     BackendIngestionError,
     BackendTargetFetchError,
+    _request_backend_json,
     build_source_payload_request,
     complete_collection_operation,
     create_collection_run,
@@ -61,6 +63,154 @@ class FakeResponse:
         if self.json_error is not None:
             raise self.json_error
         return self.payload
+
+
+class BoundedBackendResponseTests(unittest.TestCase):
+    def test_expected_success_status_before_parse(self):
+        for status in (200, 201, 204, 503):
+            response = self.response([b"{}"], status=status)
+            request = Mock(return_value=response)
+            args = dict(timeout_seconds=7, max_response_bytes=10, expected_success_status=200)
+            if status == 200:
+                self.assertEqual(_request_backend_json(request, "https://fixture.invalid", BackendCollectionRunError, **args), {})
+            else:
+                with self.assertRaises(BackendCollectionRunError) as error:
+                    _request_backend_json(request, "https://fixture.invalid", BackendCollectionRunError, **args)
+                self.assertEqual(error.exception.retryable, status == 503)
+                response.iter_content.assert_not_called()
+            response.close.assert_called_once_with()
+
+    def test_expected_success_status_configuration(self):
+        for expected, bound in ((True, 10), ("200", 10), (199, 10), (300, 10), (200, None)):
+            request = Mock()
+            with self.assertRaises(ValueError):
+                _request_backend_json(request, "https://fixture.invalid", BackendCollectionRunError,
+                                      timeout_seconds=7, max_response_bytes=bound, expected_success_status=expected)
+            request.assert_not_called()
+
+    def response(self, chunks, status=200):
+        response = Mock(status_code=status)
+        response.iter_content.return_value = iter(chunks)
+        response.headers = {"Content-Length": "1", "Content-Encoding": "gzip"}
+        return response
+
+    def call(self, response, limit=8 * 1024 * 1024):
+        request = Mock(return_value=response)
+        result = _request_backend_json(request, "https://fixture.invalid/progress", BackendCollectionRunError,
+                                       timeout_seconds=7, max_response_bytes=limit,
+                                       headers={"Authorization": "Bearer fixture"})
+        request.assert_called_once_with("https://fixture.invalid/progress", timeout=7, stream=True,
+                                        headers={"Authorization": "Bearer fixture"})
+        return result
+
+    def test_exact_eight_mib_and_chunk_boundaries(self):
+        limit = 8 * 1024 * 1024
+        body = b'{"v":"' + b'x' * (limit - 8) + b'"}'
+        self.assertEqual(len(body), limit)
+        response = self.response([b"", *[body[i:i + 65536] for i in range(0, len(body), 65536)], b""])
+        self.assertEqual(len(self.call(response)["v"]), limit - 8)
+        response.close.assert_called_once_with()
+        response.json.assert_not_called()
+        response.iter_content.assert_called_once_with(chunk_size=65536)
+
+    def test_excess_rejected_before_parsing(self):
+        limit = 8 * 1024 * 1024
+        for chunks in ([b"x" * (limit + 1)], [b"x" * limit, b"", b"x"]):
+            response = self.response(chunks)
+            with patch("mate_pipelines.backend.client.json.loads") as loads:
+                with self.assertRaises(BackendCollectionRunError) as error:
+                    self.call(response)
+                loads.assert_not_called()
+            self.assertEqual(error.exception.error_type, RemoteErrorType.CONTRACT_ERROR)
+            self.assertFalse(error.exception.retryable)
+            response.close.assert_called_once_with()
+            response.json.assert_not_called()
+
+    def test_untrusted_content_length_ignored(self):
+        response = self.response([b"{", b"", b"}"])
+        response.headers["Content-Length"] = "999999999999999999999"
+        self.assertEqual(self.call(response, 2), {})
+        response.close.assert_called_once_with()
+
+    def test_bad_json_and_non_object_close(self):
+        for body in (b"invalid secret body", b"[]", b"null", b"\xff"):
+            response = self.response([body])
+            with self.subTest(body=body), self.assertRaises(BackendCollectionRunError) as error:
+                self.call(response)
+            self.assertFalse(error.exception.retryable)
+            self.assertEqual(error.exception.error_type, RemoteErrorType.CONTRACT_ERROR)
+            self.assertNotIn("secret", str(error.exception))
+            response.close.assert_called_once_with()
+
+    def test_http_error_does_not_read_body_and_closes(self):
+        response = self.response([b"secret"], status=503)
+        with self.assertRaises(BackendCollectionRunError) as error:
+            self.call(response)
+        self.assertTrue(error.exception.retryable)
+        self.assertEqual(error.exception.http_status, 503)
+        response.iter_content.assert_not_called()
+        response.json.assert_not_called()
+        response.close.assert_called_once_with()
+
+    def test_deep_json_is_safe_contract_error_and_closes(self):
+        body = b'{"data":' + b'[' * 10000 + b'0' + b']' * 10000 + b'}'
+        response = self.response([body])
+        # 실제 Airflow Python 3.13 parser에서 한계 초과임을 먼저 확인하며 parser를 mock하지 않는다.
+        with self.assertRaises(RecursionError):
+            json.loads(body)
+        with self.assertRaises(BackendCollectionRunError) as error:
+            self.call(response)
+        self.assertEqual(error.exception.error_type, RemoteErrorType.CONTRACT_ERROR)
+        self.assertFalse(error.exception.retryable)
+        self.assertEqual(str(error.exception), "Mate Backend response is not valid JSON")
+        response.close.assert_called_once_with()
+        response.json.assert_not_called()
+
+    def test_stream_network_errors_are_safe_and_close(self):
+        cases = [(requests.Timeout, RemoteErrorType.TIMEOUT),
+                 (requests.ConnectionError, RemoteErrorType.CONNECTION_ERROR),
+                 (requests.RequestException, RemoteErrorType.UNKNOWN_REMOTE_ERROR)]
+        for exception, category in cases:
+            def chunks():
+                yield b"{"
+                raise exception("secret token https://private.invalid")
+            response = self.response([])
+            response.iter_content.return_value = chunks()
+            with self.subTest(exception=exception), self.assertRaises(BackendCollectionRunError) as error:
+                self.call(response)
+            self.assertEqual(error.exception.error_type, category)
+            self.assertTrue(error.exception.retryable)
+            self.assertNotIn("secret", str(error.exception))
+            self.assertNotIn("private", str(error.exception))
+            response.close.assert_called_once_with()
+
+    def test_request_network_error_safe_without_response(self):
+        request = Mock(side_effect=requests.Timeout("secret"))
+        with self.assertRaises(BackendCollectionRunError) as error:
+            _request_backend_json(request, "https://fixture.invalid", BackendCollectionRunError,
+                                  timeout_seconds=7, max_response_bytes=1)
+        self.assertEqual(error.exception.error_type, RemoteErrorType.TIMEOUT)
+        self.assertNotIn("secret", str(error.exception))
+        self.assertEqual(request.call_count, 1)
+
+    def test_bad_limit_fails_before_request(self):
+        for value in (True, False, 0, -1, 8388609, "1", 1.0):
+            request = Mock()
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                _request_backend_json(request, "https://fixture.invalid", BackendCollectionRunError,
+                                      timeout_seconds=7, max_response_bytes=value)
+            request.assert_not_called()
+
+    def test_legacy_none_preserves_request_and_json_path(self):
+        response = Mock(status_code=200)
+        response.json.return_value = {"legacy": True}
+        request = Mock(return_value=response)
+        self.assertEqual(_request_backend_json(request, "https://fixture.invalid", BackendCollectionRunError,
+                                              timeout_seconds=7, max_response_bytes=None), {"legacy": True})
+        request.assert_called_once_with("https://fixture.invalid", timeout=7)
+        response.json.assert_called_once_with()
+        response.iter_content.assert_not_called()
+        response.close.assert_not_called()
 
 
 class BackendClientTests(unittest.TestCase):

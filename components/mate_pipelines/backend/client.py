@@ -1,3 +1,5 @@
+import json
+
 import requests
 
 from mate_pipelines.remote_errors import (
@@ -80,8 +82,23 @@ def _request_backend_json(
     error_class: type[BackendRemoteError],
     *,
     timeout_seconds: int,
+    max_response_bytes: int | None = None,
+    expected_success_status: int | None = None,
     **request_kwargs,
 ) -> dict[str, object]:
+    """기존 호출은 유지하며 제한을 지정한 응답만 파싱 전 크기를 검산한다."""
+    if expected_success_status is not None:
+        if type(expected_success_status) is not int or not 200 <= expected_success_status <= 299:
+            raise ValueError("expected_success_status must be an integer in 200..299")
+        if max_response_bytes is None:
+            raise ValueError("expected_success_status requires max_response_bytes")
+    if max_response_bytes is not None:
+        if type(max_response_bytes) is not int or not 1 <= max_response_bytes <= 8 * 1024 * 1024:
+            raise ValueError("max_response_bytes must be an integer in 1..8388608")
+        return _request_bounded_backend_json(
+            request_method, endpoint_url, error_class, timeout_seconds=timeout_seconds,
+            max_response_bytes=max_response_bytes, expected_success_status=expected_success_status, **request_kwargs,
+        )
     try:
         response = request_method(
             endpoint_url,
@@ -142,6 +159,64 @@ def _request_backend_json(
         )
 
     return response_payload
+
+
+def _request_bounded_backend_json(
+    request_method, endpoint_url: str, error_class: type[BackendRemoteError], *,
+    timeout_seconds: int, max_response_bytes: int, expected_success_status: int | None = None, **request_kwargs,
+) -> dict[str, object]:
+    """압축 해제된 본문을 유한하게 읽고 모든 종료 경로에서 응답을 닫는다.
+
+    Content-Length는 실제 JSON 크기의 근거로 사용하지 않는다. stream 중 네트워크
+    오류도 안전한 기존 오류로 변환하며 원문·URL·예외 메시지를 노출하지 않는다.
+    timeout은 기존 요청 설정이며 전체 실행 deadline이나 자동 재시도를 제공하지 않는다.
+    """
+    response = None
+    try:
+        try:
+            response = request_method(
+                endpoint_url, timeout=timeout_seconds, **{**request_kwargs, "stream": True},
+            )
+            status_code = response.status_code
+            if type(status_code) is not int:
+                raise error_class("Mate Backend HTTP status must be an integer")
+            if not 200 <= status_code <= 299:
+                error_type, retryable = classify_http_status(status_code)
+                raise error_class(
+                    f"Mate Backend HTTP request failed status={status_code}",
+                    error_type=error_type, retryable=retryable, http_status=status_code,
+                )
+            if expected_success_status is not None and status_code != expected_success_status:
+                raise error_class("Mate Backend success HTTP status is unexpected", http_status=status_code)
+            body = bytearray()
+            for chunk in response.iter_content(chunk_size=64 * 1024):
+                if not chunk:
+                    continue
+                if len(chunk) > max_response_bytes - len(body):
+                    raise error_class("Mate Backend response exceeds byte limit", http_status=status_code)
+                body.extend(chunk)
+            try:
+                response_payload = json.loads(body)
+            except (ValueError, RecursionError):
+                raise error_class("Mate Backend response is not valid JSON", http_status=status_code) from None
+            if not isinstance(response_payload, dict):
+                raise error_class("Mate Backend response is not a JSON object", http_status=status_code)
+            return response_payload
+        finally:
+            if response is not None:
+                response.close()
+    except requests.Timeout:
+        raise error_class(
+            "Mate Backend request timed out", error_type=RemoteErrorType.TIMEOUT, retryable=True,
+        ) from None
+    except requests.ConnectionError:
+        raise error_class(
+            "Mate Backend connection failed", error_type=RemoteErrorType.CONNECTION_ERROR, retryable=True,
+        ) from None
+    except requests.RequestException:
+        raise error_class(
+            "Mate Backend request failed", error_type=RemoteErrorType.UNKNOWN_REMOTE_ERROR, retryable=True,
+        ) from None
 
 
 def build_source_payload_request(
@@ -323,8 +398,9 @@ def create_collection_run(
     operations: list[str],
     timeout_seconds: int = 10,
     auth_token: str | None = None,
+    coverage: dict[str, object] | None = None,
 ) -> dict[str, object]:
-    # 같은 collectionRunKey로 retry되면 backend가 기존 run을 반환해야 한다.
+    """같은 키로 실행을 멱등 생성하며 신규 호출자가 지정한 경우에만 완료 증거 계획을 보낸다."""
     request_payload = {
         "collectionRunKey": collection_run_key,
         "collectionMode": collection_mode,
@@ -332,6 +408,8 @@ def create_collection_run(
         "windowEnd": window_end,
         "operations": operations,
     }
+    if coverage is not None:
+        request_payload["coverage"] = coverage
 
     response_payload = _request_backend_json(
         requests.post,
@@ -578,7 +656,12 @@ def _validate_collection_operation_readiness(
     operation: str,
     *,
     require_target_summary: bool = False,
+    allow_empty_initial_summary: bool = False,
 ) -> dict[str, object]:
+    """기존 readiness를 검산하며 BASE INITIAL의 명시 0건 summary만 호출자 opt-in으로 허용한다."""
+    if type(allow_empty_initial_summary) is not bool or (allow_empty_initial_summary and operation != "BASE_AMOUNT"):
+        raise BackendCollectionRunError("Backend empty initial summary option is invalid",
+            error_type=RemoteErrorType.CONTRACT_ERROR, retryable=False)
     response_collection_run_id = _required_non_negative_int(
         response_payload,
         "collectionRunId",
@@ -657,7 +740,7 @@ def _validate_collection_operation_readiness(
             "missingTargetCount",
         )
     }
-    if validated_summary["selectedTargetCount"] < 1:
+    if validated_summary["selectedTargetCount"] < 1 and not allow_empty_initial_summary:
         raise BackendCollectionRunError(
             "Backend automatic readiness selectedTargetCount must be positive",
             error_type=RemoteErrorType.CONTRACT_ERROR,

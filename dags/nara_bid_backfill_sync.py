@@ -1,4 +1,5 @@
 import pendulum
+from datetime import timedelta
 
 from airflow.sdk import DAG, get_current_context, task
 from mate_pipelines.backend.client import post_source_payload_to_backend
@@ -32,11 +33,11 @@ DEFAULT_ARGS = {
 
 # 이 DAG는 과거/전체 데이터를 채우기 위한 수동 실행용 DAG다.
 # 예를 들어 2024-01-01부터 오늘까지의 공고 원본을 하루 단위로 다시 수집할 때 사용한다.
-# 현재 최소 구현은 한 번의 수동 실행에서 첫 번째 하루 window의 page 1만 수집한다.
-# 이후 pagination과 dynamic task mapping을 붙이면 여러 날짜/page를 같은 흐름으로 확장할 수 있다.
+# 기존 수동 경로는 첫 번째 하루 window의 page 1만 수집한다.
+# 명시적인 bound 경로만 서버에 고정된 계획과 시도 소유권으로 전체 페이지를 진행한다.
 with DAG(
     dag_id="nara_bid_backfill_sync",
-    description="Collect one manual backfill page from Nara bid notice API and send it to mate-backend.",
+    description="Collect a legacy manual page or an explicitly enabled server-bound range attempt.",
     start_date=pendulum.datetime(2026, 1, 1, tz=KST),
     schedule=None,
     catchup=False,
@@ -49,6 +50,33 @@ with DAG(
     },
     tags=["mate", "nara", "bid-notice", "backfill"],
 ) as dag:
+    @task.branch(task_id="select_backfill_execution", retries=0)
+    def select_backfill_execution() -> str:
+        """예약된 실행은 정확한 세 ID와 opt-in을 요구하고 기존 수동 입력은 legacy로 보낸다."""
+        from mate_pipelines.backfill.bound_bootstrap import bound_identity
+        from mate_pipelines.backfill.bound_contract import require
+
+        context = get_current_context()
+        run = context["dag_run"]
+        identity = bound_identity(run.conf or {}, run.run_id)
+        if identity is None:
+            return "build_backfill_window_plan"
+        require(get_env("NARA_RANGE_BACKFILL_ENABLED", "false") == "true")
+        return "execute_bound_attempt"
+
+    @task(task_id="execute_bound_attempt", **build_nara_http_task_kwargs(
+        retries=0, execution_timeout=timedelta(seconds=1830)))
+    def execute_bound_attempt_task() -> dict:
+        """동일 서버 시도만 실행하고 원문·비밀값 대신 작은 종료 사실만 XCom에 남긴다."""
+        from mate_pipelines.backfill.bound_execution import execute_bound_attempt
+        from mate_pipelines.backfill.bound_runtime_config import load_bound_runtime
+
+        context = get_current_context()
+        run = context["dag_run"]
+        runtime = load_bound_runtime()
+        return execute_bound_attempt(conf=run.conf or {}, dag_run_id=run.run_id, runtime=runtime,
+            enabled=get_env("NARA_RANGE_BACKFILL_ENABLED", "false") == "true")
+
     @task(task_id="build_backfill_window_plan")
     def build_backfill_window_plan() -> dict[str, object]:
         # Airflow UI에서 수동 실행할 때 입력한 params를 읽는다.
@@ -123,7 +151,10 @@ with DAG(
             auth_token=get_optional_env("MATE_BACKEND_INGESTION_TOKEN"),
         )
 
+    execution_branch = select_backfill_execution()
+    bound_execution = execute_bound_attempt_task()
     backfill_window_plan = build_backfill_window_plan()
+    execution_branch >> [bound_execution, backfill_window_plan]
     backfill_window = select_backfill_window(backfill_window_plan)
     source_payload = collect_bid_notice_page(backfill_window)
     post_source_payload(source_payload)

@@ -16,6 +16,7 @@ from mate_pipelines.nara.bid_result_sources import (
     get_bid_result_source_config_by_operation,
 )
 from mate_pipelines.remote_errors import RemoteErrorType
+from mate_pipelines.backend.range_ownership import range_owner_body
 
 
 BID_RESULT_OPERATION = "BID_RESULT"
@@ -235,12 +236,16 @@ def create_bid_result_detail_targets(
     collection_run_id: int,
     timeout_seconds: int,
     auth_token: str | None,
+    range_ownership: dict | None = None,
 ) -> dict[str, object]:
+    """기존 상세 marker를 재사용하며 bound 요청에만 owner 본문을 추가한다."""
+    owner = range_owner_body(range_ownership)
     payload = _request(
         requests.post,
         endpoint_url,
         timeout_seconds=timeout_seconds,
         auth_token=auth_token,
+        **({"json": owner, "max_response_bytes": 8 * 1024 * 1024} if owner else {}),
     )
     _validate_operation_identity(payload, collection_run_id)
     _non_negative_int(payload, "selectedTargetCount")
