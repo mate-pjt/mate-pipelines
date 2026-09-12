@@ -14,6 +14,7 @@ from mate_pipelines.backend.client import (
     post_source_payload_to_backend,
 )
 from mate_pipelines.remote_errors import RemoteErrorType
+from mate_pipelines.backend.range_ownership import range_owner_body
 
 
 PURCHASE_ITEM_OPERATION = "PURCHASE_ITEM"
@@ -91,13 +92,17 @@ def create_purchase_item_target_snapshot(
     collection_run_id: int,
     timeout_seconds: int = 10,
     auth_token: str | None = None,
+    range_ownership: dict | None = None,
 ) -> dict[str, object]:
+    """기존 snapshot을 생성하며 bound 호출만 검산된 owner 본문을 추가한다."""
+    owner = range_owner_body(range_ownership)
     response = _request_backend_json(
         requests.post,
         endpoint_url,
         BackendPurchaseItemError,
         timeout_seconds=timeout_seconds,
         headers=_build_json_headers(auth_token),
+        **({"json": owner, "max_response_bytes": 8 * 1024 * 1024} if owner else {}),
     )
     payload = _unwrap_backend_response(response, BackendPurchaseItemError)
     _validate_identity(payload, collection_run_id=collection_run_id)
@@ -332,7 +337,12 @@ def report_purchase_item_collection_failure(
     manual_processing_token: str | None = None,
     timeout_seconds: int = 10,
     auth_token: str | None = None,
+    range_ownership: dict | None = None,
 ) -> dict[str, object]:
+    """원천 실패를 기존 target에 기록하며 manual과 range owner를 혼합하지 않는다."""
+    owner = range_owner_body(range_ownership)
+    if owner and manual_collection_request_id is not None:
+        raise ValueError("Manual and range ownership cannot be combined")
     if collection_run_id < 1 or isinstance(collection_run_id, bool):
         raise ValueError("collection_run_id must be a positive integer")
     if collection_target_id < 1 or isinstance(collection_target_id, bool):
@@ -360,6 +370,7 @@ def report_purchase_item_collection_failure(
             raise ValueError("manual_processing_token must be a UUID") from None
 
     request_body: dict[str, object] = {
+        **owner,
         "collectionRunId": collection_run_id,
         "collectionTargetId": collection_target_id,
         "directRequestKey": direct_request_key,

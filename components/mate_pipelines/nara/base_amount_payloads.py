@@ -394,9 +394,9 @@ def collect_automatic_base_amount_source_payload(
     request_key: str,
     collection_run_id: int,
     bid_notice_id: int,
-    next_check_at: str,
+    next_check_at: str | None,
 ) -> dict[str, object]:
-    """검증된 자동 snapshot target의 원문 ingest envelope를 만든다."""
+    """검산된 snapshot target의 원문을 만든다. 자동 재확인은 예약 시각, owner-fenced INITIAL은 명시 None을 보존한다."""
 
     config, source_operation = validate_base_amount_target_type(
         business_type,
