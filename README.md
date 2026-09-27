@@ -30,6 +30,10 @@ Airflow는 면접과 실제 운영을 위한 학습 대상이기도 하다. Airf
 
 ## 로컬 Airflow
 
+운영용 이미지 패키징과 기동 설정은 [docs/deployment.md](docs/deployment.md)를 참고한다.
+운영 이미지는 DAG·components·config·plugins를 같은 revision으로 포함하며, 아래 개발 Compose와 분리한다.
+운영 대상은 prod Backend뿐이고, 이미지 검증이 실제 수집이나 VM 배포를 활성화하지 않는다.
+
 로컬 Airflow는 Docker Compose로 실행한다. 이 구성은 로컬 학습과 개발용이며 운영용 구성이 아니다.
 
 로컬 stack은 다음 서비스로 구성된다.
