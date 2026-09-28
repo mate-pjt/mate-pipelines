@@ -110,11 +110,12 @@ class ComponentPackageLoadingTests(unittest.TestCase):
             Loader=yaml.BaseLoader,
         )
         for event in ("pull_request", "push"):
-            self.assertIn("components/**", ci["on"][event]["paths"])
+            # 모든 PR/main 변경을 검사하므로 components 및 workflow 자체도 누락되지 않는다.
+            self.assertNotIn("paths", ci["on"][event] or {})
         job = ci["jobs"]["verify"]
-        self.assertIn(SITE_PACKAGES, job["env"]["PYTHONPATH"].split(":"))
-        command = next(step["run"] for step in job["steps"] if "unittest" in step.get("run", ""))
-        self.assertIn('$PYTHONPATH:$PWD/components', command)
+        self.assertIn(SITE_PACKAGES, (PROJECT_ROOT / "Dockerfile").read_text())
+        check = next(step for step in job["steps"] if step["name"] == "Full unittest and DAG QC in immutable image")
+        self.assertEqual(check["run"], "bash ops/ci/verify_image.sh")
 
     def test_fresh_dag_import_and_plugin_scan_do_not_duplicate_project_modules(self):
         result = self._run_fresh_process('''
