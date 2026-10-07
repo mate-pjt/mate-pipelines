@@ -3,7 +3,7 @@ from math import ceil
 import pendulum
 
 from mate_pipelines.nara.client import fetch_industry_master_page
-from mate_pipelines.nara.keys import SOURCE, build_industry_master_request_key
+from mate_pipelines.nara.keys import SOURCE, build_industry_master_request_key, build_industry_sync_page_key
 
 
 INDUSTRY_MASTER_OPERATION = "getIndstrytyBaseLawrgltInfoList"
@@ -103,9 +103,12 @@ def collect_industry_master_source_payload(
     page_no: int,
     num_of_rows: int,
     timeout_seconds: int,
+    sync_run_id: int | None = None,
 ) -> dict[str, object]:
-    # 한 page의 나라장터 업종 원문을 수집하고 backend ingest API body로 감싼다.
-    # Airflow task 내부에서만 호출되어야 하며, DAG import 시점에는 외부 호출을 하지 않는다.
+    """한 페이지 원문을 ingest body로 감싸며 FULL의 엄격 검산은 보존 뒤로 미룬다."""
+    # FULL은 수집 전에 귀속을 검증하되 원문 metadata 검산은 Backend 보존 뒤에 한다.
+    if sync_run_id is not None:
+        build_industry_sync_page_key(sync_run_id, page_no)
     payload_json = fetch_industry_master_page(
         base_url=nara_base_url,
         service_key=service_key,
@@ -113,7 +116,8 @@ def collect_industry_master_source_payload(
         num_of_rows=num_of_rows,
         timeout_seconds=timeout_seconds,
     )
-    validate_industry_master_num_of_rows(payload_json, num_of_rows)
+    if sync_run_id is None:
+        validate_industry_master_num_of_rows(payload_json, num_of_rows)
 
     request_key = build_industry_master_request_key(
         operation=INDUSTRY_MASTER_OPERATION,
@@ -121,6 +125,8 @@ def collect_industry_master_source_payload(
         page_no=page_no,
         num_of_rows=num_of_rows,
     )
+    if sync_run_id is not None:
+        request_key = build_industry_sync_page_key(sync_run_id, page_no)
     request_params = build_industry_master_request_metadata(
         snapshot_date=snapshot_date,
         page_no=page_no,
@@ -128,6 +134,7 @@ def collect_industry_master_source_payload(
     )
 
     return {
+        **({"syncRunId": sync_run_id, "pageNo": page_no} if sync_run_id is not None else {}),
         "source": SOURCE,
         "operation": INDUSTRY_MASTER_OPERATION,
         "requestKey": request_key,
@@ -135,3 +142,45 @@ def collect_industry_master_source_payload(
         "payloadJson": payload_json,
         "fetchedAt": pendulum.now(KST).to_iso8601_string(),
     }
+
+
+def _metadata_integer(value, minimum=0):
+    """원천의 정수 또는 십진 문자열 metadata만 허용하고 빈 값을 0으로 바꾸지 않는다."""
+    if isinstance(value, str) and value.isascii() and value.isdecimal():
+        value = int(value)
+    if type(value) is not int or value < minimum:
+        raise IndustryMasterPayloadError("Industry page metadata is invalid")
+    return value
+
+
+def validate_full_industry_page(source_payload, sync_run_id, page_no, num_of_rows, expected_total=None):
+    """접수된 원문의 페이지·크기·총수·실제 item 수를 FULL 조건과 대조한다."""
+    def check(condition):
+        # 원문 값은 예외 메시지로 복사하지 않는다.
+        if not condition:
+            raise IndustryMasterPayloadError("Industry page metadata is invalid")
+
+    payload = source_payload.get("payloadJson")
+    check(isinstance(payload, dict))
+    body = _get_industry_master_response_body(payload)
+    params = source_payload.get("requestParams")
+    check(isinstance(params, dict) and set(params) == {"pageNo", "numOfRows", "type", "snapshotDate"})
+    check(source_payload.get("syncRunId") == sync_run_id and source_payload.get("pageNo") == page_no)
+    check(_metadata_integer(params.get("pageNo"), 1) == page_no and params.get("type") == "json")
+    check(_metadata_integer(params.get("numOfRows"), 1) == num_of_rows)
+    check(_metadata_integer(body.get("pageNo"), 1) == page_no)
+    check(_metadata_integer(body.get("numOfRows"), 1) == num_of_rows)
+    total = _metadata_integer(body.get("totalCount"))
+    check(expected_total is None or total == expected_total)
+    pages = max(1, (total + num_of_rows - 1) // num_of_rows)
+    check(1 <= page_no <= pages)
+    check("items" in body)
+    items = body["items"]
+    # Backend parser도 수용하는 명시 배열만 빈 페이지 증거다. 누락/null/문자열은 거절한다.
+    if isinstance(items, dict) and set(items) == {"item"}:
+        items = items["item"]
+        if isinstance(items, dict):
+            items = [items]
+    check(isinstance(items, list) and all(isinstance(item, dict) for item in items))
+    check(len(items) == min(num_of_rows, max(0, total - (page_no - 1) * num_of_rows)))
+    return {"totalCount": total, "numOfRows": num_of_rows, "expectedPageCount": pages}

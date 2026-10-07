@@ -165,3 +165,23 @@ class RequestKeyTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class IndustrySyncKeyTests(unittest.TestCase):
+    def test_actual_identity_is_stable_unambiguous_and_bounded(self):
+        from mate_pipelines.nara.keys import build_industry_producer_run_key as key
+        self.assertEqual(key("dag", "manual__2026-10-07T01"), key("dag", "manual__2026-10-07T01"))
+        self.assertNotEqual(key("dag", "manual__2026-10-07T01"), key("dag", "manual__2026-10-07T02"))
+        self.assertNotEqual(key("a:b", "c"), key("a", "b:c"))
+        self.assertLessEqual(len(key("업종" * 500, "run" * 500)), 200)
+        for bad in (None, "", " ", 1):
+            with self.assertRaises(ValueError):
+                key("dag", bad)
+
+    def test_page_key_is_run_scoped(self):
+        from mate_pipelines.nara.keys import build_industry_sync_page_key as key
+        self.assertEqual(key(12, 1), "NARA:getIndstrytyBaseLawrgltInfoList:syncRunId=12:page=1")
+        self.assertNotEqual(key(12, 1), key(13, 1))
+        for bad in (True, 0, -1, "1"):
+            with self.assertRaises(ValueError):
+                key(bad, 1)

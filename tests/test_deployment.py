@@ -141,12 +141,14 @@ class RuntimePackagingTests(unittest.TestCase):
         self.assertEqual(rules[0], "**")
         expected = {"Dockerfile", ".dockerignore", "docker-compose.yaml", ".github/workflows/ci.yml",
                     ".env.example", ".gitattributes", "README.md", "implementation_plan.md", "docs/nara-local-runbook.md",
-                    "tests/fixtures/range_e2e/docker-compose.yaml"}
+                    "tests/fixtures/range_e2e/docker-compose.yaml", "tests/fixtures/mat262-wire-contract.json"}
         for directory in ("dags", "components", "config", "plugins", "tests", "ops/runtime"):
             expected.update(path.relative_to(ROOT).as_posix() for path in (ROOT / directory).rglob("*")
                             if path.is_file() and (path.suffix == ".py" or path.name == ".gitkeep"))
         self.assertEqual(set(rules[1:]), {"!" + name for name in expected})
         self.assertEqual(len(rules), len(expected) + 1)
+        self.assertIn("!components/mate_pipelines/backend/industry_master_client.py", rules)
+        self.assertIn("!tests/fixtures/industry_master_completion_runtime_dag.py", rules)
         for rule in rules[1:]:
             self.assertNotRegex(rule, r"[*?\[\]]")
             self.assertFalse(rule.endswith("/"))

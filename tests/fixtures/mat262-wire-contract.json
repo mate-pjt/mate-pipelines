@@ -1,0 +1,764 @@
+{
+  "schemaVersion": 1,
+  "backendBaseCommit": "e9f2d94918a9c1cbcdba64c89941e5023284463c",
+  "verificationTest": "IndustryMasterSyncWireContractTest.actualHttpSerializationMatchesSharedFixture",
+  "syntheticDataOnly": true,
+  "cases": [
+    {
+      "id": "register",
+      "kind": "register",
+      "method": "POST",
+      "path": "/internal/v1/nara/industry-master/sync-runs",
+      "auth": "internal",
+      "requestJson": {
+        "producerRunKey": "synthetic-mat262-actual-http",
+        "scope": "FULL",
+        "firstPageNo": 1,
+        "numOfRows": 1,
+        "source": "NARA",
+        "operation": "getIndstrytyBaseLawrgltInfoList",
+        "requestParams": {
+          "type": "json"
+        }
+      },
+      "response": {
+        "httpStatus": 200,
+        "envelope": {
+          "isSuccess": true,
+          "data": {
+            "syncRunId": 1,
+            "producerRunKey": "synthetic-mat262-actual-http",
+            "previousAppliedRunId": null
+          }
+        }
+      }
+    },
+    {
+      "id": "initial_get",
+      "kind": "run",
+      "method": "GET",
+      "path": "/internal/v1/nara/industry-master/sync-runs/1",
+      "auth": "internal",
+      "requestJson": null,
+      "response": {
+        "httpStatus": 200,
+        "envelope": {
+          "isSuccess": true,
+          "data": {
+            "syncRunId": 1,
+            "producerRunKey": "synthetic-mat262-actual-http",
+            "runRevision": 0,
+            "runStatus": "INCOMPLETE",
+            "relationPublicationStatus": "WAITING_FOR_RUN",
+            "totalCount": null,
+            "expectedPageCount": null,
+            "sourcePayloadCount": 0,
+            "missingPageCount": null,
+            "pendingPayloadCount": 0,
+            "processedPayloadCount": 0,
+            "partiallyProcessedPayloadCount": 0,
+            "failedPayloadCount": 0,
+            "finalUnresolvedItemCount": null,
+            "finalDeferredRelationItemCount": null,
+            "resolvedNameCount": null,
+            "addedRelationCount": null,
+            "updatedRelationCount": null,
+            "deactivatedRelationCount": null
+          }
+        }
+      }
+    },
+    {
+      "id": "page1_ingest",
+      "kind": "ingest",
+      "method": "POST",
+      "path": "/internal/v1/nara/industry-master/source-payloads/ingest",
+      "auth": "internal",
+      "requestJson": {
+        "source": "NARA",
+        "operation": "getIndstrytyBaseLawrgltInfoList",
+        "requestKey": "NARA:getIndstrytyBaseLawrgltInfoList:syncRunId=1:page=1",
+        "requestParams": {
+          "pageNo": 1,
+          "numOfRows": 1,
+          "type": "json",
+          "snapshotDate": "2030-01-01"
+        },
+        "payloadJson": {
+          "response": {
+            "header": {
+              "resultCode": "00",
+              "resultMsg": "SYNTHETIC_PRIVATE_WIRE_RAW"
+            },
+            "body": {
+              "pageNo": 1,
+              "numOfRows": 1,
+              "totalCount": 2,
+              "items": [
+                {
+                  "indstrytyCd": "WIREA",
+                  "indstrytyNm": "A",
+                  "inclsnLcns": "[1^WIREA^A^WIREB^]"
+                }
+              ]
+            }
+          }
+        },
+        "fetchedAt": "2030-01-01T00:00:00Z",
+        "syncRunId": 1,
+        "pageNo": 1
+      },
+      "response": {
+        "httpStatus": 200,
+        "envelope": {
+          "isSuccess": true,
+          "data": {
+            "sourcePayloadId": 1,
+            "requestKey": "NARA:getIndstrytyBaseLawrgltInfoList:syncRunId=1:page=1",
+            "status": "RECEIVED",
+            "receivedItemCount": 1,
+            "processedItemCount": 0,
+            "failedItemCount": 0,
+            "insertedCount": 0,
+            "updatedCount": 0,
+            "skippedCount": 0,
+            "duplicate": false,
+            "processingJobId": 1,
+            "syncRunId": 1,
+            "pageNo": 1,
+            "relationPublicationStatus": "WAITING_FOR_RUN"
+          }
+        }
+      }
+    },
+    {
+      "id": "processing_get",
+      "kind": "run",
+      "method": "GET",
+      "path": "/internal/v1/nara/industry-master/sync-runs/1",
+      "auth": "internal",
+      "requestJson": null,
+      "response": {
+        "httpStatus": 200,
+        "envelope": {
+          "isSuccess": true,
+          "data": {
+            "syncRunId": 1,
+            "producerRunKey": "synthetic-mat262-actual-http",
+            "runRevision": 6,
+            "runStatus": "INCOMPLETE",
+            "relationPublicationStatus": "WAITING_FOR_RUN",
+            "totalCount": 2,
+            "expectedPageCount": 2,
+            "sourcePayloadCount": 1,
+            "missingPageCount": 1,
+            "pendingPayloadCount": 1,
+            "processedPayloadCount": 0,
+            "partiallyProcessedPayloadCount": 0,
+            "failedPayloadCount": 0,
+            "finalUnresolvedItemCount": null,
+            "finalDeferredRelationItemCount": null,
+            "resolvedNameCount": null,
+            "addedRelationCount": null,
+            "updatedRelationCount": null,
+            "deactivatedRelationCount": null
+          }
+        }
+      }
+    },
+    {
+      "id": "processing_duplicate_ingest",
+      "kind": "ingest",
+      "method": "POST",
+      "path": "/internal/v1/nara/industry-master/source-payloads/ingest",
+      "auth": "internal",
+      "requestJson": {
+        "source": "NARA",
+        "operation": "getIndstrytyBaseLawrgltInfoList",
+        "requestKey": "NARA:getIndstrytyBaseLawrgltInfoList:syncRunId=1:page=1",
+        "requestParams": {
+          "pageNo": 1,
+          "numOfRows": 1,
+          "type": "json",
+          "snapshotDate": "2031-01-01"
+        },
+        "payloadJson": {
+          "response": {
+            "header": {
+              "resultCode": "00",
+              "resultMsg": "SYNTHETIC_PRIVATE_WIRE_RAW"
+            },
+            "body": {
+              "pageNo": 1,
+              "numOfRows": 1,
+              "totalCount": 2,
+              "items": [
+                {
+                  "indstrytyCd": "WIREA",
+                  "indstrytyNm": "A",
+                  "inclsnLcns": "[1^WIREA^A^WIREB^]"
+                }
+              ]
+            }
+          }
+        },
+        "fetchedAt": "2031-01-01T00:00:00Z",
+        "syncRunId": 1,
+        "pageNo": 1
+      },
+      "response": {
+        "httpStatus": 200,
+        "envelope": {
+          "isSuccess": true,
+          "data": {
+            "sourcePayloadId": 1,
+            "requestKey": "NARA:getIndstrytyBaseLawrgltInfoList:syncRunId=1:page=1",
+            "status": "RECEIVED",
+            "receivedItemCount": 1,
+            "processedItemCount": 0,
+            "failedItemCount": 0,
+            "insertedCount": 0,
+            "updatedCount": 0,
+            "skippedCount": 0,
+            "duplicate": true,
+            "processingJobId": 1,
+            "syncRunId": 1,
+            "pageNo": 1,
+            "relationPublicationStatus": "WAITING_FOR_RUN"
+          }
+        }
+      }
+    },
+    {
+      "id": "payload_processing_get",
+      "kind": "payload",
+      "method": "GET",
+      "path": "/internal/v1/nara/industry-master/source-payloads/1",
+      "auth": "internal",
+      "requestJson": null,
+      "response": {
+        "httpStatus": 200,
+        "envelope": {
+          "isSuccess": true,
+          "data": {
+            "sourcePayloadId": 1,
+            "processingJobId": 1,
+            "status": "PROCESSING",
+            "itemCount": 1,
+            "succeededItemCount": 0,
+            "failedItemCount": 0,
+            "resultCountsKnown": false,
+            "savedMasterItemCount": null,
+            "deferredRelationItemCount": null,
+            "insertedMasterCount": null,
+            "updatedMasterCount": null,
+            "skippedDeletedMasterCount": null,
+            "skippedStaleMasterCount": null,
+            "relationPublicationStatus": "WAITING_FOR_RUN"
+          }
+        }
+      }
+    },
+    {
+      "id": "partial_get",
+      "kind": "run",
+      "method": "GET",
+      "path": "/internal/v1/nara/industry-master/sync-runs/1",
+      "auth": "internal",
+      "requestJson": null,
+      "response": {
+        "httpStatus": 200,
+        "envelope": {
+          "isSuccess": true,
+          "data": {
+            "syncRunId": 1,
+            "producerRunKey": "synthetic-mat262-actual-http",
+            "runRevision": 8,
+            "runStatus": "INCOMPLETE",
+            "relationPublicationStatus": "WAITING_FOR_RUN",
+            "totalCount": 2,
+            "expectedPageCount": 2,
+            "sourcePayloadCount": 1,
+            "missingPageCount": 1,
+            "pendingPayloadCount": 0,
+            "processedPayloadCount": 0,
+            "partiallyProcessedPayloadCount": 1,
+            "failedPayloadCount": 0,
+            "finalUnresolvedItemCount": null,
+            "finalDeferredRelationItemCount": null,
+            "resolvedNameCount": null,
+            "addedRelationCount": null,
+            "updatedRelationCount": null,
+            "deactivatedRelationCount": null
+          }
+        }
+      }
+    },
+    {
+      "id": "partial_duplicate_ingest",
+      "kind": "ingest",
+      "method": "POST",
+      "path": "/internal/v1/nara/industry-master/source-payloads/ingest",
+      "auth": "internal",
+      "requestJson": {
+        "source": "NARA",
+        "operation": "getIndstrytyBaseLawrgltInfoList",
+        "requestKey": "NARA:getIndstrytyBaseLawrgltInfoList:syncRunId=1:page=1",
+        "requestParams": {
+          "pageNo": 1,
+          "numOfRows": 1,
+          "type": "json",
+          "snapshotDate": "2030-01-01"
+        },
+        "payloadJson": {
+          "response": {
+            "header": {
+              "resultCode": "00",
+              "resultMsg": "SYNTHETIC_PRIVATE_WIRE_RAW"
+            },
+            "body": {
+              "pageNo": 1,
+              "numOfRows": 1,
+              "totalCount": 2,
+              "items": [
+                {
+                  "indstrytyCd": "WIREA",
+                  "indstrytyNm": "A",
+                  "inclsnLcns": "[1^WIREA^A^WIREB^]"
+                }
+              ]
+            }
+          }
+        },
+        "fetchedAt": "2030-01-01T00:00:00Z",
+        "syncRunId": 1,
+        "pageNo": 1
+      },
+      "response": {
+        "httpStatus": 200,
+        "envelope": {
+          "isSuccess": true,
+          "data": {
+            "sourcePayloadId": 1,
+            "requestKey": "NARA:getIndstrytyBaseLawrgltInfoList:syncRunId=1:page=1",
+            "status": "PARTIALLY_PROCESSED",
+            "receivedItemCount": 1,
+            "processedItemCount": 0,
+            "failedItemCount": 1,
+            "insertedCount": 1,
+            "updatedCount": 0,
+            "skippedCount": 0,
+            "duplicate": true,
+            "processingJobId": 1,
+            "syncRunId": 1,
+            "pageNo": 1,
+            "relationPublicationStatus": "WAITING_FOR_RUN"
+          }
+        }
+      }
+    },
+    {
+      "id": "payload_partial_get",
+      "kind": "payload",
+      "method": "GET",
+      "path": "/internal/v1/nara/industry-master/source-payloads/1",
+      "auth": "internal",
+      "requestJson": null,
+      "response": {
+        "httpStatus": 200,
+        "envelope": {
+          "isSuccess": true,
+          "data": {
+            "sourcePayloadId": 1,
+            "processingJobId": 1,
+            "status": "PARTIALLY_PROCESSED",
+            "itemCount": 1,
+            "succeededItemCount": 0,
+            "failedItemCount": 1,
+            "resultCountsKnown": true,
+            "savedMasterItemCount": 1,
+            "deferredRelationItemCount": 1,
+            "insertedMasterCount": 1,
+            "updatedMasterCount": 0,
+            "skippedDeletedMasterCount": 0,
+            "skippedStaleMasterCount": 0,
+            "relationPublicationStatus": "WAITING_FOR_RUN"
+          }
+        }
+      }
+    },
+    {
+      "id": "page2_ingest",
+      "kind": "ingest",
+      "method": "POST",
+      "path": "/internal/v1/nara/industry-master/source-payloads/ingest",
+      "auth": "internal",
+      "requestJson": {
+        "source": "NARA",
+        "operation": "getIndstrytyBaseLawrgltInfoList",
+        "requestKey": "NARA:getIndstrytyBaseLawrgltInfoList:syncRunId=1:page=2",
+        "requestParams": {
+          "pageNo": 2,
+          "numOfRows": 1,
+          "type": "json",
+          "snapshotDate": "2030-01-01"
+        },
+        "payloadJson": {
+          "response": {
+            "header": {
+              "resultCode": "00",
+              "resultMsg": "SYNTHETIC_PRIVATE_WIRE_RAW"
+            },
+            "body": {
+              "pageNo": 2,
+              "numOfRows": 1,
+              "totalCount": 2,
+              "items": [
+                {
+                  "indstrytyCd": "WIREB",
+                  "indstrytyNm": "B"
+                }
+              ]
+            }
+          }
+        },
+        "fetchedAt": "2030-01-01T00:00:00Z",
+        "syncRunId": 1,
+        "pageNo": 2
+      },
+      "response": {
+        "httpStatus": 200,
+        "envelope": {
+          "isSuccess": true,
+          "data": {
+            "sourcePayloadId": 2,
+            "requestKey": "NARA:getIndstrytyBaseLawrgltInfoList:syncRunId=1:page=2",
+            "status": "RECEIVED",
+            "receivedItemCount": 1,
+            "processedItemCount": 0,
+            "failedItemCount": 0,
+            "insertedCount": 0,
+            "updatedCount": 0,
+            "skippedCount": 0,
+            "duplicate": false,
+            "processingJobId": 2,
+            "syncRunId": 1,
+            "pageNo": 2,
+            "relationPublicationStatus": "WAITING_FOR_RUN"
+          }
+        }
+      }
+    },
+    {
+      "id": "ready_get",
+      "kind": "run",
+      "method": "GET",
+      "path": "/internal/v1/nara/industry-master/sync-runs/1",
+      "auth": "internal",
+      "requestJson": null,
+      "response": {
+        "httpStatus": 200,
+        "envelope": {
+          "isSuccess": true,
+          "data": {
+            "syncRunId": 1,
+            "producerRunKey": "synthetic-mat262-actual-http",
+            "runRevision": 16,
+            "runStatus": "INCOMPLETE",
+            "relationPublicationStatus": "WAITING_FOR_RUN",
+            "totalCount": 2,
+            "expectedPageCount": 2,
+            "sourcePayloadCount": 2,
+            "missingPageCount": 0,
+            "pendingPayloadCount": 0,
+            "processedPayloadCount": 1,
+            "partiallyProcessedPayloadCount": 1,
+            "failedPayloadCount": 0,
+            "finalUnresolvedItemCount": null,
+            "finalDeferredRelationItemCount": null,
+            "resolvedNameCount": null,
+            "addedRelationCount": null,
+            "updatedRelationCount": null,
+            "deactivatedRelationCount": null
+          }
+        }
+      }
+    },
+    {
+      "id": "stale_completion_error",
+      "kind": "error",
+      "method": "POST",
+      "path": "/internal/v1/nara/industry-master/sync-runs/1/completion",
+      "auth": "internal",
+      "requestJson": {
+        "expectedRunRevision": 0
+      },
+      "response": {
+        "httpStatus": 409,
+        "envelope": {
+          "isSuccess": false,
+          "code": "I011",
+          "message": "업종 수집 검산 입력이 변경되었습니다."
+        }
+      }
+    },
+    {
+      "id": "completion",
+      "kind": "completion",
+      "method": "POST",
+      "path": "/internal/v1/nara/industry-master/sync-runs/1/completion",
+      "auth": "internal",
+      "requestJson": {
+        "expectedRunRevision": 16
+      },
+      "response": {
+        "httpStatus": 200,
+        "envelope": {
+          "isSuccess": true,
+          "data": {
+            "syncRunId": 1,
+            "producerRunKey": "synthetic-mat262-actual-http",
+            "runRevision": 16,
+            "runStatus": "APPLIED",
+            "relationPublicationStatus": "COMMITTED",
+            "totalCount": 2,
+            "expectedPageCount": 2,
+            "sourcePayloadCount": 2,
+            "missingPageCount": 0,
+            "pendingPayloadCount": 0,
+            "processedPayloadCount": 1,
+            "partiallyProcessedPayloadCount": 1,
+            "failedPayloadCount": 0,
+            "finalUnresolvedItemCount": 0,
+            "finalDeferredRelationItemCount": 0,
+            "resolvedNameCount": 1,
+            "addedRelationCount": 1,
+            "updatedRelationCount": 0,
+            "deactivatedRelationCount": 0
+          }
+        }
+      }
+    },
+    {
+      "id": "applied_get",
+      "kind": "run",
+      "method": "GET",
+      "path": "/internal/v1/nara/industry-master/sync-runs/1",
+      "auth": "internal",
+      "requestJson": null,
+      "response": {
+        "httpStatus": 200,
+        "envelope": {
+          "isSuccess": true,
+          "data": {
+            "syncRunId": 1,
+            "producerRunKey": "synthetic-mat262-actual-http",
+            "runRevision": 16,
+            "runStatus": "APPLIED",
+            "relationPublicationStatus": "COMMITTED",
+            "totalCount": 2,
+            "expectedPageCount": 2,
+            "sourcePayloadCount": 2,
+            "missingPageCount": 0,
+            "pendingPayloadCount": 0,
+            "processedPayloadCount": 1,
+            "partiallyProcessedPayloadCount": 1,
+            "failedPayloadCount": 0,
+            "finalUnresolvedItemCount": 0,
+            "finalDeferredRelationItemCount": 0,
+            "resolvedNameCount": 1,
+            "addedRelationCount": 1,
+            "updatedRelationCount": 0,
+            "deactivatedRelationCount": 0
+          }
+        }
+      }
+    },
+    {
+      "id": "completion_replay",
+      "kind": "completion",
+      "method": "POST",
+      "path": "/internal/v1/nara/industry-master/sync-runs/1/completion",
+      "auth": "internal",
+      "requestJson": {
+        "expectedRunRevision": 0
+      },
+      "response": {
+        "httpStatus": 200,
+        "envelope": {
+          "isSuccess": true,
+          "data": {
+            "syncRunId": 1,
+            "producerRunKey": "synthetic-mat262-actual-http",
+            "runRevision": 16,
+            "runStatus": "APPLIED",
+            "relationPublicationStatus": "COMMITTED",
+            "totalCount": 2,
+            "expectedPageCount": 2,
+            "sourcePayloadCount": 2,
+            "missingPageCount": 0,
+            "pendingPayloadCount": 0,
+            "processedPayloadCount": 1,
+            "partiallyProcessedPayloadCount": 1,
+            "failedPayloadCount": 0,
+            "finalUnresolvedItemCount": 0,
+            "finalDeferredRelationItemCount": 0,
+            "resolvedNameCount": 1,
+            "addedRelationCount": 1,
+            "updatedRelationCount": 0,
+            "deactivatedRelationCount": 0
+          }
+        }
+      }
+    },
+    {
+      "id": "committed_duplicate_ingest",
+      "kind": "ingest",
+      "method": "POST",
+      "path": "/internal/v1/nara/industry-master/source-payloads/ingest",
+      "auth": "internal",
+      "requestJson": {
+        "source": "NARA",
+        "operation": "getIndstrytyBaseLawrgltInfoList",
+        "requestKey": "NARA:getIndstrytyBaseLawrgltInfoList:syncRunId=1:page=1",
+        "requestParams": {
+          "pageNo": 1,
+          "numOfRows": 1,
+          "type": "json",
+          "snapshotDate": "2031-01-01"
+        },
+        "payloadJson": {
+          "response": {
+            "header": {
+              "resultCode": "00",
+              "resultMsg": "SYNTHETIC_PRIVATE_WIRE_RAW"
+            },
+            "body": {
+              "pageNo": 1,
+              "numOfRows": 1,
+              "totalCount": 2,
+              "items": [
+                {
+                  "indstrytyCd": "WIREA",
+                  "indstrytyNm": "A",
+                  "inclsnLcns": "[1^WIREA^A^WIREB^]"
+                }
+              ]
+            }
+          }
+        },
+        "fetchedAt": "2031-01-01T00:00:00Z",
+        "syncRunId": 1,
+        "pageNo": 1
+      },
+      "response": {
+        "httpStatus": 200,
+        "envelope": {
+          "isSuccess": true,
+          "data": {
+            "sourcePayloadId": 1,
+            "requestKey": "NARA:getIndstrytyBaseLawrgltInfoList:syncRunId=1:page=1",
+            "status": "PARTIALLY_PROCESSED",
+            "receivedItemCount": 1,
+            "processedItemCount": 0,
+            "failedItemCount": 1,
+            "insertedCount": 1,
+            "updatedCount": 0,
+            "skippedCount": 0,
+            "duplicate": true,
+            "processingJobId": 1,
+            "syncRunId": 1,
+            "pageNo": 1,
+            "relationPublicationStatus": "COMMITTED"
+          }
+        }
+      }
+    },
+    {
+      "id": "unknown_completion_field_error",
+      "kind": "error",
+      "method": "POST",
+      "path": "/internal/v1/nara/industry-master/sync-runs/1/completion",
+      "auth": "internal",
+      "requestJson": {
+        "expectedRunRevision": 0,
+        "force": true
+      },
+      "response": {
+        "httpStatus": 400,
+        "envelope": {
+          "isSuccess": false,
+          "code": "I004",
+          "message": "업종 수집 요청 형식이 올바르지 않습니다."
+        }
+      }
+    },
+    {
+      "id": "unauthorized_completion_error",
+      "kind": "error",
+      "method": "POST",
+      "path": "/internal/v1/nara/industry-master/sync-runs/1/completion",
+      "auth": "missing",
+      "requestJson": {
+        "expectedRunRevision": 0
+      },
+      "response": {
+        "httpStatus": 401,
+        "envelope": {
+          "isSuccess": false,
+          "code": "C004",
+          "message": "인증이 필요합니다."
+        }
+      }
+    },
+    {
+      "id": "page_content_conflict_error",
+      "kind": "error",
+      "method": "POST",
+      "path": "/internal/v1/nara/industry-master/source-payloads/ingest",
+      "auth": "internal",
+      "requestJson": {
+        "source": "NARA",
+        "operation": "getIndstrytyBaseLawrgltInfoList",
+        "requestKey": "NARA:getIndstrytyBaseLawrgltInfoList:syncRunId=1:page=1",
+        "requestParams": {
+          "pageNo": 1,
+          "numOfRows": 1,
+          "type": "json",
+          "snapshotDate": "2030-01-01"
+        },
+        "payloadJson": {
+          "response": {
+            "header": {
+              "resultCode": "00",
+              "resultMsg": "SYNTHETIC_PRIVATE_WIRE_RAW"
+            },
+            "body": {
+              "pageNo": 1,
+              "numOfRows": 1,
+              "totalCount": 2,
+              "items": [
+                {
+                  "indstrytyCd": "WIREA",
+                  "indstrytyNm": "DIFFERENT",
+                  "inclsnLcns": "[1^WIREA^A^WIREB^]"
+                }
+              ]
+            }
+          }
+        },
+        "fetchedAt": "2030-01-01T00:00:00Z",
+        "syncRunId": 1,
+        "pageNo": 1
+      },
+      "response": {
+        "httpStatus": 409,
+        "envelope": {
+          "isSuccess": false,
+          "code": "I006",
+          "message": "업종 수집 요청이 기존 근거와 충돌합니다."
+        }
+      }
+    }
+  ]
+}

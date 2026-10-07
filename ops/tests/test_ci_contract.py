@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -22,6 +23,7 @@ WORKFLOW = yaml.load((ROOT / ".github/workflows/ci.yml").read_text(), Loader=yam
 JOBS = WORKFLOW["jobs"]
 GOOD_DIGEST = "sha256:" + "a" * 64
 GOOD_IMAGE = "ghcr.io/mate-pjt/mate-pipelines@" + GOOD_DIGEST
+WIRE_FIXTURE = "tests/fixtures/mat262-wire-contract.json"
 
 
 def step(job: str, name: str) -> dict:
@@ -390,6 +392,73 @@ class ContextContractTests(unittest.TestCase):
         self.validate()
         self.assertFalse((self.bundle / "context/.env").exists())
         self.assertFalse((self.bundle / "context/components/mate_pipelines/.env").exists())
+
+    def test_shared_wire_fixture_round_trip_preserves_exact_bytes(self):
+        original = (ROOT / WIRE_FIXTURE).read_bytes()
+        self.assertEqual(hashlib.sha256(original).hexdigest(),
+                         "45209ba637a8d48b474cbfc76164af9ecfb119971fa65ab051de16dbaa56abde")
+        (self.repo / WIRE_FIXTURE).write_bytes(original)
+        runtime_context.git(self.repo, "add", WIRE_FIXTURE)
+        self.commit()
+        self.source["SOURCE_SHA"] = runtime_context.git(self.repo, "rev-parse", "HEAD").decode().strip()
+        self.prepare()
+        self.validate()
+        self.assertEqual((self.bundle / "context" / WIRE_FIXTURE).read_bytes(), original)
+        saved = json.loads((self.bundle / "provenance.json").read_text())
+        self.assertEqual(saved["files"][WIRE_FIXTURE], hashlib.sha256(original).hexdigest())
+        self.assertEqual(set(saved["files"]), runtime_context.REQUIRED_INPUTS)
+
+    def test_other_json_credentials_and_paths_remain_excluded_and_rejected(self):
+        forbidden = [
+            "tests/fixtures/unknown.json", "tests/fixtures/credentials.json", ".docker/config.json",
+            "tests/fixtures/mat262-wire-contract.json.bak", "tests/mat262-wire-contract.json",
+            "components/mate_pipelines/mat262-wire-contract.json", "tests/fixtures/token.pem",
+            "tests/fixtures/.gitattributes", "tests/fixtures/../fixtures/mat262-wire-contract.json",
+        ]
+        for name in forbidden:
+            self.assertFalse(runtime_context.allowed_input(name), name)
+            if ".." not in Path(name).parts:
+                path = self.repo / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text("synthetic-do-not-transfer")
+        runtime_context.git(self.repo, "add", ".")
+        self.commit()
+        self.source["SOURCE_SHA"] = runtime_context.git(self.repo, "rev-parse", "HEAD").decode().strip()
+        self.prepare()
+        self.validate()
+        for name in forbidden:
+            if ".." in Path(name).parts:
+                continue
+            with self.subTest(name=name):
+                path = self.bundle / "context" / name
+                self.assertFalse(path.exists())
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text("synthetic-extra")
+                with self.assertRaises(ValueError):
+                    self.validate()
+                path.unlink()
+        self.validate()
+
+    def test_transferred_wire_fixture_missing_or_tampered_is_rejected(self):
+        self.prepare()
+        path = self.bundle / "context" / WIRE_FIXTURE
+        original = path.read_bytes()
+        path.unlink()
+        with self.assertRaises(ValueError):
+            self.validate()
+        path.write_bytes(original + b" ")
+        with self.assertRaises(ValueError):
+            self.validate()
+        path.write_bytes(original)
+        self.validate()
+
+    def test_missing_committed_wire_fixture_blocks_bundle_creation(self):
+        runtime_context.git(self.repo, "rm", "--quiet", WIRE_FIXTURE)
+        self.commit()
+        self.source["SOURCE_SHA"] = runtime_context.git(self.repo, "rev-parse", "HEAD").decode().strip()
+        with self.assertRaises(ValueError):
+            self.prepare()
+        self.assertFalse(self.bundle.exists())
 
     def test_missing_or_malformed_source_identity_fails(self):
         self.assertEqual(runtime_context.identity(self.source), self.source)

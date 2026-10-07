@@ -160,6 +160,10 @@ class ComponentPackageLoadingTests(unittest.TestCase):
             duplicates = {path: names for path, names in project_modules.items() if len(names) > 1}
             assert not duplicates, duplicates
             assert all(name == "mate_pipelines" or name.startswith("mate_pipelines.") for names in project_modules.values() for name in names)
+            from mate_pipelines.backend import industry_master_client
+            from mate_pipelines.industry_master import sync_flow, sync_runtime
+            assert all(Path(module.__file__).resolve().is_relative_to(components)
+                       for module in (industry_master_client, sync_flow, sync_runtime))
             assert "tests" not in sys.modules
             print(json.dumps({"dags": sorted(bag.dags), "project_files": len(project_modules), "plugin_executions": len(executions)}))
         ''')

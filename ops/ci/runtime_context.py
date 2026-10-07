@@ -15,6 +15,8 @@ FIXED_INPUTS = {
     "Dockerfile", ".dockerignore", "README.md", "implementation_plan.md",
     ".github/workflows/ci.yml", ".env.example", ".gitattributes", "docker-compose.yaml",
     "docs/nara-local-runbook.md", "tests/fixtures/range_e2e/docker-compose.yaml",
+    # Backend wire 검증 원본 한 경로만 전달하며 다른 JSON 입력은 허용하지 않는다.
+    "tests/fixtures/mat262-wire-contract.json",
     "plugins/.gitkeep", "dags/.gitkeep", "config/.gitkeep",
 }
 REQUIRED_INPUTS = FIXED_INPUTS | {
