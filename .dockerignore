@@ -197,3 +197,9 @@
 !tests/test_range_e2e_fixture.py
 !tests/test_remote_errors_and_logging.py
 !tests/test_task_execution.py
+!components/mate_pipelines/backend/industry_master_client.py
+!tests/test_backend_industry_master_client.py
+!tests/test_industry_master_sync_runtime.py
+!tests/test_industry_master_completion_runtime.py
+!tests/fixtures/industry_master_completion_runtime_dag.py
+!tests/fixtures/mat262-wire-contract.json
