@@ -63,7 +63,7 @@ def build_sync_flow() -> None:
 
     @task.sensor(task_id="complete_industry_sync_run", timeout=10 * 60, **SENSOR_POLICY)
     def complete_industry_sync_run(collection_context, first_receipt, readiness):
-        """고정 revision으로 완료를 요청하며 APPLIED·COMMITTED 검산 결과만 최종 성공으로 남긴다."""
+        """고정 revision으로 게시를 확인하고 검산된 전체·부분 결과를 최종 성공으로 남긴다."""
         result = sync_runtime.complete_industry_sync_run(collection_context, first_receipt, readiness)
         return PokeReturnValue(is_done=result is not None, xcom_value=result)
 

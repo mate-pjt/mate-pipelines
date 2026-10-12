@@ -41,6 +41,27 @@ class RemoteErrorClassificationTests(unittest.TestCase):
 
 
 class PipelineLoggingTests(unittest.TestCase):
+    def test_industry_completion_formats_one_deferred_count_without_payload_or_worker_aliases(self):
+        for outcome, count, level in (("FULL", 0, logging.INFO), ("PARTIAL", 3, logging.WARNING)):
+            context = PipelineLogContext(operation="getIndstrytyBaseLawrgltInfoList",
+                request_key="industry-sync:12", status=outcome, final_deferred_relation_item_count=count)
+            self.assertEqual(context.to_log_extra(), {"operation": "getIndstrytyBaseLawrgltInfoList",
+                "requestKey": "industry-sync:12", "status": outcome, "finalDeferredRelationItemCount": count})
+            logger = get_pipeline_logger("industry-completion-test")
+            with self.assertLogs(logger, level="INFO") as captured:
+                log_pipeline_event(logger, PipelineEventCode.INDUSTRY_SYNC_COMPLETED,
+                    f"industry_sync_{outcome.lower()}", context=context, level=level)
+            self.assertEqual(len(captured.records), 1)
+            record = captured.records[0]
+            record.payloadJson = "synthetic-raw-secret"
+            record.authorization = "synthetic-auth-secret"
+            record.acceptedRelationPairCount = 10
+            rendered = MateTaskFormatter(fmt="%(levelname)s:%(message)s").format(record)
+            self.assertEqual(rendered,
+                f"{logging.getLevelName(level)}:industry_sync_{outcome.lower()} | eventCode=INDUSTRY_SYNC_COMPLETED "
+                f"operation=getIndstrytyBaseLawrgltInfoList requestKey=industry-sync:12 status={outcome} "
+                f"finalDeferredRelationItemCount={count}")
+
     def test_airflow_log_config_routes_mate_logger_to_task_handler(self):
         config_path = PROJECT_ROOT / "config" / "log_config.py"
         if not config_path.exists():
