@@ -20,6 +20,12 @@ INGEST_COUNTS = (
     "receivedItemCount", "processedItemCount", "failedItemCount",
     "insertedCount", "updatedCount", "skippedCount",
 )
+RUN_PUBLICATION_STATUSES = {
+    "INCOMPLETE": "WAITING_FOR_RUN",
+    "BLOCKED": "BLOCKED",
+    "PARTIALLY_APPLIED": "PARTIALLY_COMMITTED",
+    "APPLIED": "COMMITTED",
+}
 
 
 class IndustrySyncContractError(BackendRemoteError):
@@ -92,25 +98,58 @@ def ingest_page(endpoint_url, payload, **options):
         "processingJobId": integer(data.get("processingJobId"), 1),
         "requestKey": payload["requestKey"], "duplicate": data["duplicate"],
         "status": _enum(data.get("status"), {"RECEIVED", "PROCESSED", "PARTIALLY_PROCESSED"}),
-        "relationPublicationStatus": _enum(data.get("relationPublicationStatus"), {"WAITING_FOR_RUN", "COMMITTED"}),
+        "relationPublicationStatus": _enum(data.get("relationPublicationStatus"), {"WAITING_FOR_RUN", "COMMITTED", "PARTIALLY_COMMITTED"}),
         **{name: integer(data.get(name)) for name in INGEST_COUNTS},
     }
 
 
+def _validate_publication(result):
+    """게시 전 null 의미와 전체·부분 게시 증거를 구분해 모순된 성공을 거절한다."""
+    status = result["runStatus"]
+    require(result["relationPublicationStatus"] == RUN_PUBLICATION_STATUSES[status])
+    accepted = result.get("acceptedRelationPairCount")
+    if status == "INCOMPLETE":
+        require(all(result[name] is None for name in FINAL_COUNTS) and accepted is None)
+        return
+    if status == "BLOCKED":
+        require(all(result[name] is None for name in (
+            "addedRelationCount", "updatedRelationCount", "deactivatedRelationCount",
+        )))
+        return
+
+    require(result["totalCount"] is not None and result["totalCount"] > 0)
+    require(all(result[name] is not None for name in FINAL_COUNTS))
+    require(all(result[name] == 0 for name in (
+        "missingPageCount", "pendingPayloadCount", "failedPayloadCount", "finalUnresolvedItemCount",
+    )))
+    require(result["finalDeferredRelationItemCount"] <= result["totalCount"])
+    if status == "PARTIALLY_APPLIED":
+        require(accepted is not None and accepted > 0)
+        require(result["finalDeferredRelationItemCount"] > 0 and result["deactivatedRelationCount"] == 0)
+    else:
+        require(result["finalDeferredRelationItemCount"] == 0)
+    # 정상 pair 수는 item/token 수와 단위가 다르며, 같은 pair 단위인 변경 수만 제한한다.
+    if accepted is not None:
+        require(result["addedRelationCount"] + result["updatedRelationCount"] <= accepted)
+
+
 def validate_run_state(data, sync_run_id, producer_run_key):
-    """조회와 완료에 같은 집계·상태 검사를 적용하여 APPLIED 증거를 검산한다."""
+    """조회·완료의 상태와 집계를 검산하고 구 Backend의 accepted 필드 부재를 보존한다."""
     require(integer(data.get("syncRunId"), 1) == integer(sync_run_id, 1))
     require(data.get("producerRunKey") == producer_run_key)
     result = {
         "syncRunId": sync_run_id, "producerRunKey": producer_run_key,
         "runRevision": integer(data.get("runRevision")),
-        "runStatus": _enum(data.get("runStatus"), {"INCOMPLETE", "BLOCKED", "APPLIED"}),
-        "relationPublicationStatus": _enum(data.get("relationPublicationStatus"), {"WAITING_FOR_RUN", "BLOCKED", "COMMITTED"}),
+        "runStatus": _enum(data.get("runStatus"), RUN_PUBLICATION_STATUSES),
+        "relationPublicationStatus": _enum(data.get("relationPublicationStatus"), RUN_PUBLICATION_STATUSES.values()),
     }
     for name in ("totalCount", "expectedPageCount", *PAGE_COUNTS, *FINAL_COUNTS):
         require(name in data)
         nullable = name in ("totalCount", "expectedPageCount", "missingPageCount", *FINAL_COUNTS)
         result[name] = None if nullable and data[name] is None else integer(data[name], 1 if name == "expectedPageCount" else 0)
+    if "acceptedRelationPairCount" in data:
+        accepted = data["acceptedRelationPairCount"]
+        result["acceptedRelationPairCount"] = None if accepted is None else integer(accepted)
     require(sum(result[name] for name in ("pendingPayloadCount", "processedPayloadCount", "partiallyProcessedPayloadCount", "failedPayloadCount")) == result["sourcePayloadCount"])
     initial = result["totalCount"] is None
     require(all((result[name] is None) == initial for name in ("expectedPageCount", "missingPageCount")))
@@ -118,15 +157,7 @@ def validate_run_state(data, sync_run_id, producer_run_key):
         require(result["sourcePayloadCount"] == 0)
     else:
         require(result["expectedPageCount"] - result["sourcePayloadCount"] == result["missingPageCount"])
-    require((result["runStatus"] == "APPLIED") == (result["relationPublicationStatus"] == "COMMITTED"))
-    require((result["runStatus"] == "BLOCKED") == (result["relationPublicationStatus"] == "BLOCKED"))
-    if result["runStatus"] == "APPLIED":
-        require(not initial and result["totalCount"] > 0)
-        require(all(result[name] is not None for name in FINAL_COUNTS))
-        require(all(result[name] == 0 for name in (
-            "missingPageCount", "pendingPayloadCount", "failedPayloadCount",
-            "finalUnresolvedItemCount", "finalDeferredRelationItemCount",
-        )))
+    _validate_publication(result)
     return result
 
 

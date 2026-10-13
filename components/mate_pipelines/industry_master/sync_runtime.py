@@ -1,5 +1,6 @@
 """업종 FULL 실행의 입력·원문 전달·완료 정책을 담당한다."""
 
+import logging
 from urllib.parse import urlsplit
 
 import pendulum
@@ -13,7 +14,7 @@ from mate_pipelines.nara.industry_payloads import (
     validate_full_industry_page,
 )
 from mate_pipelines.nara.keys import build_industry_producer_run_key, build_industry_sync_page_key
-from mate_pipelines.pipeline_logging import PipelineEventCode, PipelineLogContext, get_pipeline_logger
+from mate_pipelines.pipeline_logging import PipelineEventCode, PipelineLogContext, get_pipeline_logger, log_pipeline_event
 from mate_pipelines.runtime_config import get_env, get_optional_env, get_required_env, join_url
 from mate_pipelines.task_execution import execute_remote_call
 
@@ -177,12 +178,13 @@ def post_industry_source_payload(source_payload, collection_context, first_recei
 
 
 def _check_delivered_state(state, first_receipt):
-    """Backend 집계를 첫 receipt와 대조하여 누락·실패·차단 회차를 거절한다."""
+    """첫 receipt와 대조하고 검산된 차단은 고정 사유로, 누락·실패는 계약 오류로 거절한다."""
     backend.require(state["syncRunId"] == first_receipt["syncRunId"])
     backend.require(state["totalCount"] == first_receipt["totalCount"])
     backend.require(state["expectedPageCount"] == first_receipt["expectedPageCount"])
+    if state["runStatus"] == "BLOCKED":
+        raise backend.IndustrySyncContractError("Industry sync run is blocked")
     backend.require(state["missingPageCount"] == 0 and state["failedPayloadCount"] == 0)
-    backend.require(state["runStatus"] != "BLOCKED")
     return state
 
 
@@ -205,21 +207,36 @@ def fetch_industry_sync_readiness(collection_context, first_receipt):
 
 
 def complete_industry_sync_run(collection_context, first_receipt, readiness):
-    """동일 revision의 완료 요청을 반복하고 최종 게시 증거가 있을 때만 결과를 반환한다."""
+    """고정 revision으로 게시를 확인하고 전체·부분 결과와 보류 수를 안전하게 남긴다."""
     run_id = backend.integer(collection_context["syncRunId"], 1)
     backend.require(readiness["syncRunId"] == run_id)
 
     def complete():
-        """완료 응답도 GET과 같은 검산을 통과해야 하며 terminal INCOMPLETE는 실패다."""
+        """검산된 게시 상태만 최소 결과로 바꾸고 더 처리할 항목 없는 INCOMPLETE는 실패시킨다."""
         state = backend.complete_sync_run(
             _backend_url(f"{backend.SYNC_RUN_PATH}/{run_id}/completion"), run_id,
             collection_context["producerRunKey"], readiness["expectedRunRevision"], **_backend_options(),
         )
         _check_delivered_state(state, first_receipt)
-        if state["runStatus"] == "APPLIED":
-            return {name: state[name] for name in ("syncRunId", "runStatus", "relationPublicationStatus", *backend.FINAL_COUNTS)}
+        outcomes = {"APPLIED": "FULL", "PARTIALLY_APPLIED": "PARTIAL"}
+        if state["runStatus"] in outcomes:
+            return {name: state[name] for name in (
+                "syncRunId", "runStatus", "relationPublicationStatus", *backend.FINAL_COUNTS,
+            )} | {"completionOutcome": outcomes[state["runStatus"]]}
         backend.require(state["totalCount"] > 0 and state["pendingPayloadCount"] > 0)
-        backend.require(all(state[name] in (None, 0) for name in ("finalUnresolvedItemCount", "finalDeferredRelationItemCount")))
         return None
 
-    return _call(complete, PipelineEventCode.PROCESSING_READINESS_CHECKED, f"industry-sync:{run_id}")
+    result = _call(complete, PipelineEventCode.PROCESSING_READINESS_CHECKED, f"industry-sync:{run_id}")
+    if result is not None:
+        partial = result["completionOutcome"] == "PARTIAL"
+        log_pipeline_event(
+            LOGGER, PipelineEventCode.INDUSTRY_SYNC_COMPLETED,
+            "industry_sync_partial" if partial else "industry_sync_full",
+            context=PipelineLogContext(
+                operation=INDUSTRY_MASTER_OPERATION, request_key=f"industry-sync:{run_id}",
+                status=result["completionOutcome"],
+                final_deferred_relation_item_count=result["finalDeferredRelationItemCount"],
+            ),
+            level=logging.WARNING if partial else logging.INFO,
+        )
+    return result

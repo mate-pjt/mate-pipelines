@@ -26,6 +26,7 @@ class PipelineEventCode(StrEnum):
     SOURCE_PAGE_COLLECTED = "SOURCE_PAGE_COLLECTED"
     SOURCE_PAYLOAD_ACCEPTED = "SOURCE_PAYLOAD_ACCEPTED"
     PROCESSING_READINESS_CHECKED = "PROCESSING_READINESS_CHECKED"
+    INDUSTRY_SYNC_COMPLETED = "INDUSTRY_SYNC_COMPLETED"
     COLLECTION_OPERATION_COMPLETED = "COLLECTION_OPERATION_COMPLETED"
     COLLECTION_OPERATION_FAILED = "COLLECTION_OPERATION_FAILED"
     MANUAL_REQUESTS_RESOLVED = "MANUAL_REQUESTS_RESOLVED"
@@ -71,6 +72,7 @@ PIPELINE_LOG_FIELD_NAMES: Final = MappingProxyType(
         "processed_payload_count": "processedPayloadCount",
         "partially_processed_payload_count": "partiallyProcessedPayloadCount",
         "failed_payload_count": "failedPayloadCount",
+        "final_deferred_relation_item_count": "finalDeferredRelationItemCount",
         "error_type": "errorType",
         "http_status": "httpStatus",
         "retryable": "retryable",
@@ -110,6 +112,7 @@ class PipelineLogContext:
     processed_payload_count: int | None = None
     partially_processed_payload_count: int | None = None
     failed_payload_count: int | None = None
+    final_deferred_relation_item_count: int | None = None
     error_type: RemoteErrorType | None = None
     http_status: int | None = None
     retryable: bool | None = None
