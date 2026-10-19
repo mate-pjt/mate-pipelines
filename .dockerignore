@@ -203,3 +203,6 @@
 !tests/test_industry_master_completion_runtime.py
 !tests/fixtures/industry_master_completion_runtime_dag.py
 !tests/fixtures/mat262-wire-contract.json
+!tests/test_airflow_pipeline_logging_runtime.py
+!tests/fixtures/airflow_pipeline_logging_runtime_dag.py
+!tests/fixtures/airflow_pipeline_logging_runtime_support.py

@@ -1,12 +1,14 @@
 import logging
 import os
 import unittest
+from copy import deepcopy
 from pathlib import Path
 from runpy import run_path
 from unittest.mock import Mock
 
+from airflow.config_templates.airflow_local_settings import DEFAULT_LOGGING_CONFIG
+
 from mate_pipelines.pipeline_logging import (
-    MateTaskFormatter,
     PipelineEventCode,
     PipelineLogContext,
     get_pipeline_logger,
@@ -56,27 +58,31 @@ class PipelineLoggingTests(unittest.TestCase):
             record.payloadJson = "synthetic-raw-secret"
             record.authorization = "synthetic-auth-secret"
             record.acceptedRelationPairCount = 10
-            rendered = MateTaskFormatter(fmt="%(levelname)s:%(message)s").format(record)
+            rendered = logging.Formatter(fmt="%(levelname)s:%(message)s").format(record)
             self.assertEqual(rendered,
                 f"{logging.getLevelName(level)}:industry_sync_{outcome.lower()} | eventCode=INDUSTRY_SYNC_COMPLETED "
                 f"operation=getIndstrytyBaseLawrgltInfoList requestKey=industry-sync:12 status={outcome} "
                 f"finalDeferredRelationItemCount={count}")
 
-    def test_airflow_log_config_routes_mate_logger_to_task_handler(self):
+    def test_airflow_log_config_propagates_mate_logger_without_replacing_task_handler(self):
         config_path = PROJECT_ROOT / "config" / "log_config.py"
         if not config_path.exists():
             config_path = Path(os.environ["AIRFLOW_HOME"]) / "config" / "log_config.py"
+        defaults = deepcopy(DEFAULT_LOGGING_CONFIG)
         logging_config = run_path(str(config_path))["LOGGING_CONFIG"]
 
+        self.assertEqual(DEFAULT_LOGGING_CONFIG, defaults)
+        self.assertEqual(logging_config["formatters"], defaults["formatters"])
         self.assertEqual(
-            logging_config["handlers"]["task"]["class"],
-            "mate_pipelines.pipeline_logging.MateFileTaskHandler",
+            logging_config["handlers"],
+            defaults["handlers"],
         )
         self.assertEqual(
             logging_config["loggers"]["mate.pipeline"]["handlers"],
-            ["task"],
+            [],
         )
-        self.assertFalse(logging_config["loggers"]["mate.pipeline"]["propagate"])
+        self.assertTrue(logging_config["loggers"]["mate.pipeline"]["propagate"])
+        self.assertEqual(logging_config["loggers"]["airflow.task"], defaults["loggers"]["airflow.task"])
         self.assertEqual(
             get_pipeline_logger("nara.enrichment").name,
             "mate.pipeline.nara.enrichment",
@@ -158,7 +164,8 @@ class PipelineLoggingTests(unittest.TestCase):
 
         logger.log.assert_called_once_with(
             logging.WARNING,
-            "remote_request_failed",
+            "remote_request_failed | eventCode=REMOTE_REQUEST_FAILED "
+            "remoteSystem=NARA errorType=TIMEOUT retryable=true",
             extra={
                 "eventCode": "REMOTE_REQUEST_FAILED",
                 "remoteSystem": "NARA",
@@ -171,8 +178,8 @@ class PipelineLoggingTests(unittest.TestCase):
         self.assertNotIn("Authorization", extra)
         self.assertNotIn("payloadJson", extra)
 
-    def test_formatter_preserves_plain_airflow_log_without_structured_suffix(self):
-        formatter = MateTaskFormatter(fmt="%(levelname)s:%(message)s")
+    def test_plain_airflow_log_has_no_structured_suffix(self):
+        formatter = logging.Formatter(fmt="%(levelname)s:%(message)s")
         record = logging.LogRecord(
             name="airflow.task",
             level=logging.INFO,
@@ -185,31 +192,31 @@ class PipelineLoggingTests(unittest.TestCase):
 
         self.assertEqual(formatter.format(record), "INFO:task started")
 
-    def test_formatter_renders_structured_fields_and_escapes_newlines(self):
-        formatter = MateTaskFormatter(fmt="%(message)s")
-        record = logging.LogRecord(
-            name="mate.pipeline",
-            level=logging.WARNING,
-            pathname=__file__,
-            lineno=1,
-            msg="remote failed",
-            args=(),
-            exc_info=None,
-        )
-        record.eventCode = PipelineEventCode.REMOTE_REQUEST_FAILED.value
-        record.operation = "BID\nNOTICE"
-        record.errorType = RemoteErrorType.TIMEOUT
-        record.retryable = True
-        record.willRetry = False
+    def test_event_message_renders_structured_fields_and_escapes_newlines(self):
+        logger = get_pipeline_logger("escaping-test")
+        with self.assertLogs(logger, level="INFO") as captured:
+            log_pipeline_event(
+                logger,
+                PipelineEventCode.REMOTE_REQUEST_FAILED,
+                "remote\r\nfailed",
+                context=PipelineLogContext(
+                    operation="BID\r\nNOTICE",
+                    error_type=RemoteErrorType.TIMEOUT,
+                    retryable=True,
+                    will_retry=False,
+                ),
+                level=logging.WARNING,
+            )
 
-        rendered = formatter.format(record)
+        rendered = captured.records[0].getMessage()
 
         self.assertEqual(
             rendered,
-            "remote failed | eventCode=REMOTE_REQUEST_FAILED "
-            "operation=BID\\nNOTICE errorType=TIMEOUT retryable=true willRetry=false",
+            "remote\\r\\nfailed | eventCode=REMOTE_REQUEST_FAILED "
+            "operation=BID\\r\\nNOTICE errorType=TIMEOUT retryable=true willRetry=false",
         )
         self.assertNotIn("\n", rendered)
+        self.assertNotIn("\r", rendered)
 
 
 if __name__ == "__main__":

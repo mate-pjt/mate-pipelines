@@ -4,9 +4,6 @@ from enum import StrEnum
 from types import MappingProxyType
 from typing import Final
 
-from airflow.utils.log.file_task_handler import FileTaskHandler
-from airflow.utils.log.timezone_aware import TimezoneAware
-
 from mate_pipelines.remote_errors import RemoteErrorType
 
 
@@ -14,7 +11,7 @@ PIPELINE_LOGGER_PREFIX: Final = "mate.pipeline"
 
 
 def get_pipeline_logger(module_name: str) -> logging.Logger:
-    """Airflow task handler에 연결된 Mate 파이프라인 logger를 반환한다."""
+    """Airflow의 root 로그 경로로 전파할 Mate 파이프라인 logger를 반환한다."""
 
     return logging.getLogger(f"{PIPELINE_LOGGER_PREFIX}.{module_name}")
 
@@ -138,65 +135,29 @@ def log_pipeline_event(
     context: PipelineLogContext | None = None,
     level: int = logging.INFO,
 ) -> None:
-    """표준 logging.extra에 승인된 Mate 업무 필드만 추가한다."""
+    """승인된 업무 필드를 메시지에 한 번 직렬화하고 기존 extra도 유지한다.
+
+    Airflow SDK가 extra를 저장 로그로 전달하지 않아도 event 문자열에서
+    업무 결과와 건수를 확인할 수 있도록 로그를 만드는 경계에서 붙인다.
+    """
 
     extra: dict[str, object] = {"eventCode": event_code.value}
     if context is not None:
         extra.update(context.to_log_extra())
 
-    logger.log(level, message, extra=extra)
+    rendered_fields = " ".join(
+        f"{field_name}={_format_log_value(value)}" for field_name, value in extra.items()
+    )
+    logger.log(level, f"{_format_log_value(message)} | {rendered_fields}", extra=extra)
 
 
 def _format_log_value(value: object) -> str:
+    """불리언·enum 표기를 유지하고 개행으로 별도 로그 줄을 만들지 못하게 한다."""
+
     if isinstance(value, bool):
         return str(value).lower()
     if isinstance(value, StrEnum):
-        return value.value
+        value = value.value
 
     # 한 이벤트가 여러 로그 줄로 위장되지 않도록 개행 문자를 이스케이프한다.
     return str(value).replace("\r", "\\r").replace("\n", "\\n")
-
-
-class MateTaskFormatter(TimezoneAware):
-    """Airflow 기본 task 로그 뒤에 Mate의 승인된 업무 필드만 덧붙인다."""
-
-    def format(self, record: logging.LogRecord) -> str:
-        rendered_message = super().format(record)
-        field_names = ("eventCode", *PIPELINE_LOG_FIELD_NAMES.values())
-        rendered_fields = [
-            f"{field_name}={_format_log_value(value)}"
-            for field_name in field_names
-            if (value := getattr(record, field_name, None)) is not None
-        ]
-
-        if not rendered_fields:
-            return rendered_message
-
-        return f"{rendered_message} | {' '.join(rendered_fields)}"
-
-
-class MateFileTaskHandler(FileTaskHandler):
-    """Airflow 3.2가 handler formatter 설정을 제거한 뒤에도 Mate formatter를 유지한다."""
-
-    def __init__(
-        self,
-        base_log_folder: str,
-        max_bytes: int = 0,
-        backup_count: int = 0,
-        delay: bool = False,
-        mate_formatter_config: dict[str, object] | None = None,
-    ) -> None:
-        super().__init__(
-            base_log_folder=base_log_folder,
-            max_bytes=max_bytes,
-            backup_count=backup_count,
-            delay=delay,
-        )
-
-        formatter_options = dict(mate_formatter_config or {})
-        formatter_options.pop("class", None)
-        formatter_options.pop("()", None)
-        if "format" in formatter_options:
-            formatter_options["fmt"] = formatter_options.pop("format")
-
-        self.setFormatter(MateTaskFormatter(**formatter_options))

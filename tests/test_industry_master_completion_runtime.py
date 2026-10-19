@@ -21,7 +21,6 @@ from sqlalchemy import select
 
 from mate_pipelines.backend import industry_master_client as backend
 from mate_pipelines.industry_master import sync_runtime as runtime
-from mate_pipelines.pipeline_logging import MateTaskFormatter
 from tests.test_backend_industry_master_client import MAT267_WIRE_JSON, state, applied, partially_applied, response
 from tests.test_industry_master_sync_runtime import CONTEXT, ENV, payload, ingest_result
 from tests.test_nara_industry_master_dag import FIRST, POST_FIRST, PLANS, REST, POST_REST, JOIN, READY, COMPLETE
@@ -128,12 +127,14 @@ class IndustryCompletionPolicyTests(unittest.TestCase):
             self.assertEqual(len(events), 1)
             record = events[0]
             self.assertEqual((record.levelno, record.status, record.getMessage()),
-                (level, outcome, f"industry_sync_{outcome.lower()}"))
+                (level, outcome, f"industry_sync_{outcome.lower()} | eventCode=INDUSTRY_SYNC_COMPLETED "
+                    f"operation=getIndstrytyBaseLawrgltInfoList requestKey=industry-sync:12 status={outcome} "
+                    f"finalDeferredRelationItemCount={data['finalDeferredRelationItemCount']}"))
             self.assertEqual(record.finalDeferredRelationItemCount, data["finalDeferredRelationItemCount"])
             self.assertEqual(record.requestKey, "industry-sync:12")
             for field in ("collectionRunId", "failedItemCount", "pendingCount", "acceptedRelationPairCount"):
                 self.assertFalse(hasattr(record, field))
-            rendered = "\n".join(MateTaskFormatter(fmt="%(levelname)s:%(message)s").format(r) for r in logs.records)
+            rendered = "\n".join(logging.Formatter(fmt="%(levelname)s:%(message)s").format(r) for r in logs.records)
             for marker in ("synthetic-private", "synthetic-free-text", "synthetic-auth-secret", "acceptedRelationPairCount"):
                 self.assertNotIn(marker, rendered + json.dumps(result))
             if outcome == "PARTIAL":
@@ -188,7 +189,7 @@ class IndustryCompletionPolicyTests(unittest.TestCase):
             record = logs.records[0]
             self.assertEqual((record.eventCode, record.levelno, record.willRetry, record.attempt, record.maxAttempts),
                 ("REMOTE_REQUEST_FAILED", logging.ERROR, False, 2, 2))
-            rendered = MateTaskFormatter(fmt="%(message)s").format(record)
+            rendered = record.getMessage()
             self.assertNotIn("synthetic-private", str(caught.exception) + rendered)
             self.assertNotIn("status=PARTIAL", rendered)
             self.assertNotIn("status=FULL", rendered)
