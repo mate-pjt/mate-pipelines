@@ -8,19 +8,9 @@ Mate 서비스의 Airflow 데이터 파이프라인 저장소다.
 - 수집한 raw JSON batch를 `mate-backend` 내부 수집 API로 전달한다.
 - orchestration, retry, backfill 책임을 Spring Boot API 서버 밖에서 관리한다.
 
-## Codex 하네스
+## AI 작업 규칙
 
-이 저장소는 파이프라인 작업 전용 Codex 하네스를 사용한다.
-
-```bash
-.agents/bin/workflow design
-.agents/bin/workflow implement
-.agents/bin/workflow test
-.agents/bin/workflow review
-.agents/bin/workflow inspect
-```
-
-이 하네스는 `mate-backend`와 의도적으로 다르다. Airflow DAG 안전성, retry/idempotency, source payload 보존, backend ingestion 경계, pipeline test를 중심으로 작업을 제어한다.
+AI 작업 규칙은 `AGENTS.md`에 있다. Claude Code는 `CLAUDE.md`를 통해 같은 내용을 읽는다.
 
 ## Airflow 학습 모드
 
