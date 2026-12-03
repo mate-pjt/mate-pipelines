@@ -119,7 +119,7 @@ guard_commit() {
   git -C "$ROOT_DIR" rev-parse --verify --quiet "$BASE_REF" >/dev/null || die "base ref not found: $BASE_REF (git fetch origin)"
   base="$(git -C "$ROOT_DIR" merge-base HEAD "$BASE_REF")"
   python3 "$ROOT_DIR/.agents/bin/pr-size.py" --root "$ROOT_DIR" --base "$base" --type "$type" --exception "$(plan_value size_exception)"
-  python3 "$ROOT_DIR/.agents/bin/pr-evidence.py" --manifest "${MATE_PR_EVIDENCE_FILE:-$ROOT_DIR/build/reports/pr-evidence/$key.json}" \
+  python3 "$ROOT_DIR/.agents/bin/pr-evidence.py" --manifest "${MATE_PR_EVIDENCE_FILE:-$ROOT_DIR/.agents/local/pr-evidence/$key.json}" \
     --issue "$key" --head "$(git -C "$ROOT_DIR" rev-parse HEAD)" --root "$ROOT_DIR"
   echo "Commit guard passed: workflow=$workflow key=$key"
 }

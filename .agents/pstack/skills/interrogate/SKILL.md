@@ -14,7 +14,7 @@ The scope is what the user names. Otherwise it is the branch diff from its merge
 
 ## Fan out
 
-Spawn two adversaries as fresh `Agent` subagents (`general-purpose`, session model). Give each its own git worktree (`git worktree add`) with the scope's uncommitted changes copied in. In Mate backend, Gradle runs share one machine lock, so their test runs take turns. Give each the scope, the intent, and this brief:
+Spawn two adversaries as fresh `Agent` subagents (`general-purpose`, session model). Give each its own git worktree (`git worktree add`) with the scope's uncommitted changes copied in. In Mate pipelines, local Airflow and unittest runs share one machine, so keep their runs small and take turns. Give each the scope, the intent, and this brief:
 
 > Break this change. Prove each finding with a run against the real code, such as a failing test, a repro script, or command output that shows the wrong behavior. For a design or plan, run a prototype or probe the current tree. Keep repros in your own worktree. Report each finding with a title, the exact command, the output it printed, and the output the intent requires. Leave out anything you did not run. That covers style, naming, structure, and risks that need a future change to matter. No findings is a valid result.
 
