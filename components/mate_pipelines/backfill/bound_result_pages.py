@@ -45,7 +45,7 @@ def collect_bound_result_pages(*, context, runtime, target, assert_claim_active,
     size = min(context.plan.page_size, MAX_BID_RESULT_NUM_OF_ROWS)
     total, page_count, page_no = None, 1, 1
     while page_no <= page_count:
-        def fetch():
+        def fetch(page_no=page_no):
             """같은 페이지의 원천 오류만 기존 bounded retry로 반복하고 전송 전에 owner를 확인한다."""
             assert_claim_active()
             common = {"purpose": config.purpose, "service_base_url": url, "service_key": runtime.service_key,

@@ -27,15 +27,15 @@ class BoundTargetPageTests(unittest.TestCase):
             before = copy.deepcopy(payload)
             events = []
             with self.subTest(operation=operation), patch("mate_pipelines.backfill.bound_target_pages." + client,
-                    side_effect=lambda **_: events.append("ingested") or {}) as post:
+                    side_effect=lambda events=events, **_: events.append("ingested") or {}) as post:
                 result = sync_bound_target_page(
                     context=self.context,
                     runtime=self.runtime,
                     operation=operation,
                     page_no=2,
-                    collect_source_payload=lambda: payload,
-                    get_total_count=lambda raw: events.append("count") or 12,
-                    assert_claim_active=lambda: events.append("check"),
+                    collect_source_payload=lambda payload=payload: payload,
+                    get_total_count=lambda raw, events=events: events.append("count") or 12,
+                    assert_claim_active=lambda events=events: events.append("check"),
                 )
                 body = post.call_args.kwargs["request_payload"]
                 self.assertEqual({k:v for k,v in body.items() if k != "rangeOwnership"}, before)

@@ -171,7 +171,7 @@ class BoundedBackendResponseTests(unittest.TestCase):
                  (requests.ConnectionError, RemoteErrorType.CONNECTION_ERROR),
                  (requests.RequestException, RemoteErrorType.UNKNOWN_REMOTE_ERROR)]
         for exception, category in cases:
-            def chunks():
+            def chunks(exception=exception):
                 yield b"{"
                 raise exception("secret token https://private.invalid")
             response = self.response([])
@@ -264,7 +264,7 @@ class BackendClientTests(unittest.TestCase):
             endpoint_url="http://backend/internal/v1/nara/source-payloads",
             request_payload=REQUEST_PAYLOAD,
             timeout_seconds=5,
-            auth_token="token",
+            auth_token="token",  # noqa: S106 - 테스트용 가짜 토큰
         )
 
         self.assertEqual(response_payload["status"], "RECEIVED")
@@ -545,7 +545,7 @@ class BackendClientTests(unittest.TestCase):
             from_bid_notice_date="2026-07-01",
             to_bid_notice_date="2026-07-06",
             timeout_seconds=4,
-            auth_token="token",
+            auth_token="token",  # noqa: S106 - 테스트용 가짜 토큰
         )
 
         self.assertEqual(
@@ -623,7 +623,7 @@ class BackendClientTests(unittest.TestCase):
             window_end="2026-07-08T03:29:59+09:00",
             operations=["BID_NOTICE_LIST", "LICENSE_LIMIT"],
             timeout_seconds=6,
-            auth_token="token",
+            auth_token="token",  # noqa: S106 - 테스트용 가짜 토큰
         )
 
         self.assertEqual(response_payload["collectionRunId"], 101)
@@ -684,7 +684,7 @@ class BackendClientTests(unittest.TestCase):
             collection_run_id=101,
             operation="BID_NOTICE_LIST",
             timeout_seconds=7,
-            auth_token="token",
+            auth_token="token",  # noqa: S106 - 테스트용 가짜 토큰
         )
 
         self.assertEqual(response_payload, backend_result)
@@ -773,7 +773,7 @@ class BackendClientTests(unittest.TestCase):
             collection_run_id=101,
             operation="BID_NOTICE_LIST",
             timeout_seconds=9,
-            auth_token="token",
+            auth_token="token",  # noqa: S106 - 테스트용 가짜 토큰
         )
 
         self.assertEqual(result, READINESS_PAYLOAD)

@@ -32,7 +32,7 @@ class BackfillPlanningTests(unittest.TestCase):
         self.assertEqual(tuple(window for batch in plan.window_batches() for window in batch), plan.windows)
         self.assertEqual(plan.windows[0].start.isoformat(), "2026-09-01T00:00:00+09:00")
         self.assertEqual(plan.windows[-1].end_exclusive.isoformat(), "2026-09-04T00:00:00+09:00")
-        for left, right in zip(plan.windows, plan.windows[1:]):
+        for left, right in zip(plan.windows, plan.windows[1:], strict=False):
             self.assertEqual(left.end_exclusive, right.start)
             self.assertEqual(left.end_exclusive - left.start, timedelta(days=1))
         self.assertEqual(len(plan.groups), 6)

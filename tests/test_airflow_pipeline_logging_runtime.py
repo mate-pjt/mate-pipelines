@@ -24,7 +24,7 @@ SCENARIOS = "success,pending,blocked,permanent,lost,exhausted,malformed"
 def _run_owned(command, environment, output, timeout):
     """이 검사에서 시작한 session만 timeout 시 회수하고 원본 출력을 보존한다."""
     with output.open("w") as stream:
-        process = subprocess.Popen(command, env=environment, cwd=ROOT,
+        process = subprocess.Popen(command, env=environment, cwd=ROOT,  # noqa: S603 - 고정 인자만 쓰는 호출
             stdout=stream, stderr=subprocess.STDOUT, start_new_session=True)
         try:
             code = process.wait(timeout=timeout)

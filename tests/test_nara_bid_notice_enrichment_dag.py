@@ -1441,7 +1441,7 @@ class NaraBidNoticeEnrichmentTaskCallableTests(unittest.TestCase):
             collection_run_id=101,
             operation="BID_NOTICE_LIST",
             timeout_seconds=9,
-            auth_token="token",
+            auth_token="token",  # noqa: S106 - 테스트용 가짜 토큰
         )
 
     def test_readiness_sensor_waits_for_pending_payloads_without_task_failure(self):

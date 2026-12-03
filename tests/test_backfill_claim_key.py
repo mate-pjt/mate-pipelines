@@ -63,7 +63,7 @@ class ClaimKeyTest(unittest.TestCase):
             "print(json.dumps([build_claim_key(dag_run_id='공고:run', logical_task_id='group.task', map_index=-1), "
             "any(name.split('.')[0] in {'airflow','requests'} for name in sys.modules)]))"
         )
-        result = subprocess.run([sys.executable, "-c", code], check=True, capture_output=True, text=True, timeout=10)
+        result = subprocess.run([sys.executable, "-c", code], check=True, capture_output=True, text=True, timeout=10)  # noqa: S603 - 고정 인자만 쓰는 호출
         self.assertEqual(json.loads(result.stdout), [self.key(run="공고:run", task="group.task"), False])
         self.assertEqual(result.stderr, "")
 

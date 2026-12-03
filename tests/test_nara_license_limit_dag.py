@@ -335,7 +335,7 @@ class NaraLicenseLimitTaskCallableTests(unittest.TestCase):
             from_bid_notice_date=None,
             to_bid_notice_date=None,
             timeout_seconds=9,
-            auth_token="token",
+            auth_token="token",  # noqa: S106 - 테스트용 가짜 토큰
         )
 
     def test_build_license_limit_target_plans_attaches_page_and_rows(self):

@@ -52,7 +52,7 @@ def execute_bound_purchase_stage(*, context, runtime, notices, lease, collect_wi
                 lease.pause(5)
     except BoundExecutionStopped:
         raise
-    except Exception:
+    except Exception:  # noqa: S110 - 확인 불가는 아래 실패 처리로 넘긴다
         pass
     return _failure(context=context, runtime=runtime, operation="PURCHASE_ITEM", lease=lease,
         code="BOUND_DETAIL_EVIDENCE_UNCONFIRMED")

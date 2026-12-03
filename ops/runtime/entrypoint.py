@@ -84,7 +84,7 @@ def main() -> None:
         print("Airflow runtime configuration rejected; check explicit settings and disabled automatic actions.",
               file=sys.stderr)
         raise SystemExit(2) from error
-    os.execve("/entrypoint", ["/entrypoint", *arguments], environment)
+    os.execve("/entrypoint", ["/entrypoint", *arguments], environment)  # noqa: S606 - 검증한 환경으로 엔트리포인트를 exec한다
 
 
 if __name__ == "__main__":

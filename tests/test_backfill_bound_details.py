@@ -82,7 +82,7 @@ class BoundDetailClientTests(unittest.TestCase):
             "mate_pipelines.backfill.bound_detail_client.requests.post", return_value=self.fixture.response(self.result)
         ) as post:
             result = complete_bound_operation("https://fixture.invalid", context=self.context,
-                operation="LICENSE_LIMIT", auth_token="fixture")
+                operation="LICENSE_LIMIT", auth_token="fixture")  # noqa: S106 - 테스트용 가짜 토큰
         self.assertEqual(result, self.result)
         self.assertEqual(result["operationStatus"], "PARTIALLY_FAILED")
         self.assertEqual(post.call_args.args[0],

@@ -210,4 +210,4 @@ class FixtureHandler(BaseHTTPRequestHandler):
 
 
 if __name__ == "__main__":
-    ThreadingHTTPServer(("0.0.0.0", 8080), FixtureHandler).serve_forever()
+    ThreadingHTTPServer(("0.0.0.0", 8080), FixtureHandler).serve_forever()  # noqa: S104 - 컨테이너 안 e2e 픽스처 서버

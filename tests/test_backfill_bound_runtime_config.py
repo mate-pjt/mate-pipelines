@@ -22,5 +22,5 @@ class BoundRuntimeConfigTests(unittest.TestCase):
 
     def test_runtime_needs_server_credentials_not_conf(self):
         with patch.dict(os.environ, {}, clear=True):
-            with self.assertRaises(Exception):
+            with self.assertRaises(RuntimeError):
                 load_bound_runtime()

@@ -120,7 +120,7 @@ class BoundClientTests(unittest.TestCase):
         response = self.response(self.claim_data)
         with patch("mate_pipelines.backfill.bound_client.requests.post", return_value=response) as post:
             self.assertEqual(
-                claim_attempt("https://fixture.invalid/", context=self.context, auth_token="fixture"), self.claim_data
+                claim_attempt("https://fixture.invalid/", context=self.context, auth_token="fixture"), self.claim_data  # noqa: S106 - 테스트용 가짜 토큰
             )
         post.assert_called_once_with(
             "https://fixture.invalid/internal/v1/nara/range-collection/attempts/3/claim",

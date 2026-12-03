@@ -2271,7 +2271,7 @@ class IndustryClientTests(unittest.TestCase):
         with patch.object(requests, "post", return_value=response({
             "syncRunId": 12, "producerRunKey": "producer", "previousAppliedRunId": None,
         })) as post:
-            result = client.register_sync_run("http://backend.test/sync-runs", "producer", 999, auth_token="synthetic")
+            result = client.register_sync_run("http://backend.test/sync-runs", "producer", 999, auth_token="synthetic")  # noqa: S106 - 테스트용 가짜 토큰
         self.assertEqual(result["syncRunId"], 12)
         body = post.call_args.kwargs["json"]
         self.assertEqual(

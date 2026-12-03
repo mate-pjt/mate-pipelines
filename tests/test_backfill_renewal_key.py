@@ -41,7 +41,7 @@ class RenewalKeyTest(unittest.TestCase):
             "print(json.dumps([build_renewal_key(attempt_id=1,generation=1,renewal_sequence=1), "
             "any(name.split('.')[0] in {'airflow','requests'} for name in sys.modules)]))"
         )
-        result = subprocess.run([sys.executable, "-c", code], check=True, capture_output=True, text=True, timeout=10)
+        result = subprocess.run([sys.executable, "-c", code], check=True, capture_output=True, text=True, timeout=10)  # noqa: S603 - 고정 인자만 쓰는 호출
         self.assertEqual(json.loads(result.stdout), ["528d208c-a72e-5698-aab7-4c33b9d9e5d2", False])
         self.assertEqual(result.stderr, "")
 

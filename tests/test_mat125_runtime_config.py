@@ -174,7 +174,7 @@ class Mat125RuntimeConfigTests(unittest.TestCase):
         return environment
 
     def _run_hook_probe(self, source, requested_method=None):
-        return subprocess.run(
+        return subprocess.run(  # noqa: S603 - 고정 인자만 쓰는 호출
             [sys.executable, "-c", source],
             cwd=REPO_ROOT,
             env=self._hook_environment(requested_method),

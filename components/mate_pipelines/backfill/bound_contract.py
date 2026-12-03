@@ -252,7 +252,7 @@ def validate_operation_states(data: dict, context: BoundContext) -> None:
         return
     require(type(states) is list and len(states) == len(context.expected_operations))
     statuses = {"PENDING", "RUNNING", "COMPLETED", "PARTIALLY_FAILED", "FAILED", "SKIPPED", "ABORTED"}
-    for state, operation in zip(states, context.expected_operations):
+    for state, operation in zip(states, context.expected_operations, strict=True):
         fields(state, "operation status")
         require(state["operation"] == operation and type(state["status"]) is str and state["status"] in statuses)
 

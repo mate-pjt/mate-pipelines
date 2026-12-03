@@ -119,7 +119,7 @@ class RuntimeEntrypointTests(unittest.TestCase):
         self.assertEqual(environment[ENTRYPOINT.SPAWN_SETTING], "spawn")
 
     def test_failure_emits_neither_secret_nor_traceback(self):
-        completed = subprocess.run(
+        completed = subprocess.run(  # noqa: S603 - 고정 인자만 쓰는 호출
             [sys.executable, str(ENTRYPOINT_PATH), "scheduler"],
             env={"PATH": os.environ["PATH"], "AIRFLOW__DATABASE__SQL_ALCHEMY_CONN": "synthetic-private-value"},
             text=True, capture_output=True, timeout=15, check=False,
@@ -207,7 +207,7 @@ bag = DagBag("/opt/mate/dags", include_examples=False)
 assert not bag.import_errors, bag.import_errors
 print(json.dumps({"dags": sorted(bag.dags), "spawn": multiprocessing.get_start_method()}))
 '''
-            result = subprocess.run([sys.executable, "-c", source], cwd=directory, env=environment,
+            result = subprocess.run([sys.executable, "-c", source], cwd=directory, env=environment,  # noqa: S603 - 고정 인자만 쓰는 호출
                                     capture_output=True, text=True, timeout=60, check=False)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         evidence = json.loads(result.stdout.strip().splitlines()[-1])

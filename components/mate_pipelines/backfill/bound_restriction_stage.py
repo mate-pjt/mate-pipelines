@@ -63,6 +63,6 @@ def execute_bound_restriction_stage(*, context, runtime, operation, notices, lea
         raise
     except RegionChangedScopeUnsupported:
         code = "REGION_CHANGED_SCOPE_UNSUPPORTED"
-    except Exception:
+    except Exception:  # noqa: S110 - 확인 불가는 아래 실패 처리로 넘긴다
         pass
     return _failure(context=context, runtime=runtime, operation=operation, lease=lease, code=code)
