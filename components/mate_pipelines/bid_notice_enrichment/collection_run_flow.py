@@ -81,9 +81,8 @@ def notify_operation_failure(operation: str, definition: OperationTasks | None =
         }:
             raise AirflowFailException(f"operation={operation} predecessor_notification_unconfirmed")
         parent_backend_status = predecessor_notification.get("backendOperationStatus")
-        parent_recovered = predecessor_notification[
-            "notificationStatus"
-        ] == "NOT_REQUIRED" or parent_backend_status in {
+        notification_status = predecessor_notification["notificationStatus"]
+        parent_recovered = notification_status == "NOT_REQUIRED" or parent_backend_status in {
             "COMPLETED",
             "PARTIALLY_FAILED",
             "FAILED",
