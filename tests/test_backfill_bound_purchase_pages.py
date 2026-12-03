@@ -16,7 +16,9 @@ class BoundPurchasePageTests(unittest.TestCase):
         fixture = fixtures.BoundInitialBasePageTests()
         fixture.setUp()
         self.context = replace(fixture.context, plan=replace(fixture.context.plan, page_size=10))
-        self.runtime = BackfillRuntime("https://backend.invalid", {"PURCHASE_ITEM:GOODS": "https://goods.invalid"}, "fixture")
+        self.runtime = BackfillRuntime(
+            "https://backend.invalid", {"PURCHASE_ITEM:GOODS": "https://goods.invalid"}, "fixture"
+        )
         self.target = {"targetId": 9, "bidNoticeId": 1, "bidNtceNo": "TEST", "bidNtceOrd": "00",
             "businessType": "GOODS", "directRequestKey": "purchase-key"}
         self.lease = Mock()
@@ -34,7 +36,10 @@ class BoundPurchasePageTests(unittest.TestCase):
         with patch(MODULE + "fetch_purchase_item_direct_payload_json", side_effect=raw), \
                 patch(MODULE + "sync_bound_target_page", side_effect=sync):
             self.assertEqual(self.execute(), {"pageCount": 3, "totalCount": 21})
-        self.assertEqual([row["requestKey"] for row in delivered], ["purchase-key:page=1", "purchase-key:page=2", "purchase-key:page=3"])
+        self.assertEqual(
+            [row["requestKey"] for row in delivered],
+            ["purchase-key:page=1", "purchase-key:page=2", "purchase-key:page=3"],
+        )
         self.assertTrue(all(row["targetPageCount"] == 3 and row["collectionMode"] == "BACKFILL" for row in delivered))
         self.assertIs(delivered[2]["payloadJson"], raw[2])
 
@@ -46,7 +51,9 @@ class BoundPurchasePageTests(unittest.TestCase):
         sync.assert_called_once()
 
     def test_source_failure_is_distinct_from_delivery(self):
-        with patch(MODULE + "fetch_purchase_item_direct_payload_json", side_effect=NaraApiError("private", retryable=False)):
+        with patch(
+            MODULE + "fetch_purchase_item_direct_payload_json", side_effect=NaraApiError("private", retryable=False)
+        ):
             with self.assertRaises(BoundPurchaseSourceFailure):
                 self.execute()
         with patch(MODULE + "fetch_purchase_item_direct_payload_json", side_effect=ValueError("local")):

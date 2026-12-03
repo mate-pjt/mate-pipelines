@@ -13,8 +13,13 @@ class BoundOperationStateTests(unittest.TestCase):
         context, self.progress, _ = bound_fixture()
         self.context = replace(context, collection_profile="LIST_WITH_DETAILS",
             expected_operations=profile_operations("LIST_WITH_DETAILS", context.plan))
-        self.progress.update(collectionProfile="LIST_WITH_DETAILS", expectedOperations=list(self.context.expected_operations),
-            operationStates=[{"operation": operation, "status": "PENDING"} for operation in self.context.expected_operations])
+        self.progress.update(
+            collectionProfile="LIST_WITH_DETAILS",
+            expectedOperations=list(self.context.expected_operations),
+            operationStates=[
+                {"operation": operation, "status": "PENDING"} for operation in self.context.expected_operations
+            ],
+        )
 
     def test_preserves_every_actual_terminal_and_nonterminal_status(self):
         for status in ("PENDING", "RUNNING", "COMPLETED", "PARTIALLY_FAILED", "FAILED", "SKIPPED", "ABORTED"):

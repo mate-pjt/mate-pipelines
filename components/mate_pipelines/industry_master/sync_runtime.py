@@ -132,11 +132,19 @@ def collect_industry_master_page(collection_plan):
     key = build_industry_sync_page_key(run_id, page)
     return _call(
         lambda: collect_industry_master_source_payload(
-            nara_base_url=_full_source_url(), service_key=get_required_env("NARA_SERVICE_KEY"),
-            snapshot_date=collection_plan["snapshotDate"], page_no=page,
-            num_of_rows=collection_plan["numOfRows"], sync_run_id=run_id,
-            timeout_seconds=_input_integer(get_env("NARA_INDUSTRY_MASTER_HTTP_TIMEOUT_SECONDS", "10"), "Nara timeout", 1, 2147483647),
-        ), PipelineEventCode.SOURCE_PAGE_COLLECTED, key, page,
+            nara_base_url=_full_source_url(),
+            service_key=get_required_env("NARA_SERVICE_KEY"),
+            snapshot_date=collection_plan["snapshotDate"],
+            page_no=page,
+            num_of_rows=collection_plan["numOfRows"],
+            sync_run_id=run_id,
+            timeout_seconds=_input_integer(
+                get_env("NARA_INDUSTRY_MASTER_HTTP_TIMEOUT_SECONDS", "10"), "Nara timeout", 1, 2147483647
+            ),
+        ),
+        PipelineEventCode.SOURCE_PAGE_COLLECTED,
+        key,
+        page,
     )
 
 
@@ -161,7 +169,9 @@ def post_industry_source_payload(source_payload, collection_context, first_recei
     page = backend.integer(source_payload.get("pageNo"), 1)
     key = build_industry_sync_page_key(run_id, page)
     backend.require(source_payload.get("syncRunId") == run_id and source_payload.get("requestKey") == key)
-    backend.require(source_payload.get("source") == "NARA" and source_payload.get("operation") == INDUSTRY_MASTER_OPERATION)
+    backend.require(
+        source_payload.get("source") == "NARA" and source_payload.get("operation") == INDUSTRY_MASTER_OPERATION
+    )
     expected_total = None
     if first_receipt is not None:
         backend.require(first_receipt["syncRunId"] == run_id and first_receipt["pageNo"] == 1)

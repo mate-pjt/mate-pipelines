@@ -8,7 +8,9 @@ from mate_pipelines.backfill.planning import SUPPORTED_GROUPS, BackfillGroup, Ba
 from mate_pipelines.backfill.window_execution import WindowExecutionLimits
 
 OPERATION_STATUSES = frozenset({"PENDING", "RUNNING", "COMPLETED", "PARTIALLY_FAILED", "FAILED", "SKIPPED", "ABORTED"})
-NORMALIZATION_STATUSES = frozenset({"RECEIVED", "PROCESSING", "RETRY_WAIT", "PROCESSED", "PARTIALLY_PROCESSED", "FAILED"})
+NORMALIZATION_STATUSES = frozenset(
+    {"RECEIVED", "PROCESSING", "RETRY_WAIT", "PROCESSED", "PARTIALLY_PROCESSED", "FAILED"}
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -93,11 +95,19 @@ def plan_missing_page_candidates(
     decoded 구조만 제한하며 8MiB raw-byte 제한은 후속 HTTP transport 책임이다.
     """
     _integer(expected_run_id, 1, 2**63 - 1)
-    if not isinstance(plan, BackfillPlan) or window not in plan.windows or not isinstance(limits, WindowExecutionLimits):
+    if (
+        not isinstance(plan, BackfillPlan)
+        or window not in plan.windows
+        or not isinstance(limits, WindowExecutionLimits)
+    ):
         raise ValueError("candidate plan inputs are invalid")
     _integer(plan.page_size, 1, 1000)
     _integer(plan.limits.max_pages_per_group, 1, 10_000)
-    if not 1 <= len(plan.groups) <= 6 or len(set(plan.groups)) != len(plan.groups) or any(g not in SUPPORTED_GROUPS for g in plan.groups):
+    if (
+        not 1 <= len(plan.groups) <= 6
+        or len(set(plan.groups)) != len(plan.groups)
+        or any(g not in SUPPORTED_GROUPS for g in plan.groups)
+    ):
         raise ValueError("candidate plan groups are invalid")
     snapshot = _object(snapshot, {"runId", "coveragePlan", "operationStatus", "groups"})
     if _integer(snapshot["runId"], 1, 2**63 - 1) != expected_run_id:
@@ -105,7 +115,9 @@ def plan_missing_page_candidates(
     status = snapshot["operationStatus"]
     if not isinstance(status, str) or status not in OPERATION_STATUSES:
         raise ValueError("accepted snapshot operation status is unsupported")
-    stored = _object(snapshot["coveragePlan"], {"version", "windowStart", "windowEndExclusive", "pageSize", "expectedGroups"})
+    stored = _object(
+        snapshot["coveragePlan"], {"version", "windowStart", "windowEndExclusive", "pageSize", "expectedGroups"}
+    )
     if (_integer(stored["version"], 1, 1) != 1
             or _integer(stored["pageSize"], 1, 1000) != plan.page_size
             or _instant(stored["windowStart"]) != window.start

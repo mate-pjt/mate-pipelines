@@ -17,7 +17,9 @@ def execute_bound_purchase_stage(*, context, runtime, notices, lease, collect_wi
     require(status in {"PENDING", "RUNNING"})
     try:
         lease.check()
-        marker = bound_target_client.create_bound_target_snapshot(context=context, runtime=runtime, operation="PURCHASE_ITEM")
+        marker = bound_target_client.create_bound_target_snapshot(
+            context=context, runtime=runtime, operation="PURCHASE_ITEM"
+        )
         lease.check()
         targets = bound_target_client.fetch_bound_purchase_targets(context=context, runtime=runtime)
         require(not marker["duplicate"] or not targets)
@@ -26,7 +28,10 @@ def execute_bound_purchase_stage(*, context, runtime, notices, lease, collect_wi
         frozen = {notice["bidNoticeId"]: notice for notice in notices}
         for target in targets:
             notice = frozen.get(target["bidNoticeId"])
-            require(notice is not None and all(target[key] == notice[key] for key in ("bidNtceNo", "bidNtceOrd", "businessType")))
+            require(
+                notice is not None
+                and all(target[key] == notice[key] for key in ("bidNtceNo", "bidNtceOrd", "businessType"))
+            )
             lease.check()
             try:
                 collect_bound_purchase_pages(context=context, runtime=runtime, target=target,

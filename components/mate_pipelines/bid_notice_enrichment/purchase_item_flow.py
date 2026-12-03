@@ -486,7 +486,11 @@ def choose_purchase_item_finalization_path() -> str:
     """모든 구매품목 상태의 관찰 결과가 성공일 때만 실패 통지를 생략한다."""
     task_instance = get_current_context()["task_instance"]
     observed = task_instance.xcom_pull(task_ids="observe_purchase_item_operation")
-    if isinstance(observed, dict) and observed.get("operation") == PURCHASE_ITEM_COLLECTION_OPERATION and observed.get("status") == "SUCCESS":
+    if (
+        isinstance(observed, dict)
+        and observed.get("operation") == PURCHASE_ITEM_COLLECTION_OPERATION
+        and observed.get("status") == "SUCCESS"
+    ):
         return "skip_purchase_item_failure"
     return "fail_purchase_item_operation"
 

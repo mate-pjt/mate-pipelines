@@ -28,9 +28,15 @@ class BoundTargetPageTests(unittest.TestCase):
             events = []
             with self.subTest(operation=operation), patch("mate_pipelines.backfill.bound_target_pages." + client,
                     side_effect=lambda **_: events.append("ingested") or {}) as post:
-                result = sync_bound_target_page(context=self.context, runtime=self.runtime, operation=operation, page_no=2,
-                    collect_source_payload=lambda: payload, get_total_count=lambda raw: events.append("count") or 12,
-                    assert_claim_active=lambda: events.append("check"))
+                result = sync_bound_target_page(
+                    context=self.context,
+                    runtime=self.runtime,
+                    operation=operation,
+                    page_no=2,
+                    collect_source_payload=lambda: payload,
+                    get_total_count=lambda raw: events.append("count") or 12,
+                    assert_claim_active=lambda: events.append("check"),
+                )
                 body = post.call_args.kwargs["request_payload"]
                 self.assertEqual({k:v for k,v in body.items() if k != "rangeOwnership"}, before)
                 self.assertEqual(body["rangeOwnership"]["attemptId"], "3")
@@ -52,7 +58,10 @@ class BoundTargetPageTests(unittest.TestCase):
     def test_delivery_error_never_returns_normal_empty_or_recollects(self):
         collect = Mock(return_value={"requestKey": "key", "payloadJson": {}})
         count = Mock(return_value=0)
-        with patch("mate_pipelines.backfill.bound_target_pages.ingest_bid_result_source_payload", side_effect=RuntimeError("unconfirmed")):
+        with patch(
+            "mate_pipelines.backfill.bound_target_pages.ingest_bid_result_source_payload",
+            side_effect=RuntimeError("unconfirmed"),
+        ):
             with self.assertRaises(RuntimeError):
                 sync_bound_target_page(context=self.context, runtime=self.runtime, operation="BID_RESULT", page_no=1,
                     collect_source_payload=collect, get_total_count=count, assert_claim_active=Mock())

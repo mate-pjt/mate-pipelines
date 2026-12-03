@@ -20,8 +20,12 @@ class BoundPurchaseStageTests(unittest.TestCase):
         self.create = self.patch("bound_target_client.create_bound_target_snapshot", return_value=self.marker)
         self.targets = self.patch("bound_target_client.fetch_bound_purchase_targets", return_value=[self.target])
         self.collect = self.patch("collect_bound_purchase_pages")
-        self.ready = self.patch("bound_detail_client.fetch_bound_operation_readiness", return_value={"readyToComplete": True})
-        self.complete = self.patch("bound_detail_client.complete_bound_operation", return_value={"operationStatus": "COMPLETED"})
+        self.ready = self.patch(
+            "bound_detail_client.fetch_bound_operation_readiness", return_value={"readyToComplete": True}
+        )
+        self.complete = self.patch(
+            "bound_detail_client.complete_bound_operation", return_value={"operationStatus": "COMPLETED"}
+        )
         self.fail = self.patch("bound_detail_client.fail_bound_operation", return_value={"operationStatus": "FAILED"})
         self.report = self.patch("bound_target_client.report_bound_target_failure")
 

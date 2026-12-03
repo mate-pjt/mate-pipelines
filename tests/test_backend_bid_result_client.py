@@ -112,8 +112,14 @@ class BackendBidResultClientTests(unittest.TestCase):
         )
         self.assertEqual(result["targets"][0]["directRequestKey"], summary_target()["requestKey"])
         post.assert_called_once_with(
-            "http://backend/recheck", timeout=7,
-            json={"collectionRunKey": "bid-result-recheck:key", "windowStart": "start", "windowEnd": "end", "limit": 100},
+            "http://backend/recheck",
+            timeout=7,
+            json={
+                "collectionRunKey": "bid-result-recheck:key",
+                "windowStart": "start",
+                "windowEnd": "end",
+                "limit": 100,
+            },
             headers={"Accept": "application/json", "Content-Type": "application/json", "Authorization": "Bearer token"},
         )
 

@@ -111,7 +111,9 @@ class AirflowPipelineStoredLoggingTests(unittest.TestCase):
                     self.assertEqual(len(result), 10)
                     self.assertEqual(result["completionOutcome"], outcome)
                     self.assertEqual(result["runStatus"], "PARTIALLY_APPLIED" if count else "APPLIED")
-                    self.assertEqual(result["relationPublicationStatus"], "PARTIALLY_COMMITTED" if count else "COMMITTED")
+                    self.assertEqual(
+                        result["relationPublicationStatus"], "PARTIALLY_COMMITTED" if count else "COMMITTED"
+                    )
                     self.assertEqual(result["finalDeferredRelationItemCount"], count)
                     terminal = self.events(run, task, code="INDUSTRY_SYNC_COMPLETED")
                     self.assertEqual(len(terminal), 1)

@@ -24,7 +24,9 @@ class BoundBaseStageTests(unittest.TestCase):
         self.create = self.patch("create_bound_initial_targets", side_effect=self.markers)
         self.collect = self.patch("collect_bound_initial_base_page")
         self.readiness = self.patch("bound_detail_client.fetch_bound_operation_readiness", return_value=self.ready)
-        self.complete = self.patch("bound_detail_client.complete_bound_operation", return_value={"operationStatus": "COMPLETED"})
+        self.complete = self.patch(
+            "bound_detail_client.complete_bound_operation", return_value={"operationStatus": "COMPLETED"}
+        )
         self.fail = self.patch("bound_detail_client.fail_bound_operation", return_value={"operationStatus": "FAILED"})
         self.report = self.patch("report_bound_target_failure")
 
@@ -39,10 +41,18 @@ class BoundBaseStageTests(unittest.TestCase):
 
     def test_base_worker_then_a_then_complete_order(self):
         order = Mock()
-        for name, child in (("select", self.create), ("collect", self.collect), ("read", self.readiness), ("complete", self.complete)):
+        for name, child in (
+            ("select", self.create),
+            ("collect", self.collect),
+            ("read", self.readiness),
+            ("complete", self.complete),
+        ):
             order.attach_mock(child, name)
         self.assertEqual(self.execute()["operationStatus"], "COMPLETED")
-        self.assertEqual([call[0] for call in order.mock_calls], ["select", "collect", "read", "select", "collect", "read", "complete"])
+        self.assertEqual(
+            [call[0] for call in order.mock_calls],
+            ["select", "collect", "read", "select", "collect", "read", "complete"],
+        )
         self.assertEqual([call.kwargs["phase"] for call in self.create.call_args_list], ["BASE_AMOUNT", "A_VALUE"])
 
     def test_duplicate_markers_never_refetch(self):

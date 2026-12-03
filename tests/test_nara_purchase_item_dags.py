@@ -393,7 +393,9 @@ class PurchaseItemDagCallableTests(unittest.TestCase):
                 callable_.__globals__,
                 {"get_current_context": Mock(return_value={"task_instance": task_instance})},
             ):
-                self.assertEqual(callable_(), "skip_purchase_item_failure" if status == "SUCCESS" else "fail_purchase_item_operation")
+                self.assertEqual(
+                    callable_(), "skip_purchase_item_failure" if status == "SUCCESS" else "fail_purchase_item_operation"
+                )
 
     def test_failure_task_records_nonterminal_operation_and_never_masks_failed_status(self):
         callable_ = self.main.task_dict["fail_purchase_item_operation"].python_callable

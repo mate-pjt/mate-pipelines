@@ -15,7 +15,9 @@ def collect_bound_restrictions(*, context, runtime, operation, notices,
     stage_identity(context, operation)
     require(operation in {"LICENSE_LIMIT", "PARTICIPATION_REGION"} and type(notices) is list
             and len(notices) <= context.limits.max_total_items)
-    if operation == "PARTICIPATION_REGION" and any(group.query_type != "REGISTERED_AT" for group in context.plan.groups):
+    if operation == "PARTICIPATION_REGION" and any(
+        group.query_type != "REGISTERED_AT" for group in context.plan.groups
+    ):
         raise RegionChangedScopeUnsupported("REGION_CHANGED_SCOPE_UNSUPPORTED")
     if not notices:
         return {"pageCount": 0, "totalCount": 0}
@@ -41,7 +43,11 @@ def collect_bound_restrictions(*, context, runtime, operation, notices,
                 collection_plan={**plan, "pageNo": page_no, "numOfRows": context.plan.page_size},
                 assert_claim_active=assert_claim_active, collect_with_retry=collect_with_retry)
             current = result.get("totalCount")
-            require(result.get("pageNo") == page_no and type(current) is int and 0 <= current <= context.limits.max_total_items)
+            require(
+                result.get("pageNo") == page_no
+                and type(current) is int
+                and 0 <= current <= context.limits.max_total_items
+            )
             if total is None:
                 total = current
                 total_items += total

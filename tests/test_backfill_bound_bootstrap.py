@@ -54,9 +54,12 @@ class BoundBootstrapTests(unittest.TestCase):
 
     def test_legacy_only_without_reserved_identity(self):
         self.assertIsNone(bound_identity({"start_date": "2024-01-01"}, "manual__legacy"))
-        for conf, run in [({}, "mate_range_attempt_3"), ({"attemptId": "3"}, "manual"),
-                          ({"requestId": "1", "targetId": "2", "attemptId": "03"}, "mate_range_attempt_03"),
-                          ({"requestId": "1", "targetId": "2", "attemptId": "3", "window": "x"}, "mate_range_attempt_3")]:
+        for conf, run in [
+            ({}, "mate_range_attempt_3"),
+            ({"attemptId": "3"}, "manual"),
+            ({"requestId": "1", "targetId": "2", "attemptId": "03"}, "mate_range_attempt_03"),
+            ({"requestId": "1", "targetId": "2", "attemptId": "3", "window": "x"}, "mate_range_attempt_3"),
+        ]:
             with self.subTest(conf=conf), self.assertRaises(BackendCollectionRunError):
                 bound_identity(conf, run)
 

@@ -12,7 +12,9 @@ class BoundRuntimeConfigTests(unittest.TestCase):
         with patch.dict(os.environ, environment, clear=True):
             runtime = load_bound_runtime()
         self.assertEqual(runtime.source_urls["LICENSE_LIMIT"], environment["NARA_LICENSE_LIMIT_URL"])
-        self.assertEqual(runtime.source_urls["BASE_AMOUNT:CONSTRUCTION"], environment["NARA_CONSTRUCTION_BASE_AMOUNT_URL"])
+        self.assertEqual(
+            runtime.source_urls["BASE_AMOUNT:CONSTRUCTION"], environment["NARA_CONSTRUCTION_BASE_AMOUNT_URL"]
+        )
         self.assertTrue(runtime.source_urls["BID_RESULT"].startswith("https://apis.data.go.kr/"))
         self.assertIn("PURCHASE_ITEM:GOODS", runtime.source_urls)
         self.assertIn("PURCHASE_ITEM:SERVICE", runtime.source_urls)

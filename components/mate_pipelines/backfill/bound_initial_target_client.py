@@ -27,7 +27,9 @@ def _selected_at(value):
 
 def _validate_targets(data, *, context, phase, notices):
     """초기 marker의 빈 선택·blocked를 분리하고 대상의 source와 실제 run membership을 검산한다."""
-    data = fields(data, "collectionRunId operation phase selectedAt selectedTargetCount blockedNoticeCount targets duplicate")
+    data = fields(
+        data, "collectionRunId operation phase selectedAt selectedTargetCount blockedNoticeCount targets duplicate"
+    )
     require(number(data["collectionRunId"]) == context.claim.run_id and data["operation"] == PHASE_OPERATIONS[phase]
             and data["phase"] == phase and type(data["duplicate"]) is bool)
     _selected_at(data["selectedAt"])
@@ -40,7 +42,10 @@ def _validate_targets(data, *, context, phase, notices):
     require(data["selectedTargetCount"] + data["blockedNoticeCount"] <= len(members))
     ids, keys, notice_ids = set(), set(), set()
     for target in data["targets"]:
-        fields(target, "targetId bidNoticeId bidNoticeNo bidNoticeOrder businessType sourceOperation requestKey selectionOrigin nextCheckAt")
+        fields(
+            target,
+            "targetId bidNoticeId bidNoticeNo bidNoticeOrder businessType sourceOperation requestKey selectionOrigin nextCheckAt",
+        )
         identifier = number(target["targetId"])
         notice_id = number(target["bidNoticeId"])
         require(identifier not in ids and notice_id in members and notice_id not in notice_ids)

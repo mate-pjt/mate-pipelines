@@ -27,8 +27,14 @@ class BackendRangeOwnerTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 report_base_amount_automatic_collection_failure("https://fixture.invalid", **kwargs)
             post.assert_not_called()
-            with patch("mate_pipelines.backend.base_amount_client._unwrap_backend_response", return_value={}), \
-                    patch("mate_pipelines.backend.base_amount_client._validate_collection_failure_response", return_value={}):
-                report_base_amount_automatic_collection_failure("https://fixture.invalid", **kwargs, range_ownership=self.owner)
+            with (
+                patch("mate_pipelines.backend.base_amount_client._unwrap_backend_response", return_value={}),
+                patch(
+                    "mate_pipelines.backend.base_amount_client._validate_collection_failure_response", return_value={}
+                ),
+            ):
+                report_base_amount_automatic_collection_failure(
+                    "https://fixture.invalid", **kwargs, range_ownership=self.owner
+                )
             self.assertIsNone(post.call_args.kwargs["json"]["nextCheckAt"])
             self.assertEqual(post.call_args.kwargs["json"]["rangeOwnership"], self.owner)
