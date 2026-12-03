@@ -1,6 +1,6 @@
 import pendulum
-
 from airflow.sdk.exceptions import AirflowFailException
+
 from mate_pipelines.backend.base_amount_client import (
     complete_base_amount_collection_operation,
 )
@@ -39,7 +39,6 @@ from mate_pipelines.runtime_config import (
     join_url,
 )
 from mate_pipelines.task_execution import execute_remote_call
-
 
 KST = "Asia/Seoul"
 DEFAULT_PAGE_NO = 1

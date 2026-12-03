@@ -16,7 +16,6 @@ from mate_pipelines.backfill.bound_bootstrap import bound_identity, claim_expect
 from mate_pipelines.backfill.bound_terminal import build_report, progress_result, readiness_report
 from mate_pipelines.backfill.planning import KST
 
-
 PHASES = {"claim", "renew", "ingest", "finish", "reject"}
 
 

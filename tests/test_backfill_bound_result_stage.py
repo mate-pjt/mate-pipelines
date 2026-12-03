@@ -1,13 +1,13 @@
 import unittest
 from unittest.mock import Mock, patch
 
-from mate_pipelines.backfill.bound_result_stage import execute_bound_result_stage
-from mate_pipelines.backfill.bound_result_pages import BoundResultSourceFailure, collect_bound_result_pages
 from mate_pipelines.backfill.bound_execution import collect_source_with_retry
+from mate_pipelines.backfill.bound_result_pages import BoundResultSourceFailure, collect_bound_result_pages
+from mate_pipelines.backfill.bound_result_stage import execute_bound_result_stage
 from mate_pipelines.nara.client import NaraApiError
 from mate_pipelines.remote_errors import RemoteErrorType
-from tests import test_backfill_bound_result_pages as fixtures
 
+from tests import test_backfill_bound_result_pages as fixtures
 
 MODULE = "mate_pipelines.backfill.bound_result_stage."
 

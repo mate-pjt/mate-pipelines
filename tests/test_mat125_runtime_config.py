@@ -1,8 +1,6 @@
-from contextlib import suppress
 import json
 import multiprocessing
 import os
-from pathlib import Path
 import signal
 import subprocess
 import sys
@@ -11,9 +9,10 @@ import time
 import types
 import unittest
 import uuid
+from contextlib import suppress
+from pathlib import Path
 
 import yaml
-
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 START_METHOD_ENV = "MATE_AIRFLOW_LOCAL_EXECUTOR_START_METHOD"

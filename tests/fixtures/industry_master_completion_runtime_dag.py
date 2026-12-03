@@ -3,7 +3,6 @@ from datetime import timedelta
 
 import pendulum
 from airflow.sdk import DAG
-
 from mate_pipelines.industry_master.sync_flow import build_sync_flow
 
 with DAG(

@@ -13,9 +13,8 @@ from mate_pipelines.backend.client import (
     complete_collection_operation,
     post_source_payload_to_backend,
 )
-from mate_pipelines.remote_errors import RemoteErrorType
 from mate_pipelines.backend.range_ownership import range_owner_body
-
+from mate_pipelines.remote_errors import RemoteErrorType
 
 PURCHASE_ITEM_OPERATION = "PURCHASE_ITEM"
 PURCHASE_ITEM_BUSINESS_TYPES = {"GOODS", "SERVICE"}

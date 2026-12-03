@@ -1,13 +1,14 @@
 from typing import Any
 
 from airflow.sdk import task, task_group
+
 from mate_pipelines.bid_notice_enrichment.bid_notice_runtime import (
     BID_NOTICE_COLLECTION_OPERATION,
     complete_bid_notice_operation,
     sync_bid_notice_page,
 )
-from mate_pipelines.bid_notice_enrichment.page_lifecycle import wire_paginated_pages
 from mate_pipelines.bid_notice_enrichment.operation_finalization import MappedTask, OperationTasks
+from mate_pipelines.bid_notice_enrichment.page_lifecycle import wire_paginated_pages
 from mate_pipelines.nara.airflow_config import build_nara_http_task_kwargs
 from mate_pipelines.nara.bid_notice_collection import (
     build_remaining_bid_notice_plans,
@@ -17,7 +18,6 @@ from mate_pipelines.nara.bid_notice_sources import (
     get_bid_notice_source_config,
 )
 from mate_pipelines.nara.client import InqryDiv
-
 
 DEFAULT_PAGE_NO = 1
 

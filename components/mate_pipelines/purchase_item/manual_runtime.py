@@ -1,4 +1,5 @@
 from airflow.sdk.exceptions import AirflowFailException
+
 from mate_pipelines.backend.purchase_item_client import (
     PURCHASE_ITEM_MANUAL_SUCCESS_STATUSES,
     PURCHASE_ITEM_MANUAL_TERMINAL_STATUSES,
@@ -29,7 +30,6 @@ from mate_pipelines.runtime_config import (
     join_url,
 )
 from mate_pipelines.task_execution import execute_remote_call
-
 
 DEFAULT_TIMEOUT_SECONDS = 10
 MANUAL_REQUESTS_ENDPOINT_PATH = (

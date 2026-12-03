@@ -1,5 +1,5 @@
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import patch
 
 from mate_pipelines.backend.base_amount_client import (
     BackendBaseAmountCollectionError,

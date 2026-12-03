@@ -1,7 +1,7 @@
 import os
+import unittest
 from pathlib import Path
 from types import SimpleNamespace
-import unittest
 from unittest.mock import patch
 
 from airflow.dag_processing.dagbag import DagBag

@@ -9,7 +9,6 @@ from urllib.parse import urlsplit
 from mate_pipelines.nara.bid_notice_sources import BidNoticeBusinessType
 from mate_pipelines.runtime_config import get_env, get_env_int
 
-
 DEFAULT_BID_RESULT_SERVICE_BASE_URL: Final = (
     "https://apis.data.go.kr/1230000/as/ScsbidInfoService"
 )

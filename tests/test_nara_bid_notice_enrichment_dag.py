@@ -1,8 +1,8 @@
 import ast
 import os
+import unittest
 from datetime import timedelta
 from pathlib import Path
-import unittest
 from unittest.mock import Mock, patch
 
 import pendulum
@@ -17,7 +17,6 @@ from mate_pipelines.bid_notice_enrichment import (
 from mate_pipelines.bid_notice_enrichment.source_payload_runtime import (
     source_payload_log_context,
 )
-
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 DAG_FOLDER = Path(os.environ.get("MATE_PIPELINES_DAG_FOLDER", PROJECT_ROOT / "dags"))

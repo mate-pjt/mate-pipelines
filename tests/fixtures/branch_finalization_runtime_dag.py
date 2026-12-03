@@ -8,10 +8,12 @@ from datetime import timedelta
 
 import pendulum
 from airflow.sdk import DAG, get_current_context, task
-
 from mate_pipelines.bid_notice_enrichment.collection_run_flow import assert_operation_result
 from mate_pipelines.bid_notice_enrichment.operation_finalization import (
-    CollectionBranch, MappedTask, OperationTasks, observe_operation,
+    CollectionBranch,
+    MappedTask,
+    OperationTasks,
+    observe_operation,
 )
 
 DAG_ID = "mat222_branch_finalization_runtime"

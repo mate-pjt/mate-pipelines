@@ -7,7 +7,6 @@
 
 import json
 import os
-from pathlib import Path
 import re
 import shutil
 import signal
@@ -15,7 +14,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
-
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURE = ROOT / "tests/fixtures/airflow_pipeline_logging_runtime_dag.py"

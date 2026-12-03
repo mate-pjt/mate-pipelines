@@ -1,7 +1,7 @@
 """동결된 목록에서 서버가 선택한 최초 상세 대상만 받아 재확인 예약과 구별한다."""
 
-from datetime import datetime
 import re
+from datetime import datetime
 
 import requests
 
@@ -9,8 +9,7 @@ from mate_pipelines.backend.client import BackendCollectionRunError, _build_json
 from mate_pipelines.backfill.bound_client import _data, _endpoint
 from mate_pipelines.backfill.bound_contract import fields, number, require
 from mate_pipelines.backfill.bound_detail_client import stage_identity
-from mate_pipelines.nara.bid_result_sources import get_bid_result_source_config, BidResultSourcePurpose
-
+from mate_pipelines.nara.bid_result_sources import BidResultSourcePurpose, get_bid_result_source_config
 
 PHASE_OPERATIONS = {"BASE_AMOUNT": "BASE_AMOUNT", "A_VALUE": "BASE_AMOUNT", "BID_RESULT_SUMMARY": "BID_RESULT"}
 

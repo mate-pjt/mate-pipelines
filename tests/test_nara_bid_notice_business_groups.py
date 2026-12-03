@@ -19,7 +19,6 @@ from mate_pipelines.nara.payloads import (
     collect_bid_notice_source_payload,
 )
 
-
 QUERY_WINDOW = {
     "collectionMode": "INCREMENTAL",
     "inqryBgnDt": "202608060000",

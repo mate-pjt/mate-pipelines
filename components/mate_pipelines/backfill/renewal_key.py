@@ -3,7 +3,6 @@
 import json
 from uuid import UUID, uuid5
 
-
 # uuid5(NAMESPACE_URL, "urn:mate:backfill:renewal-key:v1")의 고정 결과다.
 # claim과 용도를 분리하며 namespace와 V1 인코딩은 기존 요청 복원을 위해 유지한다.
 RENEWAL_NAMESPACE_V1 = UUID("47ea78fd-b043-5b51-9bf8-250e1c3f1eff")

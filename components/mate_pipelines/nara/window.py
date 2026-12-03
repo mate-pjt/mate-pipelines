@@ -1,7 +1,6 @@
-import pendulum
-
 from enum import StrEnum
 
+import pendulum
 
 KST = "Asia/Seoul"
 

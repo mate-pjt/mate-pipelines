@@ -7,7 +7,6 @@ from runpy import run_path
 from unittest.mock import Mock
 
 from airflow.config_templates.airflow_local_settings import DEFAULT_LOGGING_CONFIG
-
 from mate_pipelines.pipeline_logging import (
     PipelineEventCode,
     PipelineLogContext,
@@ -15,7 +14,6 @@ from mate_pipelines.pipeline_logging import (
     log_pipeline_event,
 )
 from mate_pipelines.remote_errors import RemoteErrorType, classify_http_status
-
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 

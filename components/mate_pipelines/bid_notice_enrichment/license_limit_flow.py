@@ -1,22 +1,24 @@
 from typing import Any
 
 from airflow.sdk import task, task_group
+
 from mate_pipelines.backend.client import get_total_notice_count
 from mate_pipelines.bid_notice_enrichment.license_limit_runtime import (
     LICENSE_LIMIT_COLLECTION_OPERATION,
     complete_license_limit_operation_runtime,
     sync_license_limit_window_page,
 )
-from mate_pipelines.bid_notice_enrichment.page_lifecycle import wire_paginated_pages
 from mate_pipelines.bid_notice_enrichment.operation_finalization import (
-    CollectionBranch, MappedTask, OperationTasks,
+    CollectionBranch,
+    MappedTask,
+    OperationTasks,
 )
+from mate_pipelines.bid_notice_enrichment.page_lifecycle import wire_paginated_pages
 from mate_pipelines.nara.airflow_config import build_nara_http_task_kwargs
 from mate_pipelines.nara.client import InqryDiv
 from mate_pipelines.nara.license_limit_collection import (
     build_remaining_license_limit_page_plans,
 )
-
 
 DEFAULT_PAGE_NO = 1
 

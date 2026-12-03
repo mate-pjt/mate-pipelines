@@ -1,16 +1,14 @@
 """Airflow 3.2.1 ORM/API/SDK 경계 검증. 외부 Backend E2E나 scheduler 배포 검증은 아니다."""
 
-from pathlib import Path
 import json
-from types import SimpleNamespace
 import unittest
+from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import Mock, patch
 from uuid import uuid4
 
 import pendulum
 import requests
-from sqlalchemy import select
-
 from airflow import settings
 from airflow.api_fastapi.execution_api.routes.task_instances import get_task_instance_states
 from airflow.dag_processing.dagbag import DagBag
@@ -20,21 +18,22 @@ from airflow.models.serialized_dag import SerializedDagModel
 from airflow.models.taskinstance import TaskInstance, clear_task_instances
 from airflow.models.taskmap import TaskMap
 from airflow.models.xcom import XComModel
+from airflow.sdk.exceptions import AirflowFailException, DownstreamTasksSkipped
 from airflow.sdk.execution_time.task_runner import RuntimeTaskInstance
-from airflow.sdk.exceptions import DownstreamTasksSkipped
 from airflow.serialization.serialized_objects import DagSerialization, LazyDeserializedDAG
 from airflow.ti_deps.dep_context import DepContext
 from airflow.ti_deps.deps.trigger_rule_dep import TriggerRuleDep
 from airflow.utils.state import DagRunState
 from airflow.utils.types import DagRunTriggeredByType, DagRunType
-
-from mate_pipelines.bid_notice_enrichment import collection_run_flow
 from mate_pipelines import task_execution
 from mate_pipelines.backend.client import BackendCollectionRunError
-from airflow.sdk.exceptions import AirflowFailException
+from mate_pipelines.bid_notice_enrichment import collection_run_flow
 from mate_pipelines.bid_notice_enrichment.operation_finalization import (
-    MappedTask, OperationTasks, classify_operation,
+    MappedTask,
+    OperationTasks,
+    classify_operation,
 )
+from sqlalchemy import select
 
 
 class AirflowFinalizationMetadataTests(unittest.TestCase):

@@ -1,11 +1,12 @@
-from dataclasses import replace
 import unittest
+from dataclasses import replace
 from unittest.mock import Mock, patch
 
 from mate_pipelines.backend.client import BackendCollectionRunError
 from mate_pipelines.backfill.bound_initial_base_page import collect_bound_initial_base_page
-from tests import test_backfill_bound_initial_targets as fixtures
 from mate_pipelines.backfill.page_runtime import BackfillRuntime
+
+from tests import test_backfill_bound_initial_targets as fixtures
 
 
 class BoundInitialBasePageTests(unittest.TestCase):

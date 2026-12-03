@@ -36,7 +36,6 @@ from mate_pipelines.pipeline_logging import (
 from mate_pipelines.runtime_config import get_required_env
 from mate_pipelines.task_execution import execute_remote_call
 
-
 KST = "Asia/Seoul"
 UTC = "UTC"
 COLLECTION_RUN_ENDPOINT = "/internal/v1/nara/collection-runs"

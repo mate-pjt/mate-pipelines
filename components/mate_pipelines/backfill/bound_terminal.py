@@ -1,8 +1,16 @@
 """서버 종료와 수집 성공을 구분하고 근거 없는 실패 가산을 만들지 않는다."""
 
-from mate_pipelines.backfill.bound_contract import BoundContext, fields, instant_ns, long_string, number, require, validate_context
-from mate_pipelines.backfill.coverage import coverage_readiness, _timestamp
 from mate_pipelines.backfill.accepted_pages import plan_missing_page_candidates
+from mate_pipelines.backfill.bound_contract import (
+    BoundContext,
+    fields,
+    instant_ns,
+    long_string,
+    number,
+    require,
+    validate_context,
+)
+from mate_pipelines.backfill.coverage import _timestamp, coverage_readiness
 
 
 def execution_result(context: BoundContext, status: str, *, acknowledged: bool = False) -> dict:

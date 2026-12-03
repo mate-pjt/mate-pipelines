@@ -1,8 +1,7 @@
 """고정 기반 이미지가 약속한 Python·Airflow·provider 조합인지 네트워크 없이 확인한다."""
 
-from importlib.metadata import version
 import sys
-
+from importlib.metadata import version
 
 EXPECTED_VERSIONS = {
     "apache-airflow": "3.2.1",

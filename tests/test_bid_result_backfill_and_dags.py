@@ -1,15 +1,13 @@
 import os
-from pathlib import Path
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 import pendulum
 from airflow.dag_processing.dagbag import DagBag
 from airflow.sdk.exceptions import AirflowFailException
-
 from mate_pipelines.bid_result import backfill_runtime
 from mate_pipelines.nara.bid_result_sources import BidResultClientSettings
-
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 DAG_FOLDER = Path(os.environ.get("MATE_PIPELINES_DAG_FOLDER", PROJECT_ROOT / "dags"))

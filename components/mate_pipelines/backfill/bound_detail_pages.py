@@ -9,10 +9,13 @@ from mate_pipelines.backfill.page_runtime import BackfillRuntime
 from mate_pipelines.backfill.planning import _key
 from mate_pipelines.bid_notice_enrichment.page_lifecycle import sync_paginated_page
 from mate_pipelines.nara.license_limit_payloads import (
-    collect_license_limit_source_payload, collect_license_limit_window_source_payload, get_license_limit_total_count,
+    collect_license_limit_source_payload,
+    collect_license_limit_window_source_payload,
+    get_license_limit_total_count,
 )
 from mate_pipelines.nara.participation_region_payloads import (
-    collect_participation_region_window_source_payload, get_participation_region_total_count,
+    collect_participation_region_window_source_payload,
+    get_participation_region_total_count,
 )
 
 

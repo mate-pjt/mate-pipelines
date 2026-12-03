@@ -2,7 +2,6 @@
 
 from datetime import timedelta
 
-
 NARA_API_POOL = "nara_api"
 NARA_HTTP_RETRIES = 2
 NARA_HTTP_RETRY_DELAY = timedelta(minutes=1)

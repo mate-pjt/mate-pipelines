@@ -1,8 +1,9 @@
 import unittest
 from unittest.mock import patch
 
-from mate_pipelines.backend.range_ownership import range_owner_body
 from mate_pipelines.backend.base_amount_client import report_base_amount_automatic_collection_failure
+from mate_pipelines.backend.range_ownership import range_owner_body
+
 from tests import test_backfill_bound_details as fixtures
 
 

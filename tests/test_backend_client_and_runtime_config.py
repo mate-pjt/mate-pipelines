@@ -1,10 +1,9 @@
-import os
 import json
+import os
 import unittest
 from unittest.mock import Mock, patch
 
 import requests
-
 from mate_pipelines.backend.client import (
     BackendCollectionRunError,
     BackendIngestionError,
@@ -18,6 +17,7 @@ from mate_pipelines.backend.client import (
     get_total_notice_count,
     post_source_payload_to_backend,
 )
+from mate_pipelines.remote_errors import RemoteErrorType
 from mate_pipelines.runtime_config import (
     get_env,
     get_env_int,
@@ -25,8 +25,6 @@ from mate_pipelines.runtime_config import (
     get_required_env,
     join_url,
 )
-from mate_pipelines.remote_errors import RemoteErrorType
-
 
 REQUEST_PAYLOAD = {
     "source": "NARA",

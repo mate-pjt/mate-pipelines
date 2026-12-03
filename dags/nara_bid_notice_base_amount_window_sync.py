@@ -1,8 +1,6 @@
 import pendulum
-
 from airflow.sdk import DAG
 from mate_pipelines.base_amount.window_flow import build_window_flow
-
 
 KST = "Asia/Seoul"
 DEFAULT_WINDOW_MINUTES = 5

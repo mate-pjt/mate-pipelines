@@ -17,7 +17,6 @@ from mate_pipelines.bid_result.shared_flow import (
 )
 from mate_pipelines.nara.airflow_config import build_nara_http_task_kwargs
 
-
 SUMMARY_MAPPED_TASK_ID = "sync_summary_target"
 
 

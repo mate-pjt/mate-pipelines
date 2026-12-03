@@ -3,7 +3,6 @@ import unittest
 from unittest.mock import Mock, patch
 
 from airflow.sdk.exceptions import AirflowFailException
-
 from mate_pipelines.nara.purchase_item_payloads import PurchaseItemPayloadError
 from mate_pipelines.purchase_item_automatic import (
     sync_purchase_item_window_page,
@@ -11,7 +10,6 @@ from mate_pipelines.purchase_item_automatic import (
 )
 from mate_pipelines.remote_errors import RemoteErrorType
 from mate_pipelines.task_execution import FinalRemoteCallFailure
-
 
 TOKEN = "11111111-2222-3333-4444-555555555555"
 TARGET = {

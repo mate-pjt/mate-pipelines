@@ -1,6 +1,6 @@
-import pendulum
 from datetime import timedelta
 
+import pendulum
 from airflow.sdk import DAG, get_current_context, task
 from mate_pipelines.backend.client import post_source_payload_to_backend
 from mate_pipelines.nara.airflow_config import build_nara_http_task_kwargs
@@ -18,7 +18,6 @@ from mate_pipelines.runtime_config import (
     get_required_env,
     join_url,
 )
-
 
 KST = "Asia/Seoul"
 DEFAULT_NUM_OF_ROWS = 100

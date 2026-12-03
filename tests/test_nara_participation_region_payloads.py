@@ -11,7 +11,6 @@ from mate_pipelines.nara.participation_region_payloads import (
     get_participation_region_total_count,
 )
 
-
 QUERY_WINDOW = {
     "collectionMode": "INCREMENTAL",
     "inqryBgnDt": "202607180000",

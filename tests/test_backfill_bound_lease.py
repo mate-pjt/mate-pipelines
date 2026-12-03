@@ -1,12 +1,13 @@
 import copy
+import unittest
 from dataclasses import replace
 from threading import Event, Thread
 from time import monotonic
-import unittest
 from unittest.mock import Mock, patch
 
+from mate_pipelines.backfill.bound_lease import BoundExecutionStopped, BoundLease
+
 from tests.test_backfill_bound_bootstrap import bound_fixture
-from mate_pipelines.backfill.bound_lease import BoundLease, BoundExecutionStopped
 
 
 class BoundLeaseTests(unittest.TestCase):

@@ -1,16 +1,21 @@
 import copy
+import unittest
 from contextlib import ExitStack
 from dataclasses import replace
-import unittest
 from unittest.mock import Mock, patch
+
+from mate_pipelines.backend.client import BackendIngestionError
+from mate_pipelines.backfill.bound_execution import (
+    SourceRetriesExhausted,
+    collect_source_with_retry,
+    execute_bound_attempt,
+)
+from mate_pipelines.backfill.page_runtime import BackfillRuntime
+from mate_pipelines.nara.client import NaraApiError
+from mate_pipelines.remote_errors import RemoteErrorType
 
 from tests.test_backfill_bound_bootstrap import bound_fixture
 from tests.test_backfill_bound_terminal import ready_fixture, terminal_fixture
-from mate_pipelines.backfill.bound_execution import execute_bound_attempt, collect_source_with_retry, SourceRetriesExhausted
-from mate_pipelines.backfill.page_runtime import BackfillRuntime
-from mate_pipelines.backend.client import BackendIngestionError
-from mate_pipelines.nara.client import NaraApiError
-from mate_pipelines.remote_errors import RemoteErrorType
 
 
 class FakeLease:
@@ -27,8 +32,9 @@ class FakeLease:
 class BoundExecutionTests(unittest.TestCase):
     def test_list_success_is_not_final_details_success(self):
         from types import SimpleNamespace
-        from mate_pipelines.backfill.bound_execution import _collect_and_report
+
         from mate_pipelines.backfill.bound_contract import profile_operations
+        from mate_pipelines.backfill.bound_execution import _collect_and_report
         for profile, detail_success in (("LIST_ONLY", True), ("LIST_WITH_DETAILS", True), ("LIST_WITH_DETAILS", False)):
             context = replace(self.context, collection_profile=profile,
                 expected_operations=profile_operations(profile, self.context.plan))
@@ -141,8 +147,8 @@ class BoundExecutionTests(unittest.TestCase):
 
     def test_lost_terminal_response_after_heartbeat_observed_completion_reads_without_repost(self):
         from mate_pipelines.backfill.bound_execution import _submit_terminal
-        from mate_pipelines.backfill.bound_terminal import build_report
         from mate_pipelines.backfill.bound_lease import BoundLease
+        from mate_pipelines.backfill.bound_terminal import build_report
         ended = copy.deepcopy(self.progress)
         ended.update(targetStatus="SUCCEEDED", currentValidity="INACTIVE")
         fetch = Mock(return_value=ended)

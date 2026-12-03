@@ -1,12 +1,11 @@
 """접수 snapshot을 검산해 후속 조정에 사용할 누락 후보만 계산한다."""
 
+import re
 from dataclasses import dataclass
 from datetime import datetime
-import re
 
-from mate_pipelines.backfill.planning import BackfillGroup, BackfillPlan, BackfillWindow, SUPPORTED_GROUPS
+from mate_pipelines.backfill.planning import SUPPORTED_GROUPS, BackfillGroup, BackfillPlan, BackfillWindow
 from mate_pipelines.backfill.window_execution import WindowExecutionLimits
-
 
 OPERATION_STATUSES = frozenset({"PENDING", "RUNNING", "COMPLETED", "PARTIALLY_FAILED", "FAILED", "SKIPPED", "ABORTED"})
 NORMALIZATION_STATUSES = frozenset({"RECEIVED", "PROCESSING", "RETRY_WAIT", "PROCESSED", "PARTIALLY_PROCESSED", "FAILED"})

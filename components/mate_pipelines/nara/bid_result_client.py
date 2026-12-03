@@ -1,10 +1,10 @@
 """나라장터 낙찰정보서비스 원문 페이지 호출 계층."""
 
 import re
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime
 from types import MappingProxyType
-from typing import Mapping
 
 from mate_pipelines.nara.bid_notice_sources import BidNoticeBusinessType
 from mate_pipelines.nara.bid_result_sources import (
@@ -17,7 +17,6 @@ from mate_pipelines.nara.bid_result_sources import (
 )
 from mate_pipelines.nara.client import fetch_nara_json
 from mate_pipelines.runtime_config import join_url
-
 
 WINDOW_DATETIME_PATTERN = re.compile(r"[0-9]{12}")
 

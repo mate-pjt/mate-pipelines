@@ -12,7 +12,6 @@ from mate_pipelines.nara.industry_payloads import (
     validate_industry_master_num_of_rows,
 )
 
-
 INDUSTRY_PAYLOAD = {
     "response": {
         "header": {"resultCode": "00", "resultMsg": "NORMAL SERVICE."},

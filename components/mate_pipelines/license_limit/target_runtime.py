@@ -19,7 +19,6 @@ from mate_pipelines.runtime_config import (
     join_url,
 )
 
-
 DEFAULT_TIMEOUT_SECONDS = 10
 LICENSE_LIMIT_TARGET_ENDPOINT_PATH = (
     "/internal/v1/nara/bid-notices/license-limit-collection-targets"

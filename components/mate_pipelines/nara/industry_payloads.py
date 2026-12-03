@@ -5,7 +5,6 @@ import pendulum
 from mate_pipelines.nara.client import fetch_industry_master_page
 from mate_pipelines.nara.keys import SOURCE, build_industry_master_request_key, build_industry_sync_page_key
 
-
 INDUSTRY_MASTER_OPERATION = "getIndstrytyBaseLawrgltInfoList"
 INDUSTRY_MASTER_ENDPOINT_PATH = (
     "/internal/v1/nara/industry-master/source-payloads/ingest"

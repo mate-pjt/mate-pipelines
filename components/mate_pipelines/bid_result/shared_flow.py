@@ -18,7 +18,6 @@ from mate_pipelines.bid_result.runtime import (
 )
 from mate_pipelines.nara.airflow_config import build_nara_http_task_kwargs
 
-
 READINESS_POKE_INTERVAL_SECONDS = 60
 READINESS_TIMEOUT_SECONDS = 30 * 60
 BID_RESULT_PRIORITY_WEIGHT = 10

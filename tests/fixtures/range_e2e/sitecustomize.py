@@ -6,7 +6,6 @@
 
 import os
 
-
 OFFICIAL_BASE = "https://apis.data.go.kr/1230000/as/ScsbidInfoService"
 RESULT_OPERATIONS = frozenset({
     "getOpengResultListInfoCnstwk", "getScsbidListSttusCnstwk", "getOpengResultListInfoCnstwkPreparPcDetail",

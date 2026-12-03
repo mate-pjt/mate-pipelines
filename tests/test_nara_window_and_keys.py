@@ -1,7 +1,6 @@
 import unittest
 
 import pendulum
-
 from mate_pipelines.nara.keys import (
     build_industry_master_request_key,
     build_license_limit_request_key,

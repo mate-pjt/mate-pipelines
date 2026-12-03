@@ -6,7 +6,6 @@ from typing import Final
 
 from mate_pipelines.remote_errors import RemoteErrorType
 
-
 PIPELINE_LOGGER_PREFIX: Final = "mate.pipeline"
 
 

@@ -6,9 +6,7 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 
 import requests
-
 from mate_pipelines.backend import industry_master_client as client
-
 
 # MAT-267 producer export 전체를 byte 보존한다. HTTP envelope는 MockMvc 결과이며
 # compatibility/rejection 배열은 파생 예시다. 최종 source provenance는 plan §15에 기록한다.

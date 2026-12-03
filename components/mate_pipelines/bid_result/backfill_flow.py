@@ -19,7 +19,6 @@ from mate_pipelines.bid_result.shared_flow import (
 )
 from mate_pipelines.nara.airflow_config import build_nara_http_task_kwargs
 
-
 FIRST_PAGE_MAPPED_TASK_ID = "sync_window_first_page"
 REMAINING_PAGE_MAPPED_TASK_ID = "sync_window_remaining_page"
 MAX_DETAIL_TARGETS = 100

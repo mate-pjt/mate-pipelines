@@ -1,18 +1,17 @@
 """범위 시도의 HTTP 증거를 호출자 문맥과 대조하며 쓰기 권한을 만들지 않는다."""
 
-from dataclasses import dataclass
-from datetime import datetime, timezone
 import re
+from dataclasses import dataclass
+from datetime import UTC, datetime
 from uuid import UUID
 
 from mate_pipelines.backend.client import BackendCollectionRunError
 from mate_pipelines.backfill.accepted_pages import plan_missing_page_candidates
 from mate_pipelines.backfill.claim_key import build_claim_key
-from mate_pipelines.backfill.renewal_key import build_renewal_key
 from mate_pipelines.backfill.planning import BackfillPlan, BackfillWindow
+from mate_pipelines.backfill.renewal_key import build_renewal_key
 from mate_pipelines.backfill.window_execution import WindowExecutionLimits
 from mate_pipelines.nara.bid_notice_sources import BID_NOTICE_SOURCE_CONFIGS
-
 
 LONG_MAX = 2**63 - 1
 CLAIM_VALIDITIES = {"NOT_CLAIMED", "VALID", "LEASE_EXPIRED", "PROCESSING_DEADLINE_EXCEEDED"}
@@ -66,10 +65,10 @@ def instant_ns(value: object) -> int:
     match = re.fullmatch(r"([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2})(?:\.([0-9]{3}|[0-9]{6}|[0-9]{9}))?Z", value)
     require(match is not None)
     try:
-        stamp = datetime.strptime(match[1], "%Y-%m-%dT%H:%M:%S").replace(tzinfo=timezone.utc)
+        stamp = datetime.strptime(match[1], "%Y-%m-%dT%H:%M:%S").replace(tzinfo=UTC)
     except ValueError:
         require(False)
-    delta = stamp - datetime(1970, 1, 1, tzinfo=timezone.utc)
+    delta = stamp - datetime(1970, 1, 1, tzinfo=UTC)
     return (delta.days * 86400 + delta.seconds) * 10**9 + int((match[2] or "").ljust(9, "0"))
 
 

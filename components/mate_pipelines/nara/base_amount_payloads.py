@@ -9,13 +9,12 @@ import pendulum
 
 from mate_pipelines.nara.client import (
     InqryDiv,
-    fetch_bid_price_calculation_a_bid_notice,
     fetch_base_amount_bid_notice,
     fetch_base_amount_window_page,
+    fetch_bid_price_calculation_a_bid_notice,
     is_nara_no_data_response,
 )
 from mate_pipelines.nara.keys import build_request_key
-
 
 BASE_AMOUNT_COLLECTION_OPERATION = "BASE_AMOUNT"
 BASE_AMOUNT_SOURCE_OPERATION = "BASE_AMOUNT"

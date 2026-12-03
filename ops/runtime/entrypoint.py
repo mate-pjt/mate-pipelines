@@ -6,7 +6,6 @@ from urllib.parse import urlsplit
 
 from cryptography.fernet import Fernet
 
-
 SERVICES = {"scheduler", "dag-processor", "api-server"}
 AUTOMATIC_ACTIONS = (
     "_AIRFLOW_DB_MIGRATE", "_AIRFLOW_DB_UPGRADE", "_AIRFLOW_WWW_USER_CREATE", "_PIP_ADDITIONAL_REQUIREMENTS",

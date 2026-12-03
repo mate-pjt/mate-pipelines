@@ -3,7 +3,7 @@
 from datetime import timedelta
 
 import pendulum
-from airflow.sdk import DAG, task, PokeReturnValue
+from airflow.sdk import DAG, PokeReturnValue, task
 
 
 @task.sensor(mode="reschedule", poke_interval=1, timeout=2, retries=1,

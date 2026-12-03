@@ -3,9 +3,9 @@
 from mate_pipelines.backend.client import TERMINAL_OPERATION_STATUSES
 from mate_pipelines.backfill.bound_contract import require, validate_operation_states
 from mate_pipelines.backfill.bound_detail_client import complete_bound_operation
+from mate_pipelines.backfill.bound_lease import BoundExecutionStopped
 from mate_pipelines.backfill.bound_notice_client import fetch_bound_notice_page
 from mate_pipelines.backfill.bound_restriction_stage import execute_bound_restriction_stage
-from mate_pipelines.backfill.bound_lease import BoundExecutionStopped
 
 
 def _states(context, lease):

@@ -3,7 +3,10 @@
 from mate_pipelines.backfill.bound_contract import number, require
 from mate_pipelines.backfill.bound_detail_client import stage_identity
 from mate_pipelines.backfill.bound_target_pages import post_bound_source_payload
-from mate_pipelines.nara.base_amount_payloads import collect_automatic_base_amount_source_payload, get_base_amount_total_count
+from mate_pipelines.nara.base_amount_payloads import (
+    collect_automatic_base_amount_source_payload,
+    get_base_amount_total_count,
+)
 from mate_pipelines.nara.client import count_nara_response_items
 
 

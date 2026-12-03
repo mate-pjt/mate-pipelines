@@ -1,6 +1,7 @@
 from datetime import timedelta
 
 from airflow.sdk import PokeReturnValue, get_current_context, task
+
 from mate_pipelines.industry_master import sync_runtime
 from mate_pipelines.nara.airflow_config import build_nara_http_task_kwargs
 

@@ -3,7 +3,9 @@
 import requests
 
 from mate_pipelines.backend.client import (
-    BackendRemoteError, _build_json_headers, _request_backend_json,
+    BackendRemoteError,
+    _build_json_headers,
+    _request_backend_json,
 )
 from mate_pipelines.nara.industry_payloads import INDUSTRY_MASTER_OPERATION
 

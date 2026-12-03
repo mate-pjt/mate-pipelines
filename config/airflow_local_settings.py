@@ -3,7 +3,6 @@
 import multiprocessing as _multiprocessing
 import os as _os
 
-
 __all__: tuple[str, ...] = ()
 
 _START_METHOD_ENV = "MATE_AIRFLOW_LOCAL_EXECUTOR_START_METHOD"

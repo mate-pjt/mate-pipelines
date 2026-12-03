@@ -1,4 +1,5 @@
 from airflow.sdk.exceptions import AirflowFailException
+
 from mate_pipelines.backend.client import complete_collection_operation
 from mate_pipelines.bid_notice_enrichment.page_lifecycle import (
     PagePayloadError,
@@ -32,7 +33,6 @@ from mate_pipelines.runtime_config import (
     join_url,
 )
 from mate_pipelines.task_execution import execute_remote_call
-
 
 DEFAULT_TIMEOUT_SECONDS = 10
 BID_NOTICE_COLLECTION_OPERATION = "BID_NOTICE_LIST"

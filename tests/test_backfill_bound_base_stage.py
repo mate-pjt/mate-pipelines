@@ -4,8 +4,8 @@ from unittest.mock import Mock, patch
 from mate_pipelines.backfill.bound_base_stage import execute_bound_base_stage
 from mate_pipelines.backfill.bound_lease import BoundExecutionStopped
 from mate_pipelines.nara.client import NaraApiError
-from tests import test_backfill_bound_initial_base_page as fixtures
 
+from tests import test_backfill_bound_initial_base_page as fixtures
 
 MODULE = "mate_pipelines.backfill.bound_base_stage."
 

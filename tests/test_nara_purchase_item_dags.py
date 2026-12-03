@@ -1,14 +1,13 @@
 import os
-from pathlib import Path
 import unittest
+from pathlib import Path
 from unittest.mock import Mock, patch
 
 from airflow.dag_processing.dagbag import DagBag
 from airflow.sdk.exceptions import AirflowFailException
 from airflow.utils.state import TaskInstanceState
-from mate_pipelines.purchase_item import manual_runtime
 from mate_pipelines.bid_notice_enrichment import collection_run_flow
-
+from mate_pipelines.purchase_item import manual_runtime
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 DAG_FOLDER = Path(os.environ.get("MATE_PIPELINES_DAG_FOLDER", PROJECT_ROOT / "dags"))

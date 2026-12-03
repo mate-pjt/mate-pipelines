@@ -3,7 +3,6 @@ import unittest
 from unittest.mock import Mock, patch
 
 from airflow.sdk.exceptions import AirflowFailException
-
 from mate_pipelines.pipeline_logging import PipelineEventCode, PipelineLogContext
 from mate_pipelines.remote_errors import RemoteCallError, RemoteErrorType
 from mate_pipelines.task_execution import (
