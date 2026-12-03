@@ -225,7 +225,7 @@ class BackfillWindowExecutionTests(unittest.TestCase):
         self.assertEqual([call["params"]["pageNo"] for call in self.source_calls[:6]], [1] * 6)
         self.assertEqual([(group.page_count, group.total_count) for group in result.groups], [(3, 5)] * 6)
         self.assertEqual(len({payload["requestKey"] for payload in self.delivered}), 18)
-        for source, delivered in zip(self.source_calls, self.delivered, strict=False):
+        for source, delivered in zip(self.source_calls, self.delivered, strict=True):
             self.assertIs(source["raw"], delivered["payloadJson"])
             self.assertEqual(delivered["collectionRunId"], 101)
             self.assertEqual(delivered["collectionOperation"], "BID_NOTICE_LIST")
@@ -325,7 +325,8 @@ class BackfillWindowExecutionTests(unittest.TestCase):
         result = self.collect()
         self.assertEqual((result.groups[0].page_count, result.groups[0].total_count), (2, 2))
         self.assertEqual([call["params"]["pageNo"] for call in self.source_calls], [1, 2])
-        for delivered, source in zip(self.delivered, self.source_calls, strict=False):
+        self.assertEqual(len(self.delivered), 2)
+        for delivered, source in zip(self.delivered, self.source_calls, strict=True):
             self.assertIs(delivered["payloadJson"], source["raw"])
             self.assertEqual(delivered["payloadJson"]["response"]["body"]["totalCount"], "2")
 
