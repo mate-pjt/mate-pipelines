@@ -38,18 +38,31 @@ def allowed_path(method, path, surface="backend"):
     if parsed.scheme or parsed.netloc or parsed.fragment:
         return False
     if parsed.query:
-        if (surface == "backend" and method == "GET" and path == parsed.path + "?" + parsed.query
-                and re.fullmatch(r"/internal/v1/nara/collection-runs/[1-9][0-9]*/operations/BID_RESULT/unresolved-targets", parsed.path)):
-            return bool(re.fullmatch(r"limit=1000(?:&afterTargetId=[1-9][0-9]*)?|afterTargetId=[1-9][0-9]*&limit=1000", parsed.query))
+        if (
+            surface == "backend"
+            and method == "GET"
+            and path == parsed.path + "?" + parsed.query
+            and re.fullmatch(
+                r"/internal/v1/nara/collection-runs/[1-9][0-9]*/operations/BID_RESULT/unresolved-targets", parsed.path
+            )
+        ):
+            return bool(
+                re.fullmatch(
+                    r"limit=1000(?:&afterTargetId=[1-9][0-9]*)?|afterTargetId=[1-9][0-9]*&limit=1000", parsed.query
+                )
+            )
         if (surface == "backend" and method == "GET" and path == parsed.path + "?" + parsed.query
                 and re.fullmatch(r"/internal/v1/nara/range-collection/attempts/[1-9][0-9]*/notices", parsed.path)):
             return notice_query(parsed.query)
         # 실제 bound client의 두 소유 identity만 허용하고 query를 목적지 선택에 사용하지 않는다.
         return bool(
-            surface == "backend" and method == "GET"
+            surface == "backend"
+            and method == "GET"
             and path == parsed.path + "?" + parsed.query
             and re.fullmatch(r"/internal/v1/nara/range-collection/attempts/[1-9][0-9]*/progress", parsed.path)
-            and re.fullmatch(r"requestId=[1-9][0-9]*&targetId=[1-9][0-9]*|targetId=[1-9][0-9]*&requestId=[1-9][0-9]*", parsed.query)
+            and re.fullmatch(
+                r"requestId=[1-9][0-9]*&targetId=[1-9][0-9]*|targetId=[1-9][0-9]*&requestId=[1-9][0-9]*", parsed.query
+            )
         )
     if parsed.path != path:
         return False
@@ -65,22 +78,38 @@ def allowed_path(method, path, surface="backend"):
     if surface != "backend":
         return False
     if method == "GET":
-        return bool(re.fullmatch(r"/internal/v1/nara/range-collection/attempts/[1-9][0-9]*/progress", path)
-                    or re.fullmatch(r"/internal/v1/nara/collection-runs/[1-9][0-9]*/operations/" + DETAIL_OPERATIONS + "/readiness", path)
-                    or path == "/actuator/health")
+        return bool(
+            re.fullmatch(r"/internal/v1/nara/range-collection/attempts/[1-9][0-9]*/progress", path)
+            or re.fullmatch(
+                r"/internal/v1/nara/collection-runs/[1-9][0-9]*/operations/" + DETAIL_OPERATIONS + "/readiness", path
+            )
+            or path == "/actuator/health"
+        )
     return method == "POST" and bool(
-        path in {"/internal/v1/nara/source-payloads",
-                 "/internal/v1/nara/bid-notice-license-limits/source-payloads/ingest",
-                 "/internal/v1/nara/bid-notice-participation-regions/source-payloads",
-                 "/internal/v1/nara/bid-notice-base-amounts/source-payloads",
-                 "/internal/v1/nara/bid-result-source-payloads",
-                 "/internal/v1/nara/bid-notices/base-amount-collection-failures"}
+        path
+        in {
+            "/internal/v1/nara/source-payloads",
+            "/internal/v1/nara/bid-notice-license-limits/source-payloads/ingest",
+            "/internal/v1/nara/bid-notice-participation-regions/source-payloads",
+            "/internal/v1/nara/bid-notice-base-amounts/source-payloads",
+            "/internal/v1/nara/bid-result-source-payloads",
+            "/internal/v1/nara/bid-notices/base-amount-collection-failures",
+        }
         or re.fullmatch(r"/internal/v1/nara/bid-result-targets/[1-9][0-9]*/failures", path)
         or re.fullmatch(r"/internal/v1/nara/collection-runs/[1-9][0-9]*/operations/BID_RESULT/detail-targets", path)
-        or re.fullmatch(r"/internal/v1/nara/range-collection/attempts/[1-9][0-9]*/initial-targets/(?:BASE_AMOUNT|A_VALUE|BID_RESULT_SUMMARY)", path)
-        or re.fullmatch(r"/internal/v1/nara/range-collection/attempts/[1-9][0-9]*/(?:claim|lease-renewals|terminal)", path)
-        or re.fullmatch(r"/internal/v1/nara/range-collection/attempts/[1-9][0-9]*/operations/"
-                        + DETAIL_OPERATIONS + r"/(?:completions|failures)", path)
+        or re.fullmatch(
+            r"/internal/v1/nara/range-collection/attempts/[1-9][0-9]*/initial-targets/(?:BASE_AMOUNT|A_VALUE|BID_RESULT_SUMMARY)",
+            path,
+        )
+        or re.fullmatch(
+            r"/internal/v1/nara/range-collection/attempts/[1-9][0-9]*/(?:claim|lease-renewals|terminal)", path
+        )
+        or re.fullmatch(
+            r"/internal/v1/nara/range-collection/attempts/[1-9][0-9]*/operations/"
+            + DETAIL_OPERATIONS
+            + r"/(?:completions|failures)",
+            path,
+        )
     )
 
 
@@ -122,7 +151,11 @@ class GatewayHandler(BaseHTTPRequestHandler):
             self.reject(400)
             return
         lengths = self.headers.get_all("Content-Length", [])
-        if self.headers.get("Transfer-Encoding") or len(lengths) > 1 or len(self.headers.get_all("Authorization", [])) > 1:
+        if (
+            self.headers.get("Transfer-Encoding")
+            or len(lengths) > 1
+            or len(self.headers.get_all("Authorization", [])) > 1
+        ):
             self.reject(400)
             return
         raw_length = lengths[0] if lengths else "0"

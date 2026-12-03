@@ -131,16 +131,25 @@ class BackfillWindowExecutionTests(unittest.TestCase):
     def coverage(self, persisted=False):
         verified = self.readiness_status == "VERIFIED"
         return {
-            "status": self.readiness_status, "queryProof": "COMPLETE" if verified else "PENDING",
-            "normalization": "COMPLETE" if verified else "PENDING", "reason": None,
-            "checkedAt": "2026-09-03T00:00:00Z", "verifiedAt": "2026-09-03T00:00:00Z" if persisted else None,
-            "groups": [{
-                "sourceOperation": group.source_operation, "queryType": group.query_type,
-                "queryProof": "COMPLETE" if verified else "PENDING", "normalization": "COMPLETE" if verified else "PENDING",
-                "reason": None, "totalCount": self.total_count if verified else None,
-                "expectedPageCount": len(self.plan.page_numbers(self.total_count)) if verified else None,
-                "receivedPageCount": len(self.plan.page_numbers(self.total_count)) if verified else 0,
-            } for group in self.plan.groups],
+            "status": self.readiness_status,
+            "queryProof": "COMPLETE" if verified else "PENDING",
+            "normalization": "COMPLETE" if verified else "PENDING",
+            "reason": None,
+            "checkedAt": "2026-09-03T00:00:00Z",
+            "verifiedAt": "2026-09-03T00:00:00Z" if persisted else None,
+            "groups": [
+                {
+                    "sourceOperation": group.source_operation,
+                    "queryType": group.query_type,
+                    "queryProof": "COMPLETE" if verified else "PENDING",
+                    "normalization": "COMPLETE" if verified else "PENDING",
+                    "reason": None,
+                    "totalCount": self.total_count if verified else None,
+                    "expectedPageCount": len(self.plan.page_numbers(self.total_count)) if verified else None,
+                    "receivedPageCount": len(self.plan.page_numbers(self.total_count)) if verified else 0,
+                }
+                for group in self.plan.groups
+            ],
         }
 
     def collect(self):

@@ -152,7 +152,9 @@ def _collect_and_report(*, context, runtime, lease, progress, failures):
             return _submit_terminal(report, context=context, runtime=runtime, lease=lease)
         if poll < 299:
             lease.pause(5)
-    return _submit_terminal(build_report(context, failures=list(failures.values())), context=context, runtime=runtime, lease=lease)
+    return _submit_terminal(
+        build_report(context, failures=list(failures.values())), context=context, runtime=runtime, lease=lease
+    )
 
 
 def execute_bound_attempt(*, conf, dag_run_id, runtime, enabled=False, clock=monotonic, lease_factory=BoundLease):
@@ -198,11 +200,23 @@ def execute_bound_attempt(*, conf, dag_run_id, runtime, enabled=False, clock=mon
                            fetch_progress=fetch_progress, renew=renew, clock=clock) as lease:
             failures = {}
             try:
-                return _collect_and_report(context=context, runtime=runtime, lease=lease, progress=progress, failures=failures)
+                return _collect_and_report(
+                    context=context, runtime=runtime, lease=lease, progress=progress, failures=failures
+                )
             except Exception:
-                return _submit_terminal(build_report(context, failures=list(failures.values())), context=context, runtime=runtime, lease=lease)
+                return _submit_terminal(
+                    build_report(context, failures=list(failures.values())),
+                    context=context,
+                    runtime=runtime,
+                    lease=lease,
+                )
     except Exception:
         if context is not None:
             return execution_result(context, "UNCONFIRMED_UNACKNOWLEDGED")
-        return {**identity, "runId": None, "status": "UNCONFIRMED_UNACKNOWLEDGED",
-                "terminalAcknowledged": False, "collectionSucceeded": False}
+        return {
+            **identity,
+            "runId": None,
+            "status": "UNCONFIRMED_UNACKNOWLEDGED",
+            "terminalAcknowledged": False,
+            "collectionSucceeded": False,
+        }

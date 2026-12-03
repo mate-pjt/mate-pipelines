@@ -23,8 +23,12 @@ class BoundDetailClientTests(unittest.TestCase):
         ready, _ = ready_fixture(self.context, self.fixture.progress)
         ready.update(operation="BASE_AMOUNT", coverage=None, targetSummary={"selectedTargetCount": 0,
             "sourcePayloadReceivedTargetCount": 0, "externalCallFailedTargetCount": 0, "missingTargetCount": 0})
-        with patch("mate_pipelines.backfill.bound_detail_client.requests.get", return_value=self.fixture.response(ready)):
-            result = fetch_bound_operation_readiness("https://fixture.invalid", context=self.context, operation="BASE_AMOUNT")
+        with patch(
+            "mate_pipelines.backfill.bound_detail_client.requests.get", return_value=self.fixture.response(ready)
+        ):
+            result = fetch_bound_operation_readiness(
+                "https://fixture.invalid", context=self.context, operation="BASE_AMOUNT"
+            )
         self.assertEqual(result["targetSummary"]["selectedTargetCount"], 0)
         with self.assertRaises(BackendCollectionRunError):
             _validate_collection_operation_readiness(ready, 42, "BASE_AMOUNT")
@@ -36,8 +40,12 @@ class BoundDetailClientTests(unittest.TestCase):
         from tests.test_backfill_bound_terminal import ready_fixture
         ready, _ = ready_fixture(self.context, self.fixture.progress)
         ready.update(operation="LICENSE_LIMIT", coverage=None)
-        with patch("mate_pipelines.backfill.bound_detail_client.requests.get", return_value=self.fixture.response(ready)) as get:
-            result = fetch_bound_operation_readiness("https://fixture.invalid", context=self.context, operation="LICENSE_LIMIT")
+        with patch(
+            "mate_pipelines.backfill.bound_detail_client.requests.get", return_value=self.fixture.response(ready)
+        ) as get:
+            result = fetch_bound_operation_readiness(
+                "https://fixture.invalid", context=self.context, operation="LICENSE_LIMIT"
+            )
         self.assertEqual(result, ready)
         self.assertTrue(get.call_args.args[0].endswith("/collection-runs/42/operations/LICENSE_LIMIT/readiness"))
         self.assertEqual(get.call_args.kwargs["timeout"], 10)
@@ -62,13 +70,17 @@ class BoundDetailClientTests(unittest.TestCase):
 
     def test_fixed_profile_order_excludes_purchase_only_for_construction(self):
         sources = {s.source_operation for s in BID_NOTICE_SOURCE_CONFIGS if s.business_type.value == "CONSTRUCTION"}
-        plan = replace(self.fixture.plan, groups=tuple(g for g in self.fixture.plan.groups if g.source_operation in sources))
+        plan = replace(
+            self.fixture.plan, groups=tuple(g for g in self.fixture.plan.groups if g.source_operation in sources)
+        )
         self.assertEqual(profile_operations("LIST_WITH_DETAILS", plan),
             ("BID_NOTICE_LIST", "LICENSE_LIMIT", "PARTICIPATION_REGION", "BASE_AMOUNT", "BID_RESULT"))
         self.assertIn("PURCHASE_ITEM", self.context.expected_operations)
 
     def test_completion_has_exact_owner_and_preserves_partial_result(self):
-        with patch("mate_pipelines.backfill.bound_detail_client.requests.post", return_value=self.fixture.response(self.result)) as post:
+        with patch(
+            "mate_pipelines.backfill.bound_detail_client.requests.post", return_value=self.fixture.response(self.result)
+        ) as post:
             result = complete_bound_operation("https://fixture.invalid", context=self.context,
                 operation="LICENSE_LIMIT", auth_token="fixture")
         self.assertEqual(result, self.result)
@@ -83,8 +95,12 @@ class BoundDetailClientTests(unittest.TestCase):
     def test_failure_uses_safe_fixed_reason_and_retains_terminal_response(self):
         data = {"collectionRunId": 42, "runStatus": "RUNNING", "operation": "LICENSE_LIMIT",
             "operationStatus": "FAILED", "skippedOperations": [], "abortedOperations": [], "duplicate": False}
-        with patch("mate_pipelines.backfill.bound_detail_client.requests.post", return_value=self.fixture.response(data)) as post:
-            self.assertEqual(fail_bound_operation("https://fixture.invalid", context=self.context, operation="LICENSE_LIMIT"), data)
+        with patch(
+            "mate_pipelines.backfill.bound_detail_client.requests.post", return_value=self.fixture.response(data)
+        ) as post:
+            self.assertEqual(
+                fail_bound_operation("https://fixture.invalid", context=self.context, operation="LICENSE_LIMIT"), data
+            )
         self.assertTrue(post.call_args.args[0].endswith("/LICENSE_LIMIT/failures"))
         self.assertEqual(post.call_args.kwargs["json"]["errorCode"], "BOUND_DETAIL_COLLECTION_FAILED")
 

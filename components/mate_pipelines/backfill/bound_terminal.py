@@ -98,7 +98,9 @@ def validate_terminal_response(data: dict, context: BoundContext, report: dict) 
             require(next_at is None and identity not in reported)
             review_required = True
         if group["outcome"] in {"SOURCE_FAILED", "NORMALIZATION_FAILED"}:
-            expected_kind = "SOURCE_RETRIES_EXHAUSTED" if group["outcome"] == "SOURCE_FAILED" else "NORMALIZATION_FAILED"
+            expected_kind = (
+                "SOURCE_RETRIES_EXHAUSTED" if group["outcome"] == "SOURCE_FAILED" else "NORMALIZATION_FAILED"
+            )
             require(reported.get(identity) == expected_kind and count > 0
                     and (next_at is None) == (count >= 4))
             review_required = review_required or count >= 4
@@ -116,12 +118,39 @@ def validate_terminal_response(data: dict, context: BoundContext, report: dict) 
 
 def validate_readiness(data: dict, context: BoundContext) -> dict:
     """기존 readiness의 숫자·그룹·완료 근거를 읽고 INVALID도 실패 근거로 보존한다."""
-    fields(data, "collectionRunId operation sourcePayloadCount pendingPayloadCount processedPayloadCount partiallyProcessedPayloadCount failedPayloadCount itemCount failedItemCount targetSummary bidResultStage readyToComplete coverage")
-    require(number(data["collectionRunId"]) == context.claim.run_id and data["operation"] == "BID_NOTICE_LIST"
-            and data["targetSummary"] is None and data["bidResultStage"] is None and type(data["readyToComplete"]) is bool)
-    for key in ("sourcePayloadCount", "pendingPayloadCount", "processedPayloadCount", "partiallyProcessedPayloadCount", "failedPayloadCount", "itemCount", "failedItemCount"):
+    fields(
+        data,
+        "collectionRunId operation sourcePayloadCount pendingPayloadCount processedPayloadCount partiallyProcessedPayloadCount failedPayloadCount itemCount failedItemCount targetSummary bidResultStage readyToComplete coverage",
+    )
+    require(
+        number(data["collectionRunId"]) == context.claim.run_id
+        and data["operation"] == "BID_NOTICE_LIST"
+        and data["targetSummary"] is None
+        and data["bidResultStage"] is None
+        and type(data["readyToComplete"]) is bool
+    )
+    for key in (
+        "sourcePayloadCount",
+        "pendingPayloadCount",
+        "processedPayloadCount",
+        "partiallyProcessedPayloadCount",
+        "failedPayloadCount",
+        "itemCount",
+        "failedItemCount",
+    ):
         require(type(data[key]) is int and 0 <= data[key] <= 2**63 - 1)
-    require(data["sourcePayloadCount"] == sum(data[k] for k in ("pendingPayloadCount", "processedPayloadCount", "partiallyProcessedPayloadCount", "failedPayloadCount")))
+    require(
+        data["sourcePayloadCount"]
+        == sum(
+            data[k]
+            for k in (
+                "pendingPayloadCount",
+                "processedPayloadCount",
+                "partiallyProcessedPayloadCount",
+                "failedPayloadCount",
+            )
+        )
+    )
     require(data["failedItemCount"] <= data["itemCount"])
     coverage = fields(data["coverage"], "status queryProof normalization reason checkedAt verifiedAt groups")
     require(coverage["status"] in {"PENDING", "INVALID", "VERIFIED"})
@@ -131,7 +160,10 @@ def validate_readiness(data: dict, context: BoundContext) -> dict:
     require(type(coverage["groups"]) is list and len(coverage["groups"]) == len(context.plan.groups))
     seen = set()
     for group in coverage["groups"]:
-        fields(group, "sourceOperation queryType queryProof normalization reason expectedPageCount receivedPageCount totalCount")
+        fields(
+            group,
+            "sourceOperation queryType queryProof normalization reason expectedPageCount receivedPageCount totalCount",
+        )
         identity = (group["sourceOperation"], group["queryType"])
         require(identity in {(g.source_operation, g.query_type) for g in context.plan.groups} and identity not in seen)
         seen.add(identity)
@@ -152,14 +184,26 @@ def readiness_report(data: dict, progress: dict, context: BoundContext, source_f
     """정상 완료 또는 실제 query완료·정규화실패 조합만 보고하며 단순 FAILED page로 추정하지 않는다."""
     validate_readiness(data, context)
     coverage = data["coverage"]
-    if not source_failures and coverage["status"] != "INVALID" and coverage_readiness(data, collection_run_id=context.claim.run_id,
-            plan=context.plan, window=context.window, poll_number=1, max_polls=300):
+    if (
+        not source_failures
+        and coverage["status"] != "INVALID"
+        and coverage_readiness(
+            data,
+            collection_run_id=context.claim.run_id,
+            plan=context.plan,
+            window=context.window,
+            poll_number=1,
+            max_polls=300,
+        )
+    ):
         return build_report(context, succeeded=True)
     if not source_failures and coverage["status"] != "INVALID":
         return None
     candidates = plan_missing_page_candidates(progress["acceptedPageSnapshot"], expected_run_id=context.claim.run_id,
         plan=context.plan, window=context.window, limits=context.limits)
-    failed = {(g.group.source_operation, g.group.query_type) for g in candidates.groups if g.normalization_recovery_required}
+    failed = {
+        (g.group.source_operation, g.group.query_type) for g in candidates.groups if g.normalization_recovery_required
+    }
     sources = {(g["sourceOperation"], g["queryType"]): g for g in source_failures}
     reports = []
     all_complete = True
@@ -172,7 +216,13 @@ def readiness_report(data: dict, progress: dict, context: BoundContext, source_f
         if identity in sources:
             reports.append(sources[identity])
         elif group["queryProof"] == "COMPLETE" and group["normalization"] == "INVALID" and identity in failed:
-            reports.append({"sourceOperation": group["sourceOperation"], "queryType": group["queryType"], "failureKind": "NORMALIZATION_FAILED"})
+            reports.append(
+                {
+                    "sourceOperation": group["sourceOperation"],
+                    "queryType": group["queryType"],
+                    "failureKind": "NORMALIZATION_FAILED",
+                }
+            )
         elif "INVALID" not in (group["queryProof"], group["normalization"]):
             # 원천 소진 그룹 때문에 전체 PENDING이더라도 나머지 접수 그룹의 정규화를 기다린다.
             return None

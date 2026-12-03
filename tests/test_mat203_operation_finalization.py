@@ -283,7 +283,10 @@ class FailureNotificationBoundaryTests(unittest.TestCase):
         self.addCleanup(self.patch.stop)
 
     def test_response_loss_retry_uses_same_identity_and_preserves_terminal_response(self):
-        self.backend.side_effect = [TimeoutError(), {"operationStatus": "COMPLETED", "runStatus": "RUNNING", "duplicate": True}]
+        self.backend.side_effect = [
+            TimeoutError(),
+            {"operationStatus": "COMPLETED", "runStatus": "RUNNING", "duplicate": True},
+        ]
         with self.assertRaises(TimeoutError):
             self.runtime.notify_operation_failure("BID_NOTICE_LIST")
         result = self.runtime.notify_operation_failure("BID_NOTICE_LIST")
@@ -336,7 +339,10 @@ class FailureNotificationBoundaryTests(unittest.TestCase):
         from mate_pipelines.bid_notice_enrichment.license_limit_flow import license_limit_operation_tasks
         definition = license_limit_operation_tasks()
         self.values["observe_license_limit_operation"] = {"operation": "LICENSE_LIMIT", "status": "UNCONFIRMED"}
-        self.values["notify_bid_notice_list_operation_failure"] = {"notificationStatus": "NOTIFIED", "backendOperationStatus": "COMPLETED"}
+        self.values["notify_bid_notice_list_operation_failure"] = {
+            "notificationStatus": "NOTIFIED",
+            "backendOperationStatus": "COMPLETED",
+        }
         self.task_states.update({task_id: "upstream_failed" for task_id in definition.task_ids})
         result = self.runtime.notify_operation_failure("LICENSE_LIMIT", definition)
         self.assertEqual(result["notificationStatus"], "NOTIFIED")
@@ -349,7 +355,9 @@ class FailureNotificationBoundaryTests(unittest.TestCase):
         self.task_states["sync_first_license_limit_page"] = "upstream_failed"
         self.values["notify_bid_notice_list_operation_failure"]["backendOperationStatus"] = "FAILED"
         self.values["observe_license_limit_operation"]["status"] = "UPSTREAM_FAILED"
-        self.assertEqual(self.runtime.notify_operation_failure("LICENSE_LIMIT", definition)["notificationStatus"], "NOT_REQUIRED")
+        self.assertEqual(
+            self.runtime.notify_operation_failure("LICENSE_LIMIT", definition)["notificationStatus"], "NOT_REQUIRED"
+        )
         self.backend.assert_not_called()
 
     def test_success_xcom_does_not_hide_failed_notification_task(self):
@@ -380,10 +388,14 @@ class FailureNotificationBoundaryTests(unittest.TestCase):
         self.values["observe_purchase_item_operation"] = {"operation": "PURCHASE_ITEM", "status": "SUCCESS"}
         states = {"fail_purchase_item_operation": "skipped", "skip_purchase_item_failure": "success"}
         self.task_states.update(states)
-        self.runtime.assert_operation_result("PURCHASE_ITEM", "fail_purchase_item_operation", skip_task_id="skip_purchase_item_failure")
+        self.runtime.assert_operation_result(
+            "PURCHASE_ITEM", "fail_purchase_item_operation", skip_task_id="skip_purchase_item_failure"
+        )
         self.task_states["skip_purchase_item_failure"] = "failed"
         with self.assertRaises(AirflowFailException):
-            self.runtime.assert_operation_result("PURCHASE_ITEM", "fail_purchase_item_operation", skip_task_id="skip_purchase_item_failure")
+            self.runtime.assert_operation_result(
+                "PURCHASE_ITEM", "fail_purchase_item_operation", skip_task_id="skip_purchase_item_failure"
+            )
 
 
 if __name__ == "__main__":

@@ -30,17 +30,27 @@ class BoundDetailExecutionTests(unittest.TestCase):
             collect_with_retry=lambda call: call(), execute_target_stage=driver or self.complete)
 
     def test_list_completion_then_fixed_order_and_actual_final_states(self):
-        with patch("mate_pipelines.backfill.bound_detail_execution.complete_bound_operation", side_effect=self.complete), \
-                patch("mate_pipelines.backfill.bound_detail_execution.fetch_bound_notice_page", return_value=self.page), \
-                patch("mate_pipelines.backfill.bound_detail_execution.execute_bound_restriction_stage", side_effect=self.complete):
+        with (
+            patch("mate_pipelines.backfill.bound_detail_execution.complete_bound_operation", side_effect=self.complete),
+            patch("mate_pipelines.backfill.bound_detail_execution.fetch_bound_notice_page", return_value=self.page),
+            patch(
+                "mate_pipelines.backfill.bound_detail_execution.execute_bound_restriction_stage",
+                side_effect=self.complete,
+            ),
+        ):
             self.assertTrue(self.execute())
         self.assertEqual(self.calls, list(self.context.expected_operations))
 
     def test_prior_failed_dimension_is_preserved_and_other_dimensions_continue(self):
         self.states.update(BID_NOTICE_LIST="COMPLETED", LICENSE_LIMIT="PARTIALLY_FAILED")
-        with patch("mate_pipelines.backfill.bound_detail_execution.complete_bound_operation") as complete, \
-                patch("mate_pipelines.backfill.bound_detail_execution.fetch_bound_notice_page", return_value=self.page), \
-                patch("mate_pipelines.backfill.bound_detail_execution.execute_bound_restriction_stage", side_effect=self.complete):
+        with (
+            patch("mate_pipelines.backfill.bound_detail_execution.complete_bound_operation") as complete,
+            patch("mate_pipelines.backfill.bound_detail_execution.fetch_bound_notice_page", return_value=self.page),
+            patch(
+                "mate_pipelines.backfill.bound_detail_execution.execute_bound_restriction_stage",
+                side_effect=self.complete,
+            ),
+        ):
             self.assertFalse(self.execute())
         complete.assert_not_called()
         self.assertEqual(self.states["LICENSE_LIMIT"], "PARTIALLY_FAILED")
@@ -50,9 +60,17 @@ class BoundDetailExecutionTests(unittest.TestCase):
         def lost(*args, **kwargs):
             self.states["BID_NOTICE_LIST"] = "COMPLETED"
             raise RuntimeError("response lost")
-        with patch("mate_pipelines.backfill.bound_detail_execution.complete_bound_operation", side_effect=lost) as complete, \
-                patch("mate_pipelines.backfill.bound_detail_execution.fetch_bound_notice_page", return_value=self.page), \
-                patch("mate_pipelines.backfill.bound_detail_execution.execute_bound_restriction_stage", side_effect=self.complete):
+
+        with (
+            patch(
+                "mate_pipelines.backfill.bound_detail_execution.complete_bound_operation", side_effect=lost
+            ) as complete,
+            patch("mate_pipelines.backfill.bound_detail_execution.fetch_bound_notice_page", return_value=self.page),
+            patch(
+                "mate_pipelines.backfill.bound_detail_execution.execute_bound_restriction_stage",
+                side_effect=self.complete,
+            ),
+        ):
             self.assertTrue(self.execute())
             complete.assert_called_once()
 

@@ -81,8 +81,14 @@ def notify_operation_failure(operation: str, definition: OperationTasks | None =
         }:
             raise AirflowFailException(f"operation={operation} predecessor_notification_unconfirmed")
         parent_backend_status = predecessor_notification.get("backendOperationStatus")
-        parent_recovered = predecessor_notification["notificationStatus"] == "NOT_REQUIRED" or parent_backend_status in {
-            "COMPLETED", "PARTIALLY_FAILED", "FAILED", "SKIPPED", "ABORTED"
+        parent_recovered = predecessor_notification[
+            "notificationStatus"
+        ] == "NOT_REQUIRED" or parent_backend_status in {
+            "COMPLETED",
+            "PARTIALLY_FAILED",
+            "FAILED",
+            "SKIPPED",
+            "ABORTED",
         }
         if (status == "UNCONFIRMED" and parent_recovered) or (
             status == "UPSTREAM_FAILED" and parent_backend_status in {"COMPLETED", "PARTIALLY_FAILED"}
@@ -102,7 +108,11 @@ def notify_operation_failure(operation: str, definition: OperationTasks | None =
                 "reason": "PREDECESSOR_COLLECTION_FAILED" if status == "UPSTREAM_FAILED" else "COLLECTION_SUCCEEDED"}
     if status != "FAILED":
         raise AirflowFailException(f"operation={operation} collection_state_unconfirmed")
-    if operation != "BID_NOTICE_LIST" and predecessor_notification.get("notificationStatus") == "NOTIFIED" and predecessor_notification.get("backendOperationStatus") not in {"COMPLETED", "PARTIALLY_FAILED"}:
+    if (
+        operation != "BID_NOTICE_LIST"
+        and predecessor_notification.get("notificationStatus") == "NOTIFIED"
+        and predecessor_notification.get("backendOperationStatus") not in {"COMPLETED", "PARTIALLY_FAILED"}
+    ):
         raise AirflowFailException(f"operation={operation} predecessor_not_completed")
     collection_context = ti.xcom_pull(task_ids="create_collection_run")
     collection_run_id = collection_context.get("collectionRunId") if isinstance(collection_context, dict) else None
@@ -110,15 +120,23 @@ def notify_operation_failure(operation: str, definition: OperationTasks | None =
         raise AirflowFailException(f"operation={operation} collection_run_id_unconfirmed")
     response = execute_remote_call(
         action=lambda: fail_collection_operation(
-            endpoint_url=join_url(get_required_env("MATE_BACKEND_BASE_URL"),
-                                  f"/internal/v1/nara/collection-runs/{collection_run_id}/operations/{operation}/failure"),
-            collection_run_id=collection_run_id, operation=operation,
-            error_code="PIPELINE_OPERATION_FAILED", error_message="A required collection task failed",
-            timeout_seconds=10, auth_token=get_optional_env("MATE_BACKEND_INGESTION_TOKEN"),
+            endpoint_url=join_url(
+                get_required_env("MATE_BACKEND_BASE_URL"),
+                f"/internal/v1/nara/collection-runs/{collection_run_id}/operations/{operation}/failure",
+            ),
+            collection_run_id=collection_run_id,
+            operation=operation,
+            error_code="PIPELINE_OPERATION_FAILED",
+            error_message="A required collection task failed",
+            timeout_seconds=10,
+            auth_token=get_optional_env("MATE_BACKEND_INGESTION_TOKEN"),
         ),
-        logger=LOGGER, success_event_code=PipelineEventCode.COLLECTION_OPERATION_FAILED,
+        logger=LOGGER,
+        success_event_code=PipelineEventCode.COLLECTION_OPERATION_FAILED,
         success_message="collection_operation_failure_notified",
-        context=PipelineLogContext(operation=operation, remote_system="MATE_BACKEND", collection_run_id=collection_run_id),
+        context=PipelineLogContext(
+            operation=operation, remote_system="MATE_BACKEND", collection_run_id=collection_run_id
+        ),
     )
     # 중복 요청은 기존 COMPLETED/PARTIALLY_FAILED 등을 반환할 수 있다.
     if response.get("operationStatus") not in {"COMPLETED", "PARTIALLY_FAILED", "FAILED", "SKIPPED", "ABORTED"}:
@@ -139,7 +157,12 @@ def assert_operation_result(operation: str, notification_task_id: str,
     task_ids = [notification_task_id] + ([skip_task_id] if skip_task_id else [])
     states = ti.get_task_states(dag_id=ti.dag_id, task_ids=task_ids, run_ids=[ti.run_id])
     current = states.get(ti.run_id) if isinstance(states, dict) else None
-    if isinstance(current, dict) and current.get(notification_task_id) == "success" and isinstance(notification, dict) and notification.get("notificationStatus") == "NOT_REQUIRED":
+    if (
+        isinstance(current, dict)
+        and current.get(notification_task_id) == "success"
+        and isinstance(notification, dict)
+        and notification.get("notificationStatus") == "NOT_REQUIRED"
+    ):
         return
     if skip_task_id:
         if current == {notification_task_id: "skipped", skip_task_id: "success"}:
@@ -164,9 +187,19 @@ def build_operation_finalization(definition: OperationTasks, dag: Any,
                 predecessor = _successful_task_result(ti, "observe_bid_notice_list_operation")
                 notified = _successful_task_result(ti, "notify_bid_notice_list_operation_failure")
             except Exception:
-                return {"operation": operation, "status": "UNCONFIRMED", "reason": "PREDECESSOR_OBSERVATION_FAILED", "taskIds": []}
+                return {
+                    "operation": operation,
+                    "status": "UNCONFIRMED",
+                    "reason": "PREDECESSOR_OBSERVATION_FAILED",
+                    "taskIds": [],
+                }
             if not isinstance(notified, dict) or notified.get("notificationStatus") not in {"NOT_REQUIRED", "NOTIFIED"}:
-                return {"operation": operation, "status": "UNCONFIRMED", "reason": "PREDECESSOR_NOTIFICATION_UNCONFIRMED", "taskIds": []}
+                return {
+                    "operation": operation,
+                    "status": "UNCONFIRMED",
+                    "reason": "PREDECESSOR_NOTIFICATION_UNCONFIRMED",
+                    "taskIds": [],
+                }
             if notified["notificationStatus"] == "NOTIFIED":
                 predecessor_backend_status = notified.get("backendOperationStatus")
         result = observe_operation(ti, definition, predecessor=predecessor,
@@ -174,7 +207,12 @@ def build_operation_finalization(definition: OperationTasks, dag: Any,
         context = ti.xcom_pull(task_ids="create_collection_run")
         run_id = context.get("collectionRunId") if isinstance(context, dict) else None
         if isinstance(run_id, bool) or not isinstance(run_id, int) or run_id < 1:
-            return {"operation": operation, "status": "UNCONFIRMED", "reason": "COLLECTION_RUN_ID_UNCONFIRMED", "taskIds": []}
+            return {
+                "operation": operation,
+                "status": "UNCONFIRMED",
+                "reason": "COLLECTION_RUN_ID_UNCONFIRMED",
+                "taskIds": [],
+            }
         return result
 
     observation = observe()
@@ -201,8 +239,11 @@ def build_operation_finalization(definition: OperationTasks, dag: Any,
     @task(task_id=f"assert_{name}_operation_result", trigger_rule="all_done", retries=0, do_xcom_push=False)
     def assert_result() -> None:
         """통지 경로가 끝나면 실제 수집 성공 여부를 최종 leaf에 반영한다."""
-        assert_operation_result(operation, "fail_purchase_item_operation" if operation == "PURCHASE_ITEM" else f"notify_{name}_operation_failure",
-                                skip_task_id="skip_purchase_item_failure" if operation == "PURCHASE_ITEM" else None)
+        assert_operation_result(
+            operation,
+            "fail_purchase_item_operation" if operation == "PURCHASE_ITEM" else f"notify_{name}_operation_failure",
+            skip_task_id="skip_purchase_item_failure" if operation == "PURCHASE_ITEM" else None,
+        )
 
     assertion = assert_result()
     notification >> assertion
