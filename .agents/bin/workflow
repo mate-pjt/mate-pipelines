@@ -1,627 +1,147 @@
 #!/usr/bin/env bash
+# Mate pipelines workflow: 현재 pstack 플레이북을 기록하고 commit 전 PR 크기와 화면 증거를 검사한다.
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 ROOT_KEY="$(printf '%s' "$ROOT_DIR" | cksum | awk '{print $1}')"
-STATE_DIR="${MATE_WORKFLOW_STATE_DIR:-/private/tmp/mate-pipelines-codex-state-$ROOT_KEY}"
-STATE_FILE="$STATE_DIR/current-workflow.json"
-APPROVAL_FILE="$STATE_DIR/approvals.env"
-PLAN_FILE="${MATE_IMPLEMENTATION_PLAN_FILE:-$ROOT_DIR/implementation_plan.md}"
+STATE_BASE="/tmp"
+[[ "$(uname -s)" != "Darwin" ]] || STATE_BASE="/private/tmp"
+STATE_DIR="${MATE_WORKFLOW_STATE_DIR:-$STATE_BASE/mate-pipelines-workflow-$ROOT_KEY}"
+STATE_FILE="$STATE_DIR/current-workflow"
+PLAN_FILE="${MATE_IMPLEMENTATION_PLAN_FILE:-$ROOT_DIR/.agents/local/plan.md}"
+BASE_REF="${MATE_WORKFLOW_BASE_REF:-origin/main}"
 
 usage() {
   cat >&2 <<'USAGE'
 Usage:
-  .agents/bin/workflow {design|implement|test|review|inspect|harness-maintenance}
-  .agents/bin/workflow start {design|implement|test|review|inspect}
+  .agents/bin/workflow {feature|bug-fix|refactoring|perf-issue|investigation|multi-phase-plan|harness-maintenance}
   .agents/bin/workflow status
   .agents/bin/workflow check
-  .agents/bin/workflow guard edit <approval-label|allowed-path> [...]
-  .agents/bin/workflow guard commit <approval-label>
-  .agents/bin/workflow approve {plan|strategy|step|matrix|review-fixes|commit} [label]
-  .agents/bin/workflow complete step <label>
-
-Approvals are scoped to the current track, workflow, and label.
+  .agents/bin/workflow guard commit
 USAGE
 }
 
-ensure_state_dir() {
-  mkdir -p "$STATE_DIR"
-  touch "$STATE_FILE" "$APPROVAL_FILE"
-}
+die() { echo "ERROR: $*" >&2; exit 1; }
 
-approval_value() {
-  local key="$1"
-  if [[ -f "$APPROVAL_FILE" ]]; then
-    grep -E "^${key}=" "$APPROVAL_FILE" | tail -n 1 | cut -d= -f2- || true
-  fi
-}
-
-set_approval() {
-  local key="$1"
-  local value="$2"
-  local tmp="$APPROVAL_FILE.tmp"
-  grep -Ev "^${key}=" "$APPROVAL_FILE" > "$tmp" 2>/dev/null || true
-  printf '%s=%s\n' "$key" "$value" >> "$tmp"
-  mv "$tmp" "$APPROVAL_FILE"
-}
-
-clear_transient_approvals() {
-  local tmp="$APPROVAL_FILE.tmp"
-  grep -E '^PLAN_' "$APPROVAL_FILE" > "$tmp" 2>/dev/null || true
-  mv "$tmp" "$APPROVAL_FILE"
-}
-
-metadata_value() {
-  local key="$1"
+plan_value() {
   [[ -f "$PLAN_FILE" ]] || return 0
-  sed -n "s/^${key}:[[:space:]]*//p" "$PLAN_FILE" | head -n 1 | tr -d '\r'
+  # 주석은 값 맨 앞이나 공백 뒤의 '# '(# 다음 공백)부터다. '#149'처럼 붙은 '#'은 값으로 보존한다.
+  sed -n "s/^$1:[[:space:]]*//p" "$PLAN_FILE" | head -n 1 | tr -d '\r' \
+    | sed -E 's/(^|[[:space:]])#[[:space:]].*$//; s/[[:space:]]+$//'
 }
 
-active_track() {
-  metadata_value "active_track"
+# plan의 Plane key(MATEP-n) 또는 task key(TASK-YYYYMMDD-slug)를 작업 식별자로 쓴다.
+plan_key() {
+  local key
+  key="$(plan_value plane_issue)"
+  if [[ -n "$key" ]]; then
+    [[ "$key" =~ ^MATEP-[0-9]+$ ]] && printf '%s\n' "$key"
+    return 0
+  fi
+  key="$(plan_value task_key)"
+  [[ "$key" =~ ^TASK-[0-9]{8}-[A-Za-z0-9_-]+$ ]] && printf '%s\n' "$key"
+  return 0
 }
 
 branch_name() {
   if [[ -n "${MATE_WORKFLOW_BRANCH_NAME+x}" ]]; then
     printf '%s\n' "$MATE_WORKFLOW_BRANCH_NAME"
-    return
-  fi
-  git -C "$ROOT_DIR" branch --show-current 2>/dev/null || true
-}
-
-branch_issue_key() {
-  local key
-  key="$(branch_name | grep -Eio 'MAT-?[0-9]+' | head -n 1 || true)"
-  [[ -n "$key" ]] || return 0
-  printf 'MAT-%s\n' "$(printf '%s' "$key" | grep -Eo '[0-9]+')"
-}
-
-plan_issue_key() {
-  local key
-  key="$(metadata_value "linear_issue")"
-  [[ -n "$key" ]] || return 0
-  key="$(printf '%s' "$key" | grep -Eio 'MAT-?[0-9]+' | head -n 1 || true)"
-  [[ -n "$key" ]] || return 0
-  printf 'MAT-%s\n' "$(printf '%s' "$key" | grep -Eo '[0-9]+')"
-}
-
-validate_branch_track() {
-  local branch_key plan_key
-  branch_key="$(branch_issue_key)"
-  plan_key="$(plan_issue_key)"
-  [[ -n "$plan_key" ]] || {
-    echo "ERROR: implementation_plan.md requires linear_issue metadata." >&2
-    exit 1
-  }
-  [[ -n "$branch_key" ]] || {
-    echo "ERROR: product workflow branch must include its Linear issue key." >&2
-    exit 1
-  }
-  if [[ "$branch_key" != "$plan_key" ]]; then
-    echo "ERROR: branch and implementation plan identify different Linear issues: branch=$branch_key plan=$plan_key" >&2
-    exit 1
-  fi
-}
-
-plan_is_approved() {
-  [[ "$(metadata_value status)" == "approved" ]]
-}
-
-plan_is_ready() {
-  plan_is_approved || return 1
-  [[ "$(metadata_value readiness)" == "ready" ]]
-}
-
-current_state_value() {
-  local key="$1"
-  [[ -s "$STATE_FILE" ]] || return 0
-  sed -n "s/.*\"${key}\": \"\([^\"]*\)\".*/\1/p" "$STATE_FILE" | head -n 1
-}
-
-current_state_track() {
-  current_state_value "active_track"
-}
-
-approval_matches() {
-  local prefix="$1"
-  local expected_workflow="$2"
-  local expected_label="$3"
-  local track
-  track="$(active_track)"
-
-  [[ -n "$track" ]] || return 1
-  [[ "$(approval_value "${prefix}_APPROVED")" == "true" ]] || return 1
-  [[ "$(approval_value "${prefix}_TRACK")" == "$track" ]] || return 1
-  [[ "$(approval_value "${prefix}_WORKFLOW")" == "$expected_workflow" ]] || return 1
-  [[ "$(approval_value "${prefix}_LABEL")" == "$expected_label" ]]
-}
-
-approval_is_current() {
-  local prefix="$1"
-  local expected_workflow="$2"
-  local track
-  track="$(active_track)"
-
-  [[ -n "$track" ]] || return 1
-  [[ "$(approval_value "${prefix}_APPROVED")" == "true" ]] || return 1
-  [[ "$(approval_value "${prefix}_TRACK")" == "$track" ]] || return 1
-  [[ "$(approval_value "${prefix}_WORKFLOW")" == "$expected_workflow" ]]
-}
-
-workflow_contract() {
-  local workflow="$1"
-
-  case "$workflow" in
-    design)
-      TITLE="파이프라인 설계"
-      FILE=".agents/workflows/design.md"
-      PHASE="interviewing"
-      SKILLS="airflow-dag-designer, pipeline-conventions-check, to-issues"
-      FIRST_ACTION=".agents/bin/refresh-rules"
-      GATES="데이터 계약과 운영 tradeoff를 합의하고 merge-safe child PR slice와 issue-specific plan을 승인받는다."
-      VALIDATION="각 child의 standalone merge, DAG import, test, review, rollback 가능성을 대조한다."
-      STOP_CONDITION="승인된 설계와 implement workflow 시작 정보를 전달한다."
-      ;;
-    implement)
-      TITLE="파이프라인 구현"
-      FILE=".agents/workflows/implement.md"
-      PHASE="slicing"
-      SKILLS="airflow-task-implementer, pipeline-conventions-check, implementation-self-audit, diagnose"
-      FIRST_ACTION=".agents/bin/refresh-rules"
-      GATES="전체 coding step과 구현 전략을 먼저 승인받는다. 각 coding step은 상세 전략과 피드백을 다시 승인받아 해당 step label로만 편집하고, focused validation·완료 보고 뒤 승인을 만료한 다음 step에서 다시 대기한다. 완료 전 self-audit의 모든 항목을 근거와 함께 닫는다."
-      VALIDATION="각 coding step의 focused unittest module 또는 DAG import check와 최종 implementation self-audit을 실행한다."
-      STOP_CONDITION="미해결 self-audit FAIL 없이 구현 결과와 남은 위험을 전달한다."
-      ;;
-    test)
-      TITLE="파이프라인 테스트 설계 및 작성"
-      FILE=".agents/workflows/test.md"
-      PHASE="matrix_draft"
-      SKILLS="pipeline-test-planner, airflow-task-implementer, diagnose"
-      FIRST_ACTION=".agents/bin/refresh-rules"
-      GATES="승인된 계약과 risk checks로 PR-slice matrix를 만들고 반례·경계·오류 시나리오를 연결한다. 승인된 matrix label로 편집한다."
-      VALIDATION="승인된 unittest module 또는 DAG test command를 실행한다."
-      STOP_CONDITION="Matrix 결과와 inspect full-suite command를 전달한다."
-      ;;
-    review)
-      TITLE="파이프라인 리뷰"
-      FILE=".agents/workflows/review.md"
-      PHASE="reviewing"
-      SKILLS="pipeline-conventions-check, pipeline-test-planner, diagnose"
-      FIRST_ACTION=".agents/bin/refresh-rules"
-      GATES="실제 diff를 네 관점으로 독립 검토하고 path:line finding과 최종 요약을 만든다. Finding 수정은 승인 label로 적용한다."
-      VALIDATION="수정된 finding의 focused unittest와 review 관점을 갱신한다."
-      STOP_CONDITION="Finding 처리표와 inspect 인계 정보를 전달한다."
-      ;;
-    inspect)
-      TITLE="품질 검사 및 커밋 준비"
-      FILE=".agents/workflows/inspect.md"
-      PHASE="qc"
-      SKILLS="pipeline-conventions-check, diagnose"
-      FIRST_ACTION=".agents/bin/refresh-rules"
-      GATES="Pre-PR full QC와 PR decision document를 준비하고 승인 label로 commit/push/PR을 수행한다."
-      VALIDATION="airflow db migrate; PYTHONPATH=components:plugins python -m unittest discover -s tests -p 'test_*.py'"
-      STOP_CONDITION="QC 결과와 commit·push·PR 승인 요청을 전달한다."
-      ;;
-    harness-maintenance)
-      TITLE="하네스 유지보수"
-      FILE=""
-      PHASE="maintenance"
-      SKILLS=""
-      FIRST_ACTION="변경 경로 확인"
-      GATES="AGENTS.md, .agents/**, harness CI만 변경하며 제품 코드가 섞이면 중단한다."
-      VALIDATION="bash .agents/bin/workflow-self-test && bash -n .agents/bin/workflow .agents/bin/workflow-self-test"
-      STOP_CONDITION="하네스 self-test와 제한 경로 검증 결과를 전달한다."
-      ;;
-    *)
-      usage
-      exit 2
-      ;;
-  esac
-
-  if [[ -n "$FILE" && ! -f "$ROOT_DIR/$FILE" ]]; then
-    echo "Workflow file not found: $FILE" >&2
-    exit 1
-  fi
-}
-
-start_workflow() {
-  local workflow="$1"
-  local plan_track=""
-  ensure_state_dir
-  workflow_contract "$workflow"
-
-  if [[ "$workflow" == "design" || "$workflow" == "harness-maintenance" ]]; then
-    : > "$APPROVAL_FILE"
   else
-    clear_transient_approvals
-  fi
-
-  if [[ "$workflow" == "implement" ]] && ! plan_is_ready; then
-    cat >&2 <<'ERROR'
-ERROR: implement workflow requires an approved and ready implementation_plan.md.
-
-Required metadata:
-  status: approved
-  readiness: ready
-ERROR
-    exit 1
-  fi
-
-  if [[ "$workflow" != "design" && "$workflow" != "harness-maintenance" ]]; then
-    plan_track="$(active_track)"
-    [[ -n "$plan_track" ]] || {
-      echo "ERROR: implementation_plan.md requires active_track metadata." >&2
-      exit 1
-    }
-    validate_branch_track
-  fi
-
-  if [[ "$workflow" == "harness-maintenance" ]]; then
-    plan_track="harness-maintenance"
-  fi
-
-  cat > "$STATE_FILE" <<STATE
-{
-  "workflow": "$workflow",
-  "phase": "$PHASE",
-  "title": "$TITLE",
-  "workflow_file": "$FILE",
-  "required_skills": "$SKILLS",
-  "first_action": "$FIRST_ACTION",
-  "approval_gates": "$GATES",
-  "validation": "$VALIDATION",
-  "stop_condition": "$STOP_CONDITION",
-  "active_track": "$plan_track",
-  "state_file": "$STATE_FILE",
-  "approval_file": "$APPROVAL_FILE"
-}
-STATE
-
-  cat <<REPORT
-============================================
-MATE PIPELINES WORKFLOW PREFLIGHT
-============================================
-workflow: $workflow
-phase: $PHASE
-title: $TITLE
-read: $FILE
-state: $STATE_FILE
-approvals: $APPROVAL_FILE
-active track: ${plan_track:-set-after-design}
-first action:
-- $FIRST_ACTION
-
-required skills:
-- $SKILLS
-
-approval gates:
-- $GATES
-
-validation:
-- $VALIDATION
-
-stop condition:
-- $STOP_CONDITION
-
-contract:
-- Read the workflow file after this preflight.
-- Treat referenced skills as subroutines.
-- Preserve approval gates exactly.
-- Run .agents/bin/workflow guard edit before file edits.
-- Complete the validation and stop condition shown above.
-============================================
-REPORT
-}
-
-status() {
-  ensure_state_dir
-  echo "state: $STATE_FILE"
-  if [[ -s "$STATE_FILE" ]]; then
-    sed -n '1,220p' "$STATE_FILE"
-  else
-    echo "No active workflow state."
-  fi
-  echo
-  echo "approvals: $APPROVAL_FILE"
-  if [[ -s "$APPROVAL_FILE" ]]; then
-    sed -n '1,120p' "$APPROVAL_FILE"
-  else
-    echo "No approvals recorded."
+    git -C "$ROOT_DIR" branch --show-current 2>/dev/null || true
   fi
 }
 
-current_workflow() {
-  current_state_value "workflow"
-}
-
-current_phase() {
-  current_state_value "phase"
-}
-
-check_workflow() {
-  local workflow state_track plan_track
-  ensure_state_dir
-  workflow="$(current_workflow)"
-  state_track="$(current_state_track)"
-  plan_track="$(active_track)"
-
-  case "$workflow" in
-    design|implement|test|review|inspect|harness-maintenance) ;;
-    *)
-      echo "ERROR: no active workflow. Start one with .agents/bin/workflow {design|implement|test|review|inspect}." >&2
-      exit 1
-      ;;
-  esac
-
-  if [[ "$workflow" == "harness-maintenance" ]]; then
-    validate_harness_diff
-    echo "Workflow check passed: workflow=$workflow track=$state_track"
-    return
-  fi
-
-  if [[ "$workflow" != "design" && "$state_track" != "$plan_track" ]]; then
-    echo "ERROR: active track changed after workflow start: state=$state_track plan=$plan_track" >&2
-    exit 1
-  fi
-
-  if [[ "$workflow" == "implement" ]] && ! plan_is_ready; then
-    echo "ERROR: implementation plan requires status=approved and readiness=ready." >&2
-    exit 1
-  fi
-
-  if [[ "$workflow" != "design" ]]; then
-    validate_branch_track
-  fi
-
-  echo "Workflow check passed: workflow=$workflow track=${state_track:-design}"
-}
+current_workflow() { [[ -s "$STATE_FILE" ]] && head -n 1 "$STATE_FILE" || true; }
 
 harness_path_allowed() {
-  local path="$1"
-  path="${path#./}"
-  path="${path#"$ROOT_DIR"/}"
-  case "$path" in
-    AGENTS.md|.agents/*|.github/workflows/harness-ci.yml) return 0 ;;
+  case "${1#./}" in
+    AGENTS.md|CLAUDE.md|.agents/*|.github/workflows/harness-ci.yml|.github/pull_request_template.md) return 0 ;;
     *) return 1 ;;
   esac
 }
 
-validate_harness_paths() {
-  local path
-  for path in "$@"; do
-    harness_path_allowed "$path" || {
-      echo "ERROR: harness maintenance cannot change product path: $path" >&2
-      exit 1
-    }
-  done
-}
-
 validate_harness_diff() {
-  local path
+  local base changed untracked path
+  base="$(git -C "$ROOT_DIR" merge-base HEAD "$BASE_REF")" || die "base ref not found: $BASE_REF (git fetch origin)"
+  changed="$(git -C "$ROOT_DIR" diff --name-only "$base")" || die "git diff failed against $base"
+  untracked="$(git -C "$ROOT_DIR" ls-files --others --exclude-standard)" || die "git ls-files failed"
   while IFS= read -r path; do
-    [[ -n "$path" ]] || continue
-    validate_harness_paths "$path"
-  done < <({ git -C "$ROOT_DIR" diff --name-only; git -C "$ROOT_DIR" diff --cached --name-only; git -C "$ROOT_DIR" ls-files --others --exclude-standard; } | sort -u)
+    [[ -z "$path" ]] || harness_path_allowed "$path" || die "harness maintenance cannot change product path: $path"
+  done < <(printf '%s\n%s\n' "$changed" "$untracked" | sort -u)
 }
 
-long_term_doc_path_allowed() {
-  local path="$1"
-  case "$path" in
-    ../mate-docs/llms.md|../mate-docs/docs/*|"$ROOT_DIR"/../mate-docs/llms.md|"$ROOT_DIR"/../mate-docs/docs/*)
-      return 0
-      ;;
-    *)
-      return 1
-      ;;
-  esac
+# plan이 key를 갖고 branch 이름이 같은 key를 포함하는지 확인한다.
+validate_plan_and_branch() {
+  local key branch
+  [[ -f "$PLAN_FILE" ]] || die "plan not found: $PLAN_FILE (형식은 AGENTS.md '작업 방식' 3번)"
+  key="$(plan_key)"
+  [[ -n "$key" ]] || die "plan requires plane_issue: MATEP-n or task_key: TASK-YYYYMMDD-slug"
+  branch="$(branch_name)"
+  # task key는 branch 마지막 경로와 정확히 같아야 하고, Plane key는 앞뒤가 경계(/, _, -, 끝)인 토큰이어야 한다.
+  if [[ "$key" == TASK-* ]]; then
+    [[ "${branch##*/}" == "$key" ]] || die "branch '$branch' must end with task key '$key'"
+  else
+    [[ "$branch" =~ (^|[/_-])$key($|[/_-]) ]] || die "branch '$branch' must include plan key '$key' as a whole token"
+  fi
 }
 
-design_path_allowed() {
-  local path="$1"
-  case "$path" in
-    implementation_plan.md|"$PLAN_FILE") return 0 ;;
-    *) long_term_doc_path_allowed "$path" ;;
-  esac
-}
-
-guard_edit() {
-  local workflow label path
-  ensure_state_dir
+check_workflow() {
+  local workflow
   workflow="$(current_workflow)"
-
-  check_workflow >/dev/null
-
   case "$workflow" in
-    design)
-      [[ $# -gt 0 ]] || {
-        echo "ERROR: design edit guard requires plan or long-term document paths." >&2
-        exit 1
-      }
-      for path in "$@"; do
-        design_path_allowed "$path" || {
-          echo "ERROR: design edit path belongs outside the plan and mate-docs scope: $path" >&2
-          exit 1
-        }
-      done
-      ;;
-    implement)
-      label="${1:-}"
-      approval_is_current STRATEGY implement || {
-        echo "ERROR: implement edit requires the current track's approved overall strategy." >&2
-        exit 1
-      }
-      approval_matches STEP implement "$label" || {
-        echo "ERROR: implement edit requires the current track's approved coding-step label." >&2
-        exit 1
-      }
-      ;;
-    test)
-      label="${1:-}"
-      approval_matches MATRIX test "$label" || {
-        echo "ERROR: test edit requires the current track's approved matrix label." >&2
-        exit 1
-      }
-      ;;
-    review)
-      label="${1:-}"
-      approval_matches REVIEW_FIXES review "$label" || {
-        echo "ERROR: review edit requires the current track's approved finding label." >&2
-        exit 1
-      }
-      ;;
-    inspect)
-      [[ $# -gt 0 ]] || {
-        echo "ERROR: inspect edit guard requires mate-docs target paths." >&2
-        exit 1
-      }
-      for path in "$@"; do
-        long_term_doc_path_allowed "$path" || {
-          echo "ERROR: inspect workflow may edit only mate-docs long-term documents after final QC: $path" >&2
-          exit 1
-        }
-      done
-      ;;
-    harness-maintenance)
-      [[ $# -gt 0 ]] || {
-        echo "ERROR: harness maintenance edit guard requires target paths." >&2
-        exit 1
-      }
-      validate_harness_paths "$@"
-      ;;
+    investigation|multi-phase-plan) ;;
+    feature|bug-fix|refactoring|perf-issue) validate_plan_and_branch ;;
+    harness-maintenance) validate_harness_diff ;;
+    *) die "no active workflow. Start one with .agents/bin/workflow <pstack playbook> (feature, bug-fix, refactoring, perf-issue, investigation, multi-phase-plan) or harness-maintenance." ;;
   esac
-
-  echo "Edit guard passed: workflow=$workflow track=$(active_track)"
+  echo "Workflow check passed: workflow=$workflow key=$(plan_key)"
 }
 
 guard_commit() {
-  local label="${1:-}"
-  ensure_state_dir
+  local workflow key type base
   check_workflow >/dev/null
-  if [[ "$(current_workflow)" == "harness-maintenance" ]]; then
-    validate_harness_diff
-    echo "Commit guard passed for harness maintenance."
-    return
-  fi
-  [[ "$(current_workflow)" == "inspect" ]] || {
-    echo "ERROR: commit guard belongs to inspect workflow." >&2
-    exit 1
-  }
-  approval_matches COMMIT inspect "$label" || {
-    echo "ERROR: commit/push/PR requires the current track's approved commit label." >&2
-    exit 1
-  }
-  echo "Commit guard passed: track=$(active_track) label=$label"
-}
-
-approve() {
-  local target="${1:-}"
-  local label="${2:-}"
-  local workflow prefix expected track
-  ensure_state_dir
   workflow="$(current_workflow)"
-  track="$(active_track)"
-  [[ -n "$track" ]] || {
-    echo "ERROR: approve requires active_track metadata in the plan." >&2
-    exit 1
-  }
-
-  case "$target" in
-    plan) expected="design"; prefix="PLAN"; label="${label:-$track}" ;;
-    strategy) expected="implement"; prefix="STRATEGY" ;;
-    step) expected="implement"; prefix="STEP" ;;
-    matrix) expected="test"; prefix="MATRIX" ;;
-    review-fixes) expected="review"; prefix="REVIEW_FIXES" ;;
-    commit) expected="inspect"; prefix="COMMIT" ;;
-    *)
-      echo "Usage: .agents/bin/workflow approve {plan|strategy|step|matrix|review-fixes|commit} [label]" >&2
-      exit 2
-      ;;
+  case "$workflow" in
+    feature|bug-fix|refactoring|perf-issue|harness-maintenance) ;;
+    *) die "commit guard runs only in a code playbook (feature, bug-fix, refactoring, perf-issue) or harness-maintenance." ;;
   esac
-
-  [[ "$workflow" == "$expected" ]] || {
-    echo "ERROR: $target approval belongs to $expected workflow, current=$workflow." >&2
-    exit 1
-  }
-  [[ -n "$label" && "$label" =~ ^[A-Za-z0-9._:-]+$ ]] || {
-    echo "ERROR: approval label may contain letters, numbers, dot, colon, underscore, or hyphen." >&2
-    exit 1
-  }
-
-  if [[ "$target" == "step" ]] && ! approval_is_current STRATEGY implement; then
-    echo "ERROR: coding-step approval requires the current track's approved overall strategy." >&2
-    exit 1
+  validate_plan_and_branch
+  key="$(plan_key)"
+  type="$(plan_value pr_type)"
+  if [[ -z "$type" ]]; then
+    case "$workflow" in
+      feature) type="feature" ;;
+      bug-fix|perf-issue) type="fix" ;;
+      refactoring) type="refactor" ;;
+      harness-maintenance) type="harness" ;;
+    esac
   fi
-  if [[ "$target" == "strategy" ]]; then
-    set_approval STEP_APPROVED false
-  fi
-
-  set_approval "${prefix}_APPROVED" true
-  set_approval "${prefix}_TRACK" "$track"
-  set_approval "${prefix}_WORKFLOW" "$expected"
-  set_approval "${prefix}_LABEL" "$label"
-  echo "Approval recorded: target=$target track=$track workflow=$expected label=$label"
+  git -C "$ROOT_DIR" rev-parse --verify --quiet "$BASE_REF" >/dev/null || die "base ref not found: $BASE_REF (git fetch origin)"
+  base="$(git -C "$ROOT_DIR" merge-base HEAD "$BASE_REF")"
+  python3 "$ROOT_DIR/.agents/bin/pr-size.py" --root "$ROOT_DIR" --base "$base" --type "$type" --exception "$(plan_value size_exception)"
+  python3 "$ROOT_DIR/.agents/bin/pr-evidence.py" --manifest "${MATE_PR_EVIDENCE_FILE:-$ROOT_DIR/build/reports/pr-evidence/$key.json}" \
+    --issue "$key" --head "$(git -C "$ROOT_DIR" rev-parse HEAD)" --root "$ROOT_DIR"
+  echo "Commit guard passed: workflow=$workflow key=$key"
 }
 
-complete_step() {
-  local label="${1:-}"
-  ensure_state_dir
-  check_workflow >/dev/null
-  [[ "$(current_workflow)" == "implement" ]] || {
-    echo "ERROR: coding-step completion belongs to implement workflow." >&2
-    exit 1
-  }
-  approval_matches STEP implement "$label" || {
-    echo "ERROR: coding-step completion requires the current approved step label." >&2
-    exit 1
-  }
-
-  set_approval STEP_APPROVED false
-  set_approval STEP_COMPLETED_LABEL "$label"
-  echo "Coding step completed: track=$(active_track) label=$label; edit approval expired."
+start_workflow() {
+  local workflow="$1"
+  mkdir -p "$STATE_DIR"
+  printf '%s\n' "$workflow" > "$STATE_FILE"
+  local file=".agents/pstack/skills/poteto-mode/SKILL.md, then .agents/pstack/skills/poteto-mode/playbooks/$workflow.md"
+  [[ "$workflow" != "harness-maintenance" ]] || file="AGENTS.md (harness paths only: AGENTS.md, CLAUDE.md, .agents/**, .github/workflows/harness-ci.yml, .github/pull_request_template.md)"
+  echo "workflow: $workflow"
+  echo "read: $file"
+  echo "plan: $PLAN_FILE"
 }
 
-main() {
-  local command="${1:-}"
-
-  case "$command" in
-    start)
-      [[ $# -ge 2 ]] || {
-        usage
-        exit 2
-      }
-      start_workflow "$2"
-      ;;
-    design|implement|test|review|inspect|harness-maintenance)
-      start_workflow "$command"
-      ;;
-    status)
-      status
-      ;;
-    check)
-      check_workflow
-      ;;
-    guard)
-      case "${2:-}" in
-        edit) shift 2; guard_edit "$@" ;;
-        commit) shift 2; guard_commit "$@" ;;
-        *) usage; exit 2 ;;
-      esac
-      ;;
-    approve)
-      shift
-      approve "$@"
-      ;;
-    complete)
-      case "${2:-}" in
-        step) shift 2; complete_step "$@" ;;
-        *) usage; exit 2 ;;
-      esac
-      ;;
-    *)
-      usage
-      exit 2
-      ;;
-  esac
-}
-
-main "$@"
+case "${1:-}" in
+  feature|bug-fix|refactoring|perf-issue|investigation|multi-phase-plan|harness-maintenance) start_workflow "$1" ;;
+  status) echo "workflow: $(current_workflow)"; echo "plan: $PLAN_FILE"; echo "key: $(plan_key)" ;;
+  check) check_workflow ;;
+  guard)
+    [[ "${2:-}" == "commit" ]] || { usage; exit 2; }
+    guard_commit
+    ;;
+  *) usage; exit 2 ;;
+esac
