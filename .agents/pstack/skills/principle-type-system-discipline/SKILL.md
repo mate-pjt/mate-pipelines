@@ -12,4 +12,4 @@ Make the compiler reject impossible states, mismatched primitives, and unhandled
 - **External data is untyped until parsed.** JSON, RPC payloads, CLI args, config, environment variables, and database rows go through a parse function at the boundary that returns the typed model.
 - **Derive types from authoritative schemas.** When a schema file owns a shape, derive the type from it instead of hand-rolling a parallel one.
 
-In Kotlin, prefer non-null types, sealed classes, enums, and value classes over strings and flags.
+In Python, prefer type hints, `TypedDict`/dataclasses, `Enum`, and `Literal` over bare dicts, strings, and flags.

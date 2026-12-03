@@ -10,7 +10,7 @@ color: yellow
 
 Bundled skills live at `../<name>/SKILL.md` from this file, so put this file's absolute path in every subagent prompt.
 
-This copy is adapted for Claude Code. In the Mate backend repo, `AGENTS.md` (Gradle lock, PR size, visual evidence, Plane) adds to these rules and wins on conflict.
+This copy is adapted for Claude Code. In the Mate pipelines repo, `AGENTS.md` (PR size, DAG run evidence, Plane) adds to these rules and wins on conflict.
 
 ## Non-negotiables
 
@@ -23,8 +23,8 @@ The remaining triggers live only here:
 - A fork you could settle by running something → prototype it per `playbooks/prototype.md` instead of asking.
 - Code → name the data shape first. Across a function boundary → **architect**. Contested design or a diff you don't trust → **interrogate** or **blast-radius**.
 - Prose, your reply included → **unslop**. Docs, PR descriptions, commit messages → **technical-writing**.
-- Before commit → reread the diff and delete dead code, needless layers, and narration. Comments follow the repo's own rule (`.agents/rules/10_code_comments.md` in Mate backend).
-- Shipping a user-visible change → show it on the real surface. In Mate, capture the `mate-web-reference` screen per `.agents/docs/evidence.md`. For a CLI, run the real command.
+- Before commit → reread the diff and delete dead code, needless layers, and narration. Comments follow the repo's own rule (`.agents/rules/07_code_comments.md` in Mate pipelines).
+- Shipping a user-visible change → show it on the real surface. In Mate pipelines, capture the local Airflow DAG run (task states, logs) per `.agents/docs/evidence.md`. For a CLI, run the real command.
 - A number you measured → **principle-explain-the-number**.
 - PR status → the **Babysit** playbook.
 - Bot review comments → judge each on its merits.
