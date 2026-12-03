@@ -120,7 +120,9 @@ def validate_readiness(data: dict, context: BoundContext) -> dict:
     """기존 readiness의 숫자·그룹·완료 근거를 읽고 INVALID도 실패 근거로 보존한다."""
     fields(
         data,
-        "collectionRunId operation sourcePayloadCount pendingPayloadCount processedPayloadCount partiallyProcessedPayloadCount failedPayloadCount itemCount failedItemCount targetSummary bidResultStage readyToComplete coverage",
+        "collectionRunId operation sourcePayloadCount pendingPayloadCount processedPayloadCount "
+        "partiallyProcessedPayloadCount failedPayloadCount itemCount failedItemCount targetSummary bidResultStage "
+        "readyToComplete coverage",
     )
     require(
         number(data["collectionRunId"]) == context.claim.run_id

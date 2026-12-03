@@ -231,7 +231,8 @@ def validate_claim_response(data: object, context: BoundContext) -> dict:
     """claim의 실제 CLAIMED 연결만 검산하며 만료 replay도 새 허가로 바꾸지 않는다."""
     data = _profile_response_fields(
         data,
-        "requestId targetId attemptId attemptNumber dagRunId coveragePlan attemptStatus runId preparedAt queueDeadlineAt claim claimValidity asOf currentLeaseExpiresAt",
+        "requestId targetId attemptId attemptNumber dagRunId coveragePlan attemptStatus runId preparedAt "
+        "queueDeadlineAt claim claimValidity asOf currentLeaseExpiresAt",
     )
     validate_common(data, context)
     require(data["attemptStatus"] == "CLAIMED")
@@ -262,7 +263,8 @@ def validate_progress_response(data: object, context: BoundContext) -> dict:
     state_field = " operationStates" if "operationStates" in data else ""
     data = _profile_response_fields(
         data,
-        "requestId targetId attemptId attemptNumber dagRunId attemptStatus targetStatus isCurrentAttempt coveragePlan preparedAt queueDeadlineAt runId claim lease currentValidity asOf acceptedPageSnapshot"
+        "requestId targetId attemptId attemptNumber dagRunId attemptStatus targetStatus isCurrentAttempt coveragePlan "
+        "preparedAt queueDeadlineAt runId claim lease currentValidity asOf acceptedPageSnapshot"
         + state_field,
     )
     validate_common(data, context)
@@ -314,7 +316,8 @@ def validate_renewal_response(data: object, context: BoundContext, sequence: str
     require(context.claim is not None)
     data = fields(
         data,
-        "attemptId generation renewalSequence renewalKey grantedAt grantedLeaseExpiresAt replay currentLeaseExpiresAt currentValidity asOf",
+        "attemptId generation renewalSequence renewalKey grantedAt grantedLeaseExpiresAt replay currentLeaseExpiresAt "
+        "currentValidity asOf",
     )
     for name, expected in (
         ("attemptId", context.attempt_id),

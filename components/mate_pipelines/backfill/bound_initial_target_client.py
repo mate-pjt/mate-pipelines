@@ -44,7 +44,8 @@ def _validate_targets(data, *, context, phase, notices):
     for target in data["targets"]:
         fields(
             target,
-            "targetId bidNoticeId bidNoticeNo bidNoticeOrder businessType sourceOperation requestKey selectionOrigin nextCheckAt",
+            "targetId bidNoticeId bidNoticeNo bidNoticeOrder businessType sourceOperation requestKey selectionOrigin "
+            "nextCheckAt",
         )
         identifier = number(target["targetId"])
         notice_id = number(target["bidNoticeId"])
