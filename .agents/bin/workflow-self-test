@@ -1,3 +1,0 @@
-#!/usr/bin/env bash
-# 기존 harness-ci.yml이 이 이름을 부른다. 검사 목록은 harness-check에 있다.
-exec bash "$(dirname "$0")/harness-check"
