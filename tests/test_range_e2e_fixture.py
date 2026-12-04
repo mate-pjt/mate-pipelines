@@ -43,16 +43,32 @@ class RangeE2eFixtureTests(unittest.TestCase):
                       "limit=1000&limit=1000", "limit=1000&url=localhost"):
             self.assertFalse(gateway.allowed_path("GET", path + "?" + query))
         self.assertFalse(gateway.allowed_path("GET", path))
-        self.assertFalse(gateway.allowed_path("POST", "/internal/v1/nara/range-collection/attempts/1/initial-targets/PURCHASE_ITEM"))
+        self.assertFalse(
+            gateway.allowed_path("POST", "/internal/v1/nara/range-collection/attempts/1/initial-targets/PURCHASE_ITEM")
+        )
 
     def test_detail_gateway_exposes_only_bound_construction_steps_and_existing_ingress(self):
         for operation in ("BID_NOTICE_LIST", "LICENSE_LIMIT", "PARTICIPATION_REGION", "BASE_AMOUNT", "BID_RESULT"):
-            self.assertTrue(gateway.allowed_path("GET", f"/internal/v1/nara/collection-runs/1/operations/{operation}/readiness"))
+            self.assertTrue(
+                gateway.allowed_path("GET", f"/internal/v1/nara/collection-runs/1/operations/{operation}/readiness")
+            )
             for suffix in ("completions", "failures"):
-                self.assertTrue(gateway.allowed_path("POST", f"/internal/v1/nara/range-collection/attempts/1/operations/{operation}/{suffix}"))
-                self.assertFalse(gateway.allowed_path("GET", f"/internal/v1/nara/range-collection/attempts/1/operations/{operation}/{suffix}"))
-        for path in ("bid-notice-license-limits/source-payloads/ingest", "bid-notice-participation-regions/source-payloads",
-                     "bid-notice-base-amounts/source-payloads", "bid-result-source-payloads"):
+                self.assertTrue(
+                    gateway.allowed_path(
+                        "POST", f"/internal/v1/nara/range-collection/attempts/1/operations/{operation}/{suffix}"
+                    )
+                )
+                self.assertFalse(
+                    gateway.allowed_path(
+                        "GET", f"/internal/v1/nara/range-collection/attempts/1/operations/{operation}/{suffix}"
+                    )
+                )
+        for path in (
+            "bid-notice-license-limits/source-payloads/ingest",
+            "bid-notice-participation-regions/source-payloads",
+            "bid-notice-base-amounts/source-payloads",
+            "bid-result-source-payloads",
+        ):
             self.assertTrue(gateway.allowed_path("POST", "/internal/v1/nara/" + path))
             self.assertFalse(gateway.allowed_path("GET", "/internal/v1/nara/" + path))
         for path in ("/internal/v1/nara/range-collection/attempts/1/operations/PURCHASE_ITEM/completions",
@@ -187,10 +203,16 @@ class RangeE2eFixtureTests(unittest.TestCase):
             values = {"serviceKey": "fixture-only", "bidNtceNo": "TESTNOTICE", "pageNo": "1",
                 "numOfRows": "100", "type": "json"}
             operation = route.rsplit("/", 1)[-1]
-            if operation in {"getOpengResultListInfoOpengCompt", "getOpengResultListInfoFailing", "getOpengResultListInfoRebid"}:
+            if operation in {
+                "getOpengResultListInfoOpengCompt",
+                "getOpengResultListInfoFailing",
+                "getOpengResultListInfoRebid",
+            }:
                 values.update(bidNtceOrd="00", bidClsfcNo="1", rbidNo="0")
             else:
-                values["inqryDiv"] = "4" if operation in {"getOpengResultListInfoCnstwk", "getScsbidListSttusCnstwk"} else "2"
+                values["inqryDiv"] = (
+                    "4" if operation in {"getOpengResultListInfoCnstwk", "getScsbidListSttusCnstwk"} else "2"
+                )
                 if route == "/license":
                     values["bidNtceOrd"] = "00"
             self.assertEqual(source.source_query(route + "?" + urlencode(values), allowed), values)
@@ -215,7 +237,9 @@ class RangeE2eFixtureTests(unittest.TestCase):
         self.assertTrue(gateway.allowed_path("POST", "/internal/v1/nara/source-payloads"))
         self.assertTrue(gateway.allowed_path("GET", "/internal/v1/nara/range-collection/attempts/1/progress"))
         self.assertTrue(gateway.allowed_path("POST", "/internal/v1/nara/range-collection/attempts/1/claim"))
-        self.assertTrue(gateway.allowed_path("GET", "/internal/v1/nara/collection-runs/1/operations/BID_NOTICE_LIST/readiness"))
+        self.assertTrue(
+            gateway.allowed_path("GET", "/internal/v1/nara/collection-runs/1/operations/BID_NOTICE_LIST/readiness")
+        )
         for method, path in (("DELETE", "/internal/v1/nara/source-payloads"),
                              ("POST", "/internal/v1/nara/collection-runs/1/operations/BID_NOTICE_LIST/complete"),
                              ("GET", "http://external.invalid/"), ("GET", "//external.invalid/"),

@@ -88,12 +88,18 @@ class AcceptedPagesTest(unittest.TestCase):
     def test_group_contract_rejections(self):
         for mode in ("missing", "duplicate", "order", "unknown", "expected_duplicate", "expected_missing"):
             value = copy.deepcopy(self.snapshot)
-            if mode == "missing": value["groups"].pop()
-            if mode == "duplicate": value["groups"][1] = value["groups"][0]
-            if mode == "order": value["groups"].reverse()
-            if mode == "unknown": value["groups"][0]["group"]["queryType"] = "UNKNOWN"
-            if mode == "expected_duplicate": value["coveragePlan"]["expectedGroups"][1] = value["coveragePlan"]["expectedGroups"][0]
-            if mode == "expected_missing": value["coveragePlan"]["expectedGroups"].pop()
+            if mode == "missing":
+                value["groups"].pop()
+            if mode == "duplicate":
+                value["groups"][1] = value["groups"][0]
+            if mode == "order":
+                value["groups"].reverse()
+            if mode == "unknown":
+                value["groups"][0]["group"]["queryType"] = "UNKNOWN"
+            if mode == "expected_duplicate":
+                value["coveragePlan"]["expectedGroups"][1] = value["coveragePlan"]["expectedGroups"][0]
+            if mode == "expected_missing":
+                value["coveragePlan"]["expectedGroups"].pop()
             with self.subTest(mode=mode), self.assertRaises(ValueError):
                 self.run_plan(value)
 
@@ -103,16 +109,19 @@ class AcceptedPagesTest(unittest.TestCase):
             for value in values:
                 data = copy.deepcopy(self.snapshot)
                 data[field] = value
-                with self.subTest(field=field, value=value), self.assertRaises(ValueError): self.run_plan(data)
+                with self.subTest(field=field, value=value), self.assertRaises(ValueError):
+                    self.run_plan(data)
         for field, values in {"version": [True, 2, "1"], "pageSize": [True, 20, "10"],
                               "windowStart": ["2026-09-01T00:00:01+09:00", "2026-09-01T00:00:00"],
                               "windowEndExclusive": ["2026-09-03T00:00:00+09:00"]}.items():
             for value in values:
                 data = copy.deepcopy(self.snapshot)
                 data["coveragePlan"][field] = value
-                with self.subTest(field=field, value=value), self.assertRaises(ValueError): self.run_plan(data)
+                with self.subTest(field=field, value=value), self.assertRaises(ValueError):
+                    self.run_plan(data)
         for value in (True, "42", 0, 2**63):
-            with self.assertRaises(ValueError): self.run_plan(expected_run_id=value)
+            with self.assertRaises(ValueError):
+                self.run_plan(expected_run_id=value)
 
     def test_timestamp_rejects_lossy_fraction_and_offset_formats(self):
         invalid = ["2026-09-01T00:00:00.0000001+09:00",
@@ -142,18 +151,23 @@ class AcceptedPagesTest(unittest.TestCase):
                 self.assertEqual(self.run_plan().run_id, 42)
 
     def test_expected_groups_order_is_required(self):
-        self.snapshot["coveragePlan"]["expectedGroups"] = list(reversed(self.snapshot["coveragePlan"]["expectedGroups"]))
-        with self.assertRaises(ValueError): self.run_plan()
+        self.snapshot["coveragePlan"]["expectedGroups"] = list(
+            reversed(self.snapshot["coveragePlan"]["expectedGroups"])
+        )
+        with self.assertRaises(ValueError):
+            self.run_plan()
 
     def test_aggregate_limits_include_known_and_unknown_groups(self):
         self.snapshot["groups"][0]["pages"] = [self.page(2, 15, 5)]
         for limits in (WindowExecutionLimits(6, 100000), WindowExecutionLimits(60000, 14)):
-            with self.assertRaises(ValueError): self.run_plan(limits=limits)
+            with self.assertRaises(ValueError):
+                self.run_plan(limits=limits)
         self.assertEqual(self.run_plan(limits=WindowExecutionLimits(7, 15)).known_total_items, 15)
 
     def test_long_total_and_extra_fields_rejected(self):
         self.snapshot["groups"][0]["pages"] = [self.page(1, 2**63 - 1, 10)]
-        with self.assertRaises(ValueError): self.run_plan()
+        with self.assertRaises(ValueError):
+            self.run_plan()
 
     def test_full_sixty_thousand_page_boundary(self):
         self.plan = replace(self.plan, page_size=1)
@@ -172,10 +186,12 @@ class AcceptedPagesTest(unittest.TestCase):
         self.snapshot["groups"][0]["pages"] = [self.page(1, 100000, 10)]
         self.assertEqual(self.run_plan().known_total_items, 100000)
         self.snapshot["groups"][1]["pages"] = [self.page(1, 1, 1)]
-        with self.assertRaises(ValueError): self.run_plan()
+        with self.assertRaises(ValueError):
+            self.run_plan()
         self.snapshot["groups"][0]["pages"] = []
         self.snapshot["raw"] = {}
-        with self.assertRaises(ValueError): self.run_plan()
+        with self.assertRaises(ValueError):
+            self.run_plan()
 
 
 if __name__ == "__main__":

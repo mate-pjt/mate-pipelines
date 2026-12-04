@@ -53,9 +53,16 @@ def renew_attempt_lease(base_url: str, *, context: BoundContext, renewal_sequenc
     body.update(generation=context.claim.generation, renewalSequence=renewal_sequence,
                 renewalKey=build_renewal_key(attempt_id=long_string(context.attempt_id),
                     generation=long_string(context.claim.generation), renewal_sequence=sequence))
-    response = _request_backend_json(requests.post, _endpoint(base_url, context, "lease-renewals"), BackendCollectionRunError,
-        timeout_seconds=timeout_seconds, max_response_bytes=8 * 1024 * 1024, expected_success_status=200,
-        headers=_build_json_headers(auth_token), json=body)
+    response = _request_backend_json(
+        requests.post,
+        _endpoint(base_url, context, "lease-renewals"),
+        BackendCollectionRunError,
+        timeout_seconds=timeout_seconds,
+        max_response_bytes=8 * 1024 * 1024,
+        expected_success_status=200,
+        headers=_build_json_headers(auth_token),
+        json=body,
+    )
     return validate_renewal_response(_data(response), context, renewal_sequence)
 
 
@@ -63,9 +70,16 @@ def fetch_attempt_progress(base_url: str, *, context: BoundContext, timeout_seco
                            auth_token: str | None = None) -> dict:
     """같은 대상의 실제 현황만 읽고 재수집이나 쓰기 허가를 생성하지 않는다."""
     validate_context(context)
-    response = _request_backend_json(requests.get, _endpoint(base_url, context, "progress"), BackendCollectionRunError,
-        timeout_seconds=timeout_seconds, max_response_bytes=8 * 1024 * 1024, expected_success_status=200,
-        headers=_build_json_headers(auth_token), params={"requestId": context.request_id, "targetId": context.target_id})
+    response = _request_backend_json(
+        requests.get,
+        _endpoint(base_url, context, "progress"),
+        BackendCollectionRunError,
+        timeout_seconds=timeout_seconds,
+        max_response_bytes=8 * 1024 * 1024,
+        expected_success_status=200,
+        headers=_build_json_headers(auth_token),
+        params={"requestId": context.request_id, "targetId": context.target_id},
+    )
     return validate_progress_response(_data(response), context)
 
 

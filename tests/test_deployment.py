@@ -71,16 +71,26 @@ class RuntimeEntrypointTests(unittest.TestCase):
 
     def test_development_database_auth_and_mutated_invariants_are_rejected(self):
         invalid_values = {
-            "AIRFLOW__DATABASE__SQL_ALCHEMY_CONN": ["sqlite:////tmp/airflow.db", "postgresql://airflow:airflow@db/airflow",
-                                                   "postgresql://fixture:synthetic@db/", "postgresql://db/airflow"],
+            "AIRFLOW__DATABASE__SQL_ALCHEMY_CONN": [
+                "sqlite:////tmp/airflow.db",
+                "postgresql://airflow:airflow@db/airflow",
+                "postgresql://fixture:synthetic@db/",
+                "postgresql://db/airflow",
+            ],
             "AIRFLOW__API_AUTH__JWT_SECRET": ["dev-only-change-me"],
             "AIRFLOW__CORE__FERNET_KEY": ["invalid-key"],
-            "AIRFLOW__CORE__AUTH_MANAGER": ["airflow.api_fastapi.auth.managers.simple.simple_auth_manager.SimpleAuthManager"],
+            "AIRFLOW__CORE__AUTH_MANAGER": [
+                "airflow.api_fastapi.auth.managers.simple.simple_auth_manager.SimpleAuthManager"
+            ],
             "AIRFLOW__CORE__SIMPLE_AUTH_MANAGER_ALL_ADMINS": ["true"],
             "AIRFLOW__CORE__EXECUTOR": ["CeleryExecutor"],
             "AIRFLOW__CORE__LOAD_EXAMPLES": ["true"],
             "AIRFLOW__CORE__DAGS_ARE_PAUSED_AT_CREATION": ["false"],
-            "MATE_BACKEND_BASE_URL": ["https://api-test.mate-bid.com", "not-a-url", "https://user:pass@backend.invalid"],
+            "MATE_BACKEND_BASE_URL": [
+                "https://api-test.mate-bid.com",
+                "not-a-url",
+                "https://user:pass@backend.invalid",
+            ],
         }
         for key, values in invalid_values.items():
             for value in values:
@@ -122,8 +132,13 @@ class RuntimeEntrypointTests(unittest.TestCase):
 class RuntimePackagingTests(unittest.TestCase):
     def test_base_is_pinned_and_no_startup_install_is_added(self):
         dockerfile = (ROOT / "Dockerfile").read_text()
-        self.assertIn("FROM apache/airflow:3.2.1-python3.13@sha256:069285a766069fc32c6c3a6d6dafc3838936d8b9e71e9e2184126d96b2b8452a AS packaged", dockerfile)
-        self.assertIn('ENTRYPOINT ["/usr/bin/dumb-init", "--", "python", "/opt/mate/ops/runtime/entrypoint.py"]', dockerfile)
+        self.assertIn(
+            "FROM apache/airflow:3.2.1-python3.13@sha256:069285a766069fc32c6c3a6d6dafc3838936d8b9e71e9e2184126d96b2b8452a AS packaged",
+            dockerfile,
+        )
+        self.assertIn(
+            'ENTRYPOINT ["/usr/bin/dumb-init", "--", "python", "/opt/mate/ops/runtime/entrypoint.py"]', dockerfile
+        )
         self.assertIn('CMD ["version"]', dockerfile)
         self.assertIn("USER 50000:0", dockerfile)
         self.assertIn("check_dependencies.py && python -m pip check", dockerfile)
@@ -138,9 +153,19 @@ class RuntimePackagingTests(unittest.TestCase):
         rules = [line for line in (ROOT / ".dockerignore").read_text().splitlines()
                  if line and not line.startswith("#")]
         self.assertEqual(rules[0], "**")
-        expected = {"Dockerfile", ".dockerignore", "docker-compose.yaml", ".github/workflows/ci.yml",
-                    ".env.example", ".gitattributes", "README.md", "implementation_plan.md", "docs/nara-local-runbook.md",
-                    "tests/fixtures/range_e2e/docker-compose.yaml", "tests/fixtures/mat262-wire-contract.json"}
+        expected = {
+            "Dockerfile",
+            ".dockerignore",
+            "docker-compose.yaml",
+            ".github/workflows/ci.yml",
+            ".env.example",
+            ".gitattributes",
+            "README.md",
+            "implementation_plan.md",
+            "docs/nara-local-runbook.md",
+            "tests/fixtures/range_e2e/docker-compose.yaml",
+            "tests/fixtures/mat262-wire-contract.json",
+        }
         for directory in ("dags", "components", "config", "plugins", "tests", "ops/runtime"):
             expected.update(path.relative_to(ROOT).as_posix() for path in (ROOT / directory).rglob("*")
                             if path.is_file() and (path.suffix == ".py" or path.name == ".gitkeep"))

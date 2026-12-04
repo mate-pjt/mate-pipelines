@@ -47,7 +47,11 @@ def sync_bound_restriction_page(*, context: BoundContext, runtime: BackfillRunti
         if scope == "BID_NOTICE":
             return collect_license_limit_source_payload(**common, bid_ntce_no=collection_plan["bidNtceNo"],
                 bid_ntce_ord=collection_plan["bidNtceOrd"])
-        collector = collect_license_limit_window_source_payload if operation == "LICENSE_LIMIT" else collect_participation_region_window_source_payload
+        collector = (
+            collect_license_limit_window_source_payload
+            if operation == "LICENSE_LIMIT"
+            else collect_participation_region_window_source_payload
+        )
         return collector(**common, query_window=collection_plan["queryWindow"], inqry_div=collection_plan["inqryDiv"],
             collection_run_id=context.claim.run_id, collection_operation=operation)
 
@@ -58,7 +62,17 @@ def sync_bound_restriction_page(*, context: BoundContext, runtime: BackfillRunti
         return {**payload, "requestKey": _key("bound-restriction-page", context.request_id, context.attempt_id,
             context.claim.run_id, operation, scope, collection_plan.get("inqryDiv"), payload["requestKey"])}
 
-    return sync_paginated_page(collection_plan, collect_source_payload=collect,
-        deliver_source_payload=lambda payload: post_bound_source_payload(context=context, runtime=runtime,
-            operation=operation, payload=payload, assert_claim_active=assert_claim_active),
-        get_total_count=get_license_limit_total_count if operation == "LICENSE_LIMIT" else get_participation_region_total_count)
+    return sync_paginated_page(
+        collection_plan,
+        collect_source_payload=collect,
+        deliver_source_payload=lambda payload: post_bound_source_payload(
+            context=context,
+            runtime=runtime,
+            operation=operation,
+            payload=payload,
+            assert_claim_active=assert_claim_active,
+        ),
+        get_total_count=get_license_limit_total_count
+        if operation == "LICENSE_LIMIT"
+        else get_participation_region_total_count,
+    )

@@ -51,7 +51,9 @@ class NaraIndustryMasterDagTests(unittest.TestCase):
         self.assertIn("20 3 * * *", repr(self.dag.timetable))
 
     def test_exact_graph_and_publication_only_leaf(self):
-        self.assertEqual(set(self.dag.task_dict), {PLAN, REGISTER, FIRST, POST_FIRST, PLANS, REST, POST_REST, JOIN, READY, COMPLETE})
+        self.assertEqual(
+            set(self.dag.task_dict), {PLAN, REGISTER, FIRST, POST_FIRST, PLANS, REST, POST_REST, JOIN, READY, COMPLETE}
+        )
         actual = {(up, task.task_id) for task in self.dag.tasks for up in task.upstream_task_ids}
         self.assertEqual(actual, EXPECTED_EDGES)
         self.assertEqual({task.task_id for task in self.dag.leaves}, {COMPLETE})
@@ -88,18 +90,27 @@ class NaraIndustryMasterDagTests(unittest.TestCase):
             self.assertFalse(task.soft_fail)
 
     def test_import_does_not_read_runtime_configuration_or_call_external_io(self):
-        with patch.dict(os.environ, {}, clear=True), \
-             patch("mate_pipelines.industry_master.sync_runtime.get_env", side_effect=AssertionError("import env")), \
-             patch("mate_pipelines.industry_master.sync_runtime.get_required_env", side_effect=AssertionError("import secret")), \
-             patch("requests.get", side_effect=AssertionError("import GET")), \
-             patch("requests.post", side_effect=AssertionError("import POST")):
+        with (
+            patch.dict(os.environ, {}, clear=True),
+            patch("mate_pipelines.industry_master.sync_runtime.get_env", side_effect=AssertionError("import env")),
+            patch(
+                "mate_pipelines.industry_master.sync_runtime.get_required_env",
+                side_effect=AssertionError("import secret"),
+            ),
+            patch("requests.get", side_effect=AssertionError("import GET")),
+            patch("requests.post", side_effect=AssertionError("import POST")),
+        ):
             bag = DagBag(dag_folder=str(DAG_FOLDER / "nara_industry_master_sync.py"), include_examples=False)
         self.assertEqual(bag.import_errors, {})
 
     def test_task_uses_actual_run_identity(self):
         task = self.dag.task_dict[PLAN].python_callable
-        context = {"params": {"snapshot_date": "2026-10-07", "page_no": 1, "num_of_rows": 2},
-            "logical_date": None, "dag": SimpleNamespace(dag_id="actual"), "dag_run": SimpleNamespace(run_id="manual__actual")}
+        context = {
+            "params": {"snapshot_date": "2026-10-07", "page_no": 1, "num_of_rows": 2},
+            "logical_date": None,
+            "dag": SimpleNamespace(dag_id="actual"),
+            "dag_run": SimpleNamespace(run_id="manual__actual"),
+        }
         with patch.dict(task.__globals__, {"get_current_context": lambda: context}):
             result = task()
         from mate_pipelines.nara.keys import build_industry_producer_run_key

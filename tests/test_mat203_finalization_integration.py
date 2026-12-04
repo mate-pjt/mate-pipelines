@@ -149,7 +149,9 @@ class AirflowFinalizationMetadataTests(unittest.TestCase):
             values = self.seed_confirmed_collection(empty_branches=empty)
             for definition in self.operation_definitions():
                 name = definition.operation.lower()
-                notification = "fail_purchase_item_operation" if name == "purchase_item" else f"notify_{name}_operation_failure"
+                notification = (
+                    "fail_purchase_item_operation" if name == "purchase_item" else f"notify_{name}_operation_failure"
+                )
                 context = {"task_instance": self.runtime_ti(values), "task": self.runtime_dag.task_dict[notification]}
                 with self.subTest(operation=definition.operation, empty=empty), \
                         patch.object(collection_run_flow, "get_current_context", return_value=context), \
@@ -165,8 +167,11 @@ class AirflowFinalizationMetadataTests(unittest.TestCase):
 
     def test_actual_operation_failures_notify_once_and_keep_failed_leaf_with_siblings_independent(self):
         for definition in self.operation_definitions():
-            candidates = [task_id for task_id in definition.task_ids
-                          if "sync_first" in task_id or "readiness" in task_id or task_id == definition.complete_task_id]
+            candidates = [
+                task_id
+                for task_id in definition.task_ids
+                if "sync_first" in task_id or "readiness" in task_id or task_id == definition.complete_task_id
+            ]
             for failed_id in candidates:
                 values = self.seed_confirmed_collection(empty_branches=False)
                 # Model realistic downstream failure propagation, preserving inactive branch skips.
@@ -178,7 +183,9 @@ class AirflowFinalizationMetadataTests(unittest.TestCase):
                 self.ti(failed_id).state = "failed"
                 self.session.flush()
                 name = definition.operation.lower()
-                notification = "fail_purchase_item_operation" if name == "purchase_item" else f"notify_{name}_operation_failure"
+                notification = (
+                    "fail_purchase_item_operation" if name == "purchase_item" else f"notify_{name}_operation_failure"
+                )
                 context = {"task_instance": self.runtime_ti(values), "task": self.runtime_dag.task_dict[notification]}
                 response = Mock(status_code=200)
                 response.json.return_value = {"collectionRunId": 101, "operation": definition.operation,
@@ -199,7 +206,9 @@ class AirflowFinalizationMetadataTests(unittest.TestCase):
                     if definition.operation != "BID_NOTICE_LIST":
                         for sibling in self.operation_definitions()[1:]:
                             if sibling.operation != definition.operation:
-                                result = self.runtime_dag.task_dict[f"observe_{sibling.operation.lower()}_operation"].python_callable()
+                                result = self.runtime_dag.task_dict[
+                                    f"observe_{sibling.operation.lower()}_operation"
+                                ].python_callable()
                                 self.assertEqual(result["status"], "SUCCESS", result)
                 self.ti(f"assert_{name}_operation_result").state = "failed"
                 self.run.set_state("running")
@@ -232,14 +241,18 @@ class AirflowFinalizationMetadataTests(unittest.TestCase):
             self.ti(mapped.task_id, 0).state = "success"
             self.ti(mapped.task_id, 1).state = "failed"
             values[mapped.producer_id] = [{}, {}]
-            for task_id in set(definition.task_ids) & self.runtime_dag.task_dict[mapped.task_id].get_flat_relative_ids(upstream=False):
+            for task_id in set(definition.task_ids) & self.runtime_dag.task_dict[mapped.task_id].get_flat_relative_ids(
+                upstream=False
+            ):
                 self.ti(task_id).state = "upstream_failed"
                 values.pop(task_id, None)
             self.session.flush()
             context = {"task_instance": self.runtime_ti(values)}
             with self.subTest(operation=definition.operation), \
                     patch.object(collection_run_flow, "get_current_context", return_value=context):
-                result = self.runtime_dag.task_dict[f"observe_{definition.operation.lower()}_operation"].python_callable()
+                result = self.runtime_dag.task_dict[
+                    f"observe_{definition.operation.lower()}_operation"
+                ].python_callable()
                 self.assertEqual(result["status"], "FAILED", result)
                 self.assertIn(mapped.task_id, result["taskIds"])
 
@@ -270,7 +283,9 @@ class AirflowFinalizationMetadataTests(unittest.TestCase):
         assertion.state = None
         assertion.task = self.dag.task_dict[assertion.task_id]
         self.session.flush()
-        statuses = list(TriggerRuleDep().get_dep_statuses(assertion, self.session, DepContext(flag_upstream_failed=True)))
+        statuses = list(
+            TriggerRuleDep().get_dep_statuses(assertion, self.session, DepContext(flag_upstream_failed=True))
+        )
         self.assertTrue(all(status.passed for status in statuses), statuses)
         assertion.state = "success"
         self.run.update_state(session=self.session, execute_callbacks=False)
@@ -352,8 +367,15 @@ class AirflowFinalizationMetadataTests(unittest.TestCase):
         with patch.object(collection_run_flow, "get_current_context", return_value=context):
             self.assertEqual(observer()["reason"], "PREDECESSOR_TRANSPORT_PREVENTED_COLLECTION")
         response = Mock(status_code=200)
-        response.json.return_value = {"collectionRunId": 101, "operation": "LICENSE_LIMIT", "operationStatus": "FAILED",
-                                      "runStatus": "RUNNING", "duplicate": False, "skippedOperations": [], "abortedOperations": []}
+        response.json.return_value = {
+            "collectionRunId": 101,
+            "operation": "LICENSE_LIMIT",
+            "operationStatus": "FAILED",
+            "runStatus": "RUNNING",
+            "duplicate": False,
+            "skippedOperations": [],
+            "abortedOperations": [],
+        }
         with patch.object(collection_run_flow, "get_current_context", return_value=context), \
                 patch.object(task_execution, "get_current_context", return_value=context), \
                 patch("mate_pipelines.backend.client.requests.post", return_value=response) as post:
@@ -429,7 +451,10 @@ class FailureClientBoundaryTests(unittest.TestCase):
 
     def test_real_http_error_classification_is_retryable_only_for_transient_errors(self):
         for status, exception_type in ((503, BackendCollectionRunError), (400, AirflowFailException)):
-            with self.subTest(status=status), patch("mate_pipelines.backend.client.requests.post", return_value=Mock(status_code=status)):
+            with (
+                self.subTest(status=status),
+                patch("mate_pipelines.backend.client.requests.post", return_value=Mock(status_code=status)),
+            ):
                 with self.assertRaises(exception_type) as raised:
                     collection_run_flow.notify_operation_failure("BID_NOTICE_LIST")
                 if status == 503:
@@ -467,7 +492,10 @@ class FailureClientBoundaryTests(unittest.TestCase):
         for terminal in ("COMPLETED", "PARTIALLY_FAILED", "FAILED", "SKIPPED", "ABORTED"):
             response = Mock(status_code=200)
             response.json.return_value = {**self.response, "operationStatus": terminal}
-            with self.subTest(terminal=terminal), patch("mate_pipelines.backend.client.requests.post", return_value=response):
+            with (
+                self.subTest(terminal=terminal),
+                patch("mate_pipelines.backend.client.requests.post", return_value=response),
+            ):
                 result = collection_run_flow.notify_operation_failure("BID_NOTICE_LIST")
                 self.assertEqual(result["backendOperationStatus"], terminal)
                 self.assertTrue(result["duplicate"])

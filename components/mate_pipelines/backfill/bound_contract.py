@@ -62,7 +62,9 @@ def instant_ns(value: object) -> int:
     Java Instant의 0/3/6/9자리 소수는 별도로 정수 나노초에 합산한다.
     """
     require(type(value) is str)
-    match = re.fullmatch(r"([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2})(?:\.([0-9]{3}|[0-9]{6}|[0-9]{9}))?Z", value)
+    match = re.fullmatch(
+        r"([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2})(?:\.([0-9]{3}|[0-9]{6}|[0-9]{9}))?Z", value
+    )
     require(match is not None)
     try:
         stamp = datetime.strptime(match[1], "%Y-%m-%dT%H:%M:%S").replace(tzinfo=UTC)
@@ -105,7 +107,9 @@ class BoundContext:
 
     def claim_key(self) -> str:
         """downstream의 현재 task ID 대신 최초 소유자의 동일 claim key를 복원한다."""
-        return build_claim_key(dag_run_id=self.dag_run_id, logical_task_id=self.logical_task_id, map_index=self.map_index)
+        return build_claim_key(
+            dag_run_id=self.dag_run_id, logical_task_id=self.logical_task_id, map_index=self.map_index
+        )
 
 
 def validate_context(context: BoundContext) -> None:
@@ -165,8 +169,13 @@ def validate_plan(value: object, context: BoundContext) -> None:
     groups = [{"group": {"sourceOperation": g.source_operation, "queryType": g.query_type}, "pages": []}
               for g in sorted(context.plan.groups, key=lambda g: (g.source_operation, g.query_type))]
     try:
-        plan_missing_page_candidates({"runId": 1, "coveragePlan": value, "operationStatus": "PENDING", "groups": groups},
-            expected_run_id=1, plan=context.plan, window=context.window, limits=context.limits)
+        plan_missing_page_candidates(
+            {"runId": 1, "coveragePlan": value, "operationStatus": "PENDING", "groups": groups},
+            expected_run_id=1,
+            plan=context.plan,
+            window=context.window,
+            limits=context.limits,
+        )
     except (ValueError, TypeError, KeyError):
         require(False)
 
@@ -174,7 +183,11 @@ def validate_plan(value: object, context: BoundContext) -> None:
 def validate_common(data: dict, context: BoundContext) -> None:
     """응답의 준비 identity와 최초 시각을 기대 문맥에 고정한다."""
     validate_context(context)
-    for name, expected in (("requestId", context.request_id), ("targetId", context.target_id), ("attemptId", context.attempt_id)):
+    for name, expected in (
+        ("requestId", context.request_id),
+        ("targetId", context.target_id),
+        ("attemptId", context.attempt_id),
+    ):
         long_string(data[name])
         require(data[name] == expected)
     require(number(data["attemptNumber"], 2**31 - 1) == context.attempt_number)
@@ -216,7 +229,10 @@ def validate_validity(value: object, *, as_of: int, current: int, hard: int, cla
 
 def validate_claim_response(data: object, context: BoundContext) -> dict:
     """claim의 실제 CLAIMED 연결만 검산하며 만료 replay도 새 허가로 바꾸지 않는다."""
-    data = _profile_response_fields(data, "requestId targetId attemptId attemptNumber dagRunId coveragePlan attemptStatus runId preparedAt queueDeadlineAt claim claimValidity asOf currentLeaseExpiresAt")
+    data = _profile_response_fields(
+        data,
+        "requestId targetId attemptId attemptNumber dagRunId coveragePlan attemptStatus runId preparedAt queueDeadlineAt claim claimValidity asOf currentLeaseExpiresAt",
+    )
     validate_common(data, context)
     require(data["attemptStatus"] == "CLAIMED")
     current, hard = validate_claim(data, context, data["currentLeaseExpiresAt"])
@@ -244,17 +260,26 @@ def validate_progress_response(data: object, context: BoundContext) -> dict:
     """조회 사실만 반환하며 빈 접수·과거 포인터를 새 실행 허가로 해석하지 않는다."""
     require(type(data) is dict)
     state_field = " operationStates" if "operationStates" in data else ""
-    data = _profile_response_fields(data, "requestId targetId attemptId attemptNumber dagRunId attemptStatus targetStatus isCurrentAttempt coveragePlan preparedAt queueDeadlineAt runId claim lease currentValidity asOf acceptedPageSnapshot" + state_field)
+    data = _profile_response_fields(
+        data,
+        "requestId targetId attemptId attemptNumber dagRunId attemptStatus targetStatus isCurrentAttempt coveragePlan preparedAt queueDeadlineAt runId claim lease currentValidity asOf acceptedPageSnapshot"
+        + state_field,
+    )
     validate_common(data, context)
     validate_operation_states(data, context)
-    require(type(data["isCurrentAttempt"]) is bool and data["targetStatus"] in ("QUEUED", "RUNNING", "RETRY_WAIT", "SUCCEEDED", "NEEDS_REVIEW"))
+    require(
+        type(data["isCurrentAttempt"]) is bool
+        and data["targetStatus"] in ("QUEUED", "RUNNING", "RETRY_WAIT", "SUCCEEDED", "NEEDS_REVIEW")
+    )
     require(type(data["currentValidity"]) is str and data["currentValidity"] in PROGRESS_VALIDITIES)
     if data["attemptStatus"] == "PREPARED":
         require(context.claim is None and data["currentValidity"] == "NOT_CLAIMED"
                 and all(data[k] is None for k in ("runId", "claim", "lease", "acceptedPageSnapshot")))
         return data
     require(data["attemptStatus"] == "CLAIMED")
-    lease = fields(data["lease"], "currentLeaseExpiresAt lastRenewalSequence lastRenewalKey lastRenewedAt nextRenewalSequence")
+    lease = fields(
+        data["lease"], "currentLeaseExpiresAt lastRenewalSequence lastRenewalKey lastRenewedAt nextRenewalSequence"
+    )
     current, hard = validate_claim(data, context, lease["currentLeaseExpiresAt"])
     claim = data["claim"]
     last = long_string(lease["lastRenewalSequence"], zero=True)
@@ -287,13 +312,26 @@ def validate_renewal_response(data: object, context: BoundContext, sequence: str
     """마지막 갱신 원값과 현재 상태를 검산하며 replay를 쓰기 허가로 반환하지 않는다."""
     validate_context(context)
     require(context.claim is not None)
-    data = fields(data, "attemptId generation renewalSequence renewalKey grantedAt grantedLeaseExpiresAt replay currentLeaseExpiresAt currentValidity asOf")
-    for name, expected in (("attemptId", context.attempt_id), ("generation", context.claim.generation), ("renewalSequence", sequence)):
+    data = fields(
+        data,
+        "attemptId generation renewalSequence renewalKey grantedAt grantedLeaseExpiresAt replay currentLeaseExpiresAt currentValidity asOf",
+    )
+    for name, expected in (
+        ("attemptId", context.attempt_id),
+        ("generation", context.claim.generation),
+        ("renewalSequence", sequence),
+    ):
         long_string(data[name])
         require(data[name] == expected)
-    expected_key = build_renewal_key(attempt_id=long_string(context.attempt_id), generation=long_string(context.claim.generation), renewal_sequence=long_string(sequence))
+    expected_key = build_renewal_key(
+        attempt_id=long_string(context.attempt_id),
+        generation=long_string(context.claim.generation),
+        renewal_sequence=long_string(sequence),
+    )
     require(uuid_string(data["renewalKey"]) == expected_key and type(data["replay"]) is bool)
-    granted, expiry, current, as_of = (instant_ns(data[k]) for k in ("grantedAt", "grantedLeaseExpiresAt", "currentLeaseExpiresAt", "asOf"))
+    granted, expiry, current, as_of = (
+        instant_ns(data[k]) for k in ("grantedAt", "grantedLeaseExpiresAt", "currentLeaseExpiresAt", "asOf")
+    )
     hard = instant_ns(context.claim.processing_deadline_at)
     require(instant_ns(context.claim.claimed_at) <= granted <= as_of and granted < expiry
             and expiry == current and instant_ns(context.claim.lease_expires_at) <= current <= hard)

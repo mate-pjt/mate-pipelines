@@ -13,12 +13,31 @@ class BoundInitialTargetTests(unittest.TestCase):
         self.fixture = fixtures.BoundDetailClientTests()
         self.fixture.setUp()
         self.context = self.fixture.context
-        self.notices = [{"bidNoticeId": 7, "bidNtceNo": "TESTNOTICE", "bidNtceOrd": "00", "businessType": "CONSTRUCTION"}]
-        self.data = {"collectionRunId": 42, "operation": "BASE_AMOUNT", "phase": "BASE_AMOUNT",
-            "selectedAt": "2026-09-12T10:01:01.123456789+09:00", "selectedTargetCount": 1,
-            "blockedNoticeCount": 0, "duplicate": False, "targets": [{"targetId": 3, "bidNoticeId": 7,
-                "bidNoticeNo": "TESTNOTICE", "bidNoticeOrder": "00", "businessType": "CONSTRUCTION",
-                "sourceOperation": "BASE_AMOUNT", "requestKey": "initial-request-key", "selectionOrigin": "INITIAL", "nextCheckAt": None}]}
+        self.notices = [
+            {"bidNoticeId": 7, "bidNtceNo": "TESTNOTICE", "bidNtceOrd": "00", "businessType": "CONSTRUCTION"}
+        ]
+        self.data = {
+            "collectionRunId": 42,
+            "operation": "BASE_AMOUNT",
+            "phase": "BASE_AMOUNT",
+            "selectedAt": "2026-09-12T10:01:01.123456789+09:00",
+            "selectedTargetCount": 1,
+            "blockedNoticeCount": 0,
+            "duplicate": False,
+            "targets": [
+                {
+                    "targetId": 3,
+                    "bidNoticeId": 7,
+                    "bidNoticeNo": "TESTNOTICE",
+                    "bidNoticeOrder": "00",
+                    "businessType": "CONSTRUCTION",
+                    "sourceOperation": "BASE_AMOUNT",
+                    "requestKey": "initial-request-key",
+                    "selectionOrigin": "INITIAL",
+                    "nextCheckAt": None,
+                }
+            ],
+        }
 
     def fetch(self, data, phase="BASE_AMOUNT"):
         with patch("mate_pipelines.backfill.bound_initial_target_client.requests.post",
@@ -38,7 +57,13 @@ class BoundInitialTargetTests(unittest.TestCase):
 
     def test_zero_marker_and_blocked_are_not_collapsed_to_same_result(self):
         for blocked in (0, 1):
-            data = {**self.data, "targets": [], "selectedTargetCount": 0, "blockedNoticeCount": blocked, "duplicate": True}
+            data = {
+                **self.data,
+                "targets": [],
+                "selectedTargetCount": 0,
+                "blockedNoticeCount": blocked,
+                "duplicate": True,
+            }
             self.assertEqual(self.fetch(data)[0]["blockedNoticeCount"], blocked)
 
     def test_identity_schedule_source_and_count_drift_are_rejected(self):

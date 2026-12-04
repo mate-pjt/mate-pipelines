@@ -32,12 +32,27 @@ def ready_fixture(context, progress):
 
 def terminal_fixture(context, report):
     succeeded = report["outcome"] == "SUCCEEDED"
-    return {"requestId": context.request_id, "targetId": context.target_id, "attemptId": context.attempt_id,
-        "runId": context.claim.run_id, "generation": context.claim.generation, "outcome": report["outcome"],
-        "terminalAt": "2026-09-02T00:00:03Z", "targetStatus": "SUCCEEDED" if succeeded else "NEEDS_REVIEW", "replay": False,
-        "groups": [{"sourceOperation": g.source_operation, "queryType": g.query_type,
-            "outcome": "VERIFIED" if succeeded else "UNCONFIRMED", "maxConsecutiveFailureCount": 0,
-            "nextEligibleAt": None} for g in context.plan.groups]}
+    return {
+        "requestId": context.request_id,
+        "targetId": context.target_id,
+        "attemptId": context.attempt_id,
+        "runId": context.claim.run_id,
+        "generation": context.claim.generation,
+        "outcome": report["outcome"],
+        "terminalAt": "2026-09-02T00:00:03Z",
+        "targetStatus": "SUCCEEDED" if succeeded else "NEEDS_REVIEW",
+        "replay": False,
+        "groups": [
+            {
+                "sourceOperation": g.source_operation,
+                "queryType": g.query_type,
+                "outcome": "VERIFIED" if succeeded else "UNCONFIRMED",
+                "maxConsecutiveFailureCount": 0,
+                "nextEligibleAt": None,
+            }
+            for g in context.plan.groups
+        ],
+    }
 
 
 class BoundTerminalTests(unittest.TestCase):
@@ -60,7 +75,9 @@ class BoundTerminalTests(unittest.TestCase):
         report = readiness_report(ready, progress, context)
         self.assertEqual(report["outcome"], "SUCCEEDED")
         self.assertEqual(report["failedGroups"], [])
-        self.assertEqual(validate_terminal_response(terminal_fixture(context, report), context, report)["targetStatus"], "SUCCEEDED")
+        self.assertEqual(
+            validate_terminal_response(terminal_fixture(context, report), context, report)["targetStatus"], "SUCCEEDED"
+        )
 
     def test_normalization_report_requires_all_three_facts(self):
         context, progress, _ = bound_fixture()
@@ -100,7 +117,11 @@ class BoundTerminalTests(unittest.TestCase):
         context, progress, _ = bound_fixture()
         ready, progress = ready_fixture(context, progress)
         source_group = ready["coverage"]["groups"][0]
-        source = {"sourceOperation": source_group["sourceOperation"], "queryType": source_group["queryType"], "failureKind": "SOURCE_RETRIES_EXHAUSTED"}
+        source = {
+            "sourceOperation": source_group["sourceOperation"],
+            "queryType": source_group["queryType"],
+            "failureKind": "SOURCE_RETRIES_EXHAUSTED",
+        }
         ready["coverage"].update(status="PENDING", queryProof="PENDING", normalization="PENDING")
         source_group.update(queryProof="PENDING", normalization="PENDING")
         waiting = ready["coverage"]["groups"][1]
@@ -112,14 +133,30 @@ class BoundTerminalTests(unittest.TestCase):
     def test_failed_terminal_must_match_typed_report_count_and_backoff(self):
         context, _, _ = bound_fixture()
         group = context.plan.groups[0]
-        report = build_report(context, failures=[{"sourceOperation": group.source_operation, "queryType": group.query_type, "failureKind": "SOURCE_RETRIES_EXHAUSTED"}])
+        report = build_report(
+            context,
+            failures=[
+                {
+                    "sourceOperation": group.source_operation,
+                    "queryType": group.query_type,
+                    "failureKind": "SOURCE_RETRIES_EXHAUSTED",
+                }
+            ],
+        )
         data = terminal_fixture(context, report)
         for row in data["groups"]:
             row["outcome"] = "VERIFIED"
         data["targetStatus"] = "RETRY_WAIT"
-        data["groups"][0].update(outcome="SOURCE_FAILED", maxConsecutiveFailureCount=1, nextEligibleAt="2026-09-02T01:00:03Z")
+        data["groups"][0].update(
+            outcome="SOURCE_FAILED", maxConsecutiveFailureCount=1, nextEligibleAt="2026-09-02T01:00:03Z"
+        )
         self.assertEqual(validate_terminal_response(data, context, report), data)
-        for changes in ({"maxConsecutiveFailureCount": 0}, {"nextEligibleAt": None}, {"outcome": "NORMALIZATION_FAILED"}, {"maxConsecutiveFailureCount": 4}):
+        for changes in (
+            {"maxConsecutiveFailureCount": 0},
+            {"nextEligibleAt": None},
+            {"outcome": "NORMALIZATION_FAILED"},
+            {"maxConsecutiveFailureCount": 4},
+        ):
             bad = copy.deepcopy(data)
             bad["groups"][0].update(changes)
             with self.subTest(changes=changes), self.assertRaises(BackendCollectionRunError):
@@ -143,4 +180,5 @@ class BoundTerminalTests(unittest.TestCase):
                 validate_terminal_response(data, context, report)
         data = terminal_fixture(context, report)
         data["groups"][1] = data["groups"][0]
-        with self.assertRaises(BackendCollectionRunError): validate_terminal_response(data, context, report)
+        with self.assertRaises(BackendCollectionRunError):
+            validate_terminal_response(data, context, report)

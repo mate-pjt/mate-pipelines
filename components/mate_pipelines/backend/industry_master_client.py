@@ -95,12 +95,16 @@ def ingest_page(endpoint_url, payload, **options):
     require(data.get("requestKey") == payload.get("requestKey"))
     require(type(data.get("duplicate")) is bool)
     return {
-        "syncRunId": run_id, "pageNo": page_no,
+        "syncRunId": run_id,
+        "pageNo": page_no,
         "sourcePayloadId": integer(data.get("sourcePayloadId"), 1),
         "processingJobId": integer(data.get("processingJobId"), 1),
-        "requestKey": payload["requestKey"], "duplicate": data["duplicate"],
+        "requestKey": payload["requestKey"],
+        "duplicate": data["duplicate"],
         "status": _enum(data.get("status"), {"RECEIVED", "PROCESSED", "PARTIALLY_PROCESSED"}),
-        "relationPublicationStatus": _enum(data.get("relationPublicationStatus"), {"WAITING_FOR_RUN", "COMMITTED", "PARTIALLY_COMMITTED"}),
+        "relationPublicationStatus": _enum(
+            data.get("relationPublicationStatus"), {"WAITING_FOR_RUN", "COMMITTED", "PARTIALLY_COMMITTED"}
+        ),
         **{name: integer(data.get(name)) for name in INGEST_COUNTS},
     }
 
@@ -148,11 +152,24 @@ def validate_run_state(data, sync_run_id, producer_run_key):
     for name in ("totalCount", "expectedPageCount", *PAGE_COUNTS, *FINAL_COUNTS):
         require(name in data)
         nullable = name in ("totalCount", "expectedPageCount", "missingPageCount", *FINAL_COUNTS)
-        result[name] = None if nullable and data[name] is None else integer(data[name], 1 if name == "expectedPageCount" else 0)
+        result[name] = (
+            None if nullable and data[name] is None else integer(data[name], 1 if name == "expectedPageCount" else 0)
+        )
     if "acceptedRelationPairCount" in data:
         accepted = data["acceptedRelationPairCount"]
         result["acceptedRelationPairCount"] = None if accepted is None else integer(accepted)
-    require(sum(result[name] for name in ("pendingPayloadCount", "processedPayloadCount", "partiallyProcessedPayloadCount", "failedPayloadCount")) == result["sourcePayloadCount"])
+    require(
+        sum(
+            result[name]
+            for name in (
+                "pendingPayloadCount",
+                "processedPayloadCount",
+                "partiallyProcessedPayloadCount",
+                "failedPayloadCount",
+            )
+        )
+        == result["sourcePayloadCount"]
+    )
     initial = result["totalCount"] is None
     require(all((result[name] is None) == initial for name in ("expectedPageCount", "missingPageCount")))
     if initial:

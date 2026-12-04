@@ -47,7 +47,11 @@ class WorkflowContractTests(unittest.TestCase):
         rules = [
             line for line in (ROOT / ".dockerignore").read_text().splitlines() if line and not line.startswith("#")
         ]
-        tracked = runtime_context.git(ROOT, "ls-files", "--cached", "--others", "--exclude-standard", "-z").decode().split("\0")
+        tracked = (
+            runtime_context.git(ROOT, "ls-files", "--cached", "--others", "--exclude-standard", "-z")
+            .decode()
+            .split("\0")
+        )
         expected = {"!" + name for name in tracked if runtime_context.allowed_input(name)}
         self.assertEqual(rules[0], "**")
         self.assertEqual(set(rules[1:]), expected)
@@ -56,7 +60,12 @@ class WorkflowContractTests(unittest.TestCase):
             self.assertNotRegex(rule, r"[*?\[\]]")
             self.assertFalse(rule.endswith("/"))
         # exact 파일 예외만 있으면 archive walker도 필요한 부모만 순회하고 .env를 포함하지 않는다.
-        for excluded in [".env", "components/mate_pipelines/.env", "components/mate_pipelines/private-key.pem", ".git/config"]:
+        for excluded in [
+            ".env",
+            "components/mate_pipelines/.env",
+            "components/mate_pipelines/private-key.pem",
+            ".git/config",
+        ]:
             self.assertNotIn("!" + excluded, rules)
 
     def test_actionlint_recognizes_only_the_dedicated_runner_label(self):
@@ -141,7 +150,9 @@ class WorkflowContractTests(unittest.TestCase):
             self.assertNotIn(forbidden, check)
         names = [item["name"] for item in JOBS["verify"]["steps"]]
         self.assertGreater(names.index("Freeze verified build inputs"), names.index("Validate workflow syntax"))
-        self.assertGreater(names.index("Freeze verified build inputs"), names.index("Full unittest and DAG QC in immutable image"))
+        self.assertGreater(
+            names.index("Freeze verified build inputs"), names.index("Full unittest and DAG QC in immutable image")
+        )
 
     def test_artifact_uses_id_and_preserves_hidden_dockerignore(self):
         upload = step("verify", "Upload verified build inputs")
@@ -370,7 +381,12 @@ class ContextContractTests(unittest.TestCase):
         runtime_context.validate(self.repo, self.bundle, self.source)
 
     def test_round_trip_and_no_untracked_or_secret_context(self):
-        for name in [".env", "components/mate_pipelines/.env", "components/mate_pipelines/untracked.py", "certificate.pem"]:
+        for name in [
+            ".env",
+            "components/mate_pipelines/.env",
+            "components/mate_pipelines/untracked.py",
+            "certificate.pem",
+        ]:
             (self.repo / name).write_text("synthetic-do-not-transfer")
         self.prepare()
         self.validate()

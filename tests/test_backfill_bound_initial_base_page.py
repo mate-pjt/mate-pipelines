@@ -24,8 +24,16 @@ class BoundInitialBasePageTests(unittest.TestCase):
 
     def test_initial_null_schedule_and_server_key_survive_existing_collector(self):
         raw = {"payload": {"response": {"header": {"resultCode": "00"}, "body": {"totalCount": 0, "items": []}}}}
-        with patch("mate_pipelines.backfill.bound_initial_base_page.collect_automatic_base_amount_source_payload", return_value=raw) as collect, \
-                patch("mate_pipelines.backfill.bound_initial_base_page.post_bound_source_payload", return_value={"status": "RECEIVED"}) as post:
+        with (
+            patch(
+                "mate_pipelines.backfill.bound_initial_base_page.collect_automatic_base_amount_source_payload",
+                return_value=raw,
+            ) as collect,
+            patch(
+                "mate_pipelines.backfill.bound_initial_base_page.post_bound_source_payload",
+                return_value={"status": "RECEIVED"},
+            ) as post,
+        ):
             self.assertEqual(self.execute(), {"status": "RECEIVED"})
         self.assertIsNone(collect.call_args.kwargs["next_check_at"])
         self.assertEqual(collect.call_args.kwargs["request_key"], self.target["requestKey"])
@@ -33,9 +41,16 @@ class BoundInitialBasePageTests(unittest.TestCase):
 
     def test_multiple_or_missing_rows_are_rejected_before_ingress(self):
         for total, items in ((101, [{}] * 100), (1, [])):
-            raw = {"payload": {"response": {"header": {"resultCode": "00"}, "body": {"totalCount": total, "items": items}}}}
-            with patch("mate_pipelines.backfill.bound_initial_base_page.collect_automatic_base_amount_source_payload", return_value=raw), \
-                    patch("mate_pipelines.backfill.bound_initial_base_page.post_bound_source_payload") as post:
+            raw = {
+                "payload": {"response": {"header": {"resultCode": "00"}, "body": {"totalCount": total, "items": items}}}
+            }
+            with (
+                patch(
+                    "mate_pipelines.backfill.bound_initial_base_page.collect_automatic_base_amount_source_payload",
+                    return_value=raw,
+                ),
+                patch("mate_pipelines.backfill.bound_initial_base_page.post_bound_source_payload") as post,
+            ):
                 with self.assertRaises(BackendCollectionRunError):
                     self.execute()
                 post.assert_not_called()

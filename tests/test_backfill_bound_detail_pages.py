@@ -29,15 +29,22 @@ class BoundRestrictionPageTests(unittest.TestCase):
         for operation, collector in (("LICENSE_LIMIT", "collect_license_limit_window_source_payload"),
                                      ("PARTICIPATION_REGION", "collect_participation_region_window_source_payload")):
             before = copy.deepcopy(self.raw)
-            with self.subTest(operation=operation), patch("mate_pipelines.backfill.bound_detail_pages." + collector,
-                    return_value=self.raw) as collect, patch("mate_pipelines.backfill.bound_target_pages.post_source_payload_to_backend",
-                    return_value={"status": "RECEIVED"}) as post:
+            with (
+                self.subTest(operation=operation),
+                patch("mate_pipelines.backfill.bound_detail_pages." + collector, return_value=self.raw) as collect,
+                patch(
+                    "mate_pipelines.backfill.bound_target_pages.post_source_payload_to_backend",
+                    return_value={"status": "RECEIVED"},
+                ) as post,
+            ):
                 self.assertEqual(self.run_page(operation), {"pageNo": 2, "totalCount": 12})
                 self.assertEqual(collect.call_args.kwargs["inqry_div"], "3")
                 self.assertEqual(collect.call_args.kwargs["collection_run_id"], 42)
                 body = post.call_args.kwargs["request_payload"]
                 self.assertIs(body["payloadJson"], self.raw["payloadJson"])
-                self.assertEqual(body["rangeOwnership"], {"attemptId": "3", "claimKey": self.context.claim_key(), "generation": "1"})
+                self.assertEqual(
+                    body["rangeOwnership"], {"attemptId": "3", "claimKey": self.context.claim_key(), "generation": "1"}
+                )
                 self.assertNotEqual(body["requestKey"], self.raw["requestKey"])
                 if operation == "LICENSE_LIMIT":
                     self.assertTrue(post.call_args.kwargs["endpoint_url"].endswith("/source-payloads/ingest"))
@@ -45,8 +52,12 @@ class BoundRestrictionPageTests(unittest.TestCase):
 
     def test_direct_license_and_retry_key_are_stable(self):
         plan = {"requestScope": "BID_NOTICE", "bidNtceNo": "notice", "bidNtceOrd": "00", "pageNo": 1, "numOfRows": 10}
-        with patch("mate_pipelines.backfill.bound_detail_pages.collect_license_limit_source_payload", return_value=self.raw), \
-                patch("mate_pipelines.backfill.bound_target_pages.post_source_payload_to_backend", return_value={}) as post:
+        with (
+            patch(
+                "mate_pipelines.backfill.bound_detail_pages.collect_license_limit_source_payload", return_value=self.raw
+            ),
+            patch("mate_pipelines.backfill.bound_target_pages.post_source_payload_to_backend", return_value={}) as post,
+        ):
             self.run_page("LICENSE_LIMIT", plan)
             self.run_page("LICENSE_LIMIT", plan)
         self.assertEqual(post.call_args_list[0].kwargs["request_payload"]["requestKey"],
@@ -55,14 +66,21 @@ class BoundRestrictionPageTests(unittest.TestCase):
     def test_unknown_scope_and_region_direct_do_not_call_source(self):
         for plan in ({**self.plan, "requestScope": "UNKNOWN"}, {**self.plan, "inqryDiv": "2"},
                      {"requestScope": "BID_NOTICE", "pageNo": 1, "numOfRows": 10}):
-            with patch("mate_pipelines.backfill.bound_detail_pages.collect_participation_region_window_source_payload") as collect:
+            with patch(
+                "mate_pipelines.backfill.bound_detail_pages.collect_participation_region_window_source_payload"
+            ) as collect:
                 with self.assertRaises(BackendCollectionRunError):
                     self.run_page("PARTICIPATION_REGION", plan)
                 collect.assert_not_called()
 
     def test_bound_window_query_types_have_distinct_keys_without_changing_legacy_key(self):
-        with patch("mate_pipelines.backfill.bound_detail_pages.collect_license_limit_window_source_payload", return_value=self.raw), \
-                patch("mate_pipelines.backfill.bound_target_pages.post_source_payload_to_backend", return_value={}) as post:
+        with (
+            patch(
+                "mate_pipelines.backfill.bound_detail_pages.collect_license_limit_window_source_payload",
+                return_value=self.raw,
+            ),
+            patch("mate_pipelines.backfill.bound_target_pages.post_source_payload_to_backend", return_value={}) as post,
+        ):
             for query in ("1", "3", "1"):
                 self.run_page("LICENSE_LIMIT", {**self.plan, "inqryDiv": query})
         keys = [call.kwargs["request_payload"]["requestKey"] for call in post.call_args_list]

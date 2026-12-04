@@ -16,11 +16,20 @@ def target_owner(context, operation):
 def create_bound_target_snapshot(*, context, runtime, operation):
     """구매 또는 결과의 기존 marker를 생성하며 새 run이나 자동 재확인 대상은 만들지 않는다."""
     require(operation in {"PURCHASE_ITEM", "BID_RESULT"})
-    client, suffix = (purchase_item_client.create_purchase_item_target_snapshot, "targets") if operation == "PURCHASE_ITEM" else (
-        bid_result_client.create_bid_result_detail_targets, "detail-targets")
-    return client(runtime.backend_url(f"/internal/v1/nara/collection-runs/{context.claim.run_id}/operations/{operation}/{suffix}"),
-        collection_run_id=context.claim.run_id, timeout_seconds=10, auth_token=runtime.auth_token,
-        range_ownership=target_owner(context, operation))
+    client, suffix = (
+        (purchase_item_client.create_purchase_item_target_snapshot, "targets")
+        if operation == "PURCHASE_ITEM"
+        else (bid_result_client.create_bid_result_detail_targets, "detail-targets")
+    )
+    return client(
+        runtime.backend_url(
+            f"/internal/v1/nara/collection-runs/{context.claim.run_id}/operations/{operation}/{suffix}"
+        ),
+        collection_run_id=context.claim.run_id,
+        timeout_seconds=10,
+        auth_token=runtime.auth_token,
+        range_ownership=target_owner(context, operation),
+    )
 
 
 def fetch_bound_purchase_targets(*, context, runtime):
@@ -56,11 +65,20 @@ def report_bound_target_failure(*, context, runtime, operation, target, failed_p
     code, message = "BOUND_DETAIL_SOURCE_FAILED", "Bound detail source collection failed"
     if operation == "BASE_AMOUNT":
         require(target["selectionOrigin"] == "INITIAL" and target["nextCheckAt"] is None)
-        return base_amount_client.report_base_amount_automatic_collection_failure(runtime.backend_url(
-            "/internal/v1/nara/bid-notices/base-amount-collection-failures"), request_key=target["requestKey"],
-            collection_run_id=context.claim.run_id, bid_notice_id=target["bidNoticeId"], business_type=target["businessType"],
-            target_type=target["sourceOperation"], next_check_at=None, error_code=code, error_message=message,
-            timeout_seconds=10, auth_token=runtime.auth_token, range_ownership=owner)
+        return base_amount_client.report_base_amount_automatic_collection_failure(
+            runtime.backend_url("/internal/v1/nara/bid-notices/base-amount-collection-failures"),
+            request_key=target["requestKey"],
+            collection_run_id=context.claim.run_id,
+            bid_notice_id=target["bidNoticeId"],
+            business_type=target["businessType"],
+            target_type=target["sourceOperation"],
+            next_check_at=None,
+            error_code=code,
+            error_message=message,
+            timeout_seconds=10,
+            auth_token=runtime.auth_token,
+            range_ownership=owner,
+        )
     failed_at = datetime.now(UTC).isoformat()
     if operation == "PURCHASE_ITEM":
         return purchase_item_client.report_purchase_item_collection_failure(runtime.backend_url(

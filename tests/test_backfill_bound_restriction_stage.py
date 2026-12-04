@@ -26,21 +26,33 @@ class BoundRestrictionStageTests(unittest.TestCase):
             collect.assert_not_called()
 
     def test_partial_accepted_evidence_is_not_treated_as_ready_or_recollected(self):
-        with patch("mate_pipelines.backfill.bound_restriction_stage.bound_detail_client.fetch_bound_operation_readiness",
-                   return_value={"sourcePayloadCount": 1, "readyToComplete": True}), \
-                patch("mate_pipelines.backfill.bound_restriction_stage.collect_bound_restrictions") as collect, \
-                patch("mate_pipelines.backfill.bound_restriction_stage.bound_detail_client.fail_bound_operation",
-                      return_value={"operationStatus": "FAILED"}) as fail:
+        with (
+            patch(
+                "mate_pipelines.backfill.bound_restriction_stage.bound_detail_client.fetch_bound_operation_readiness",
+                return_value={"sourcePayloadCount": 1, "readyToComplete": True},
+            ),
+            patch("mate_pipelines.backfill.bound_restriction_stage.collect_bound_restrictions") as collect,
+            patch(
+                "mate_pipelines.backfill.bound_restriction_stage.bound_detail_client.fail_bound_operation",
+                return_value={"operationStatus": "FAILED"},
+            ) as fail,
+        ):
             self.assertEqual(self.execute()["operationStatus"], "FAILED")
         collect.assert_not_called()
         self.assertEqual(fail.call_args.kwargs["error_code"], "BOUND_DETAIL_EVIDENCE_UNCONFIRMED")
 
     def test_all_local_pages_then_readiness_preserves_partial_completion(self):
-        with patch("mate_pipelines.backfill.bound_restriction_stage.bound_detail_client.fetch_bound_operation_readiness",
-                   side_effect=[{"sourcePayloadCount": 0}, {"readyToComplete": False}, {"readyToComplete": True}]), \
-                patch("mate_pipelines.backfill.bound_restriction_stage.collect_bound_restrictions") as collect, \
-                patch("mate_pipelines.backfill.bound_restriction_stage.bound_detail_client.complete_bound_operation",
-                      return_value={"operationStatus": "PARTIALLY_FAILED"}) as complete:
+        with (
+            patch(
+                "mate_pipelines.backfill.bound_restriction_stage.bound_detail_client.fetch_bound_operation_readiness",
+                side_effect=[{"sourcePayloadCount": 0}, {"readyToComplete": False}, {"readyToComplete": True}],
+            ),
+            patch("mate_pipelines.backfill.bound_restriction_stage.collect_bound_restrictions") as collect,
+            patch(
+                "mate_pipelines.backfill.bound_restriction_stage.bound_detail_client.complete_bound_operation",
+                return_value={"operationStatus": "PARTIALLY_FAILED"},
+            ) as complete,
+        ):
             self.assertEqual(self.execute()["operationStatus"], "PARTIALLY_FAILED")
         collect.assert_called_once()
         complete.assert_called_once()
@@ -49,11 +61,18 @@ class BoundRestrictionStageTests(unittest.TestCase):
     def test_completion_response_loss_is_reconciled_without_failure_overwrite(self):
         self.lease.reconcile.side_effect = [self.lease.reconcile.return_value,
             {"operationStates": [{"operation": "LICENSE_LIMIT", "status": "COMPLETED"}]}]
-        with patch("mate_pipelines.backfill.bound_restriction_stage.bound_detail_client.fetch_bound_operation_readiness",
-                   side_effect=[{"sourcePayloadCount": 0}, {"readyToComplete": True}]), \
-                patch("mate_pipelines.backfill.bound_restriction_stage.collect_bound_restrictions"), \
-                patch("mate_pipelines.backfill.bound_restriction_stage.bound_detail_client.complete_bound_operation", side_effect=RuntimeError()), \
-                patch("mate_pipelines.backfill.bound_restriction_stage.bound_detail_client.fail_bound_operation") as fail:
+        with (
+            patch(
+                "mate_pipelines.backfill.bound_restriction_stage.bound_detail_client.fetch_bound_operation_readiness",
+                side_effect=[{"sourcePayloadCount": 0}, {"readyToComplete": True}],
+            ),
+            patch("mate_pipelines.backfill.bound_restriction_stage.collect_bound_restrictions"),
+            patch(
+                "mate_pipelines.backfill.bound_restriction_stage.bound_detail_client.complete_bound_operation",
+                side_effect=RuntimeError(),
+            ),
+            patch("mate_pipelines.backfill.bound_restriction_stage.bound_detail_client.fail_bound_operation") as fail,
+        ):
             self.assertEqual(self.execute()["operationStatus"], "COMPLETED")
             fail.assert_not_called()
 
