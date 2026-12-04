@@ -5,29 +5,44 @@ on:
     paths:
       - ".agents/**"
       - "AGENTS.md"
+      - "CLAUDE.md"
       - ".github/pull_request_template.md"
-      - ".github/workflows/**"
+      - ".github/workflows/harness-ci.yml"
   push:
     branches:
       - main
     paths:
       - ".agents/**"
       - "AGENTS.md"
+      - "CLAUDE.md"
       - ".github/pull_request_template.md"
-      - ".github/workflows/**"
+      - ".github/workflows/harness-ci.yml"
 
 permissions:
   contents: read
 
 jobs:
   verify:
-    runs-on: ubuntu-latest
+    # 하네스는 mate-dev(Linux)와 Mac 양쪽에서 쓰므로 두 환경에서 검사한다(mate-backend와 같다).
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
-      - name: Workflow self-test
-        run: bash .agents/bin/workflow-self-test
+      - name: Python runtime
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
 
-      - name: Shell syntax
-        run: bash -n .agents/bin/refresh-rules .agents/bin/workflow .agents/bin/workflow-self-test
+      # 검사 목록은 .agents/bin/harness-check에 둔다. 하네스 스크립트가 바뀌어도 이 파일은 바꾸지 않는다.
+      - name: Harness checks
+        env:
+          TMPDIR: ${{ runner.temp }}
+        run: bash .agents/bin/harness-check
