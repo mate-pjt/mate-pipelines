@@ -10,6 +10,12 @@ PR은 독립적으로 merge, test, review, revert 가능한 최소 pipeline 기�
 
 규칙은 이 파일에만 쓴다. `CLAUDE.md`는 Claude Code가 이 파일을 읽도록 `@AGENTS.md` 한 줄만 둔다.
 
+## 언어
+
+- 사람이 읽는 글은 한국어로 쓴다: commit 메시지, PR 제목·본문, 리뷰 답글, Plane 이슈·댓글, 작업 보고, 코드 주석·docstring, 문서.
+- 코드 식별자, 명령어, 경로, 로그·오류 원문, 외부 고유명사, commit 접두사(`feat:`, `fix:` 등)는 원문 그대로 둔다.
+- 영어로 된 플레이북(pstack 등)이나 도구 출력을 따를 때도 산출물은 한국어로 쓴다.
+
 ## PR 크기
 
 사용자가 PR 코드를 직접 읽을 수 있도록 PR 하나의 변경량을 제한한다.
