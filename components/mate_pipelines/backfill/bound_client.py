@@ -114,7 +114,8 @@ def fetch_bound_readiness(base_url: str, *, context: BoundContext,
     from mate_pipelines.backfill.bound_terminal import validate_readiness
     validate_context(context)
     require(context.claim is not None)
-    endpoint = f"{base_url.rstrip('/')}/internal/v1/nara/collection-runs/{context.claim.run_id}/operations/BID_NOTICE_LIST/readiness"
+    endpoint = (f"{base_url.rstrip('/')}/internal/v1/nara/collection-runs/{context.claim.run_id}"
+                "/operations/BID_NOTICE_LIST/readiness")
     response = _request_backend_json(requests.get, endpoint, BackendCollectionRunError,
         timeout_seconds=timeout_seconds, max_response_bytes=8 * 1024 * 1024, expected_success_status=200,
         headers=_build_json_headers(auth_token))

@@ -133,7 +133,9 @@ class RuntimePackagingTests(unittest.TestCase):
     def test_base_is_pinned_and_no_startup_install_is_added(self):
         dockerfile = (ROOT / "Dockerfile").read_text()
         self.assertIn(
-            "FROM apache/airflow:3.2.1-python3.13@sha256:069285a766069fc32c6c3a6d6dafc3838936d8b9e71e9e2184126d96b2b8452a AS packaged",
+            "FROM "
+            "apache/airflow:3.2.1-python3.13@sha256:069285a766069fc32c6c3a6d6dafc3838936d8b9e71e9e2184126d96b2b8452a "
+            "AS packaged",
             dockerfile,
         )
         self.assertIn(

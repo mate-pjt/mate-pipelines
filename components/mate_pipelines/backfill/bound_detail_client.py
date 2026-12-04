@@ -79,7 +79,8 @@ def fetch_bound_operation_readiness(base_url: str, *, context: BoundContext, ope
                                     auth_token: str | None = None) -> dict:
     """같은 run 단계의 기존 readiness를 유한 크기로 읽으며 공고별 접수 증명으로 과장하지 않는다."""
     stage_identity(context, operation)
-    endpoint = f"{base_url.rstrip('/')}/internal/v1/nara/collection-runs/{context.claim.run_id}/operations/{operation}/readiness"
+    endpoint = (f"{base_url.rstrip('/')}/internal/v1/nara/collection-runs/{context.claim.run_id}"
+                f"/operations/{operation}/readiness")
     response = _request_backend_json(requests.get, endpoint, BackendCollectionRunError,
         timeout_seconds=10, max_response_bytes=8 * 1024 * 1024, expected_success_status=200,
         headers=_build_json_headers(auth_token))
