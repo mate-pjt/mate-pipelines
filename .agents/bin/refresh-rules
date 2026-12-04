@@ -1,17 +1,12 @@
 #!/bin/bash
 set -euo pipefail
 
-cat <<'EOF'
+cat <<'TXT'
 MATE pipelines rule refresh
 
-Re-anchor the work in the current workflow and repository rules.
-
-Required checks before acting:
-- Run `.agents/bin/workflow check` when workflow state is unclear.
-- Follow the active workflow preflight before skill-specific guidance.
-- Read the active workflow and required skill documents before taking action.
-- If workflow and skill guidance conflict, the workflow wins.
-- Prefer the smallest relevant context: metadata, summaries, diff stat, targeted files.
+- Follow pstack (`.agents/pstack/skills/poteto-mode/SKILL.md`) and the playbook in `.agents/bin/workflow status`.
+- Keep the PR within the size limit in AGENTS.md; split it when it grows.
+- Every product PR needs visible evidence or an `unavailable` manifest (`.agents/docs/evidence.md`).
 
 Pipeline invariants:
 - Airflow orchestrates collection; Spring backend owns domain normalization and schema writes.
@@ -19,7 +14,5 @@ Pipeline invariants:
 - Tasks are retryable and idempotent.
 - Use deterministic request keys for backend ingest calls.
 - Logs contain safe identifiers and structured outcomes; runtime secrets remain in the secret store.
-- Keep changes within the active Linear issue and logical slice.
-- Before implementation handoff, complete `implementation-self-audit` with PASS/FAIL/N/A evidence and resolve every FAIL.
-- Review every new or meaningfully changed production function for a Korean docstring or reason comment; omit only self-explanatory one-line code.
-EOF
+- Review every new or meaningfully changed production function for a Korean docstring or reason comment (`.agents/rules/07_code_comments.md`).
+TXT
