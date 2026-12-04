@@ -211,6 +211,6 @@ class SourceGatewayHandler(GatewayHandler):
 
 if __name__ == "__main__":
     for port, handler in ((8081, AirflowGatewayHandler), (8082, SourceGatewayHandler)):
-        server = ThreadingHTTPServer(("0.0.0.0", port), handler)
+        server = ThreadingHTTPServer(("0.0.0.0", port), handler)  # noqa: S104 - 컨테이너 안 e2e 픽스처 서버
         Thread(target=server.serve_forever, daemon=True).start()
-    ThreadingHTTPServer(("0.0.0.0", 8080), GatewayHandler).serve_forever()
+    ThreadingHTTPServer(("0.0.0.0", 8080), GatewayHandler).serve_forever()  # noqa: S104 - 컨테이너 안 e2e 픽스처 서버

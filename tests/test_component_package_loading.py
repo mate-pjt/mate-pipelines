@@ -57,7 +57,7 @@ class ComponentPackageLoadingTests(unittest.TestCase):
                 "MATE_BACKEND_INGESTION_TOKEN": "test-token",
                 "MAT219_COMPONENTS": str(COMPONENTS),
             })
-            completed = subprocess.run(
+            completed = subprocess.run(  # noqa: S603 - 고정 인자만 쓰는 호출
                 [sys.executable, str(script)],
                 cwd=directory,
                 env=environment,
@@ -106,7 +106,7 @@ class ComponentPackageLoadingTests(unittest.TestCase):
         # BaseLoader는 YAML 1.1의 'on' -> bool 변환 없이 GitHub Actions 키를 읽는다.
         ci = yaml.load(
             (PROJECT_ROOT / ".github" / "workflows" / "ci.yml").read_text(),
-            Loader=yaml.BaseLoader,
+            Loader=yaml.BaseLoader,  # noqa: S506 - BaseLoader는 문자열만 만든다
         )
         for event in ("pull_request", "push"):
             # 모든 PR/main 변경을 검사하므로 components 및 workflow 자체도 누락되지 않는다.

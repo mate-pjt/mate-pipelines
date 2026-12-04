@@ -244,9 +244,9 @@ class BoundHttpProbeProtocolTests(unittest.TestCase):
         for url in ("https://127.0.0.1:1", "http://localhost:1", "http://127.0.0.1:1/path", "http://user@127.0.0.1:1", "http://127.0.0.1:1?x=1"):
             value = self.valid()
             value["baseUrl"] = url
-            with self.subTest(url=url), self.assertRaises(Exception):
+            with self.subTest(url=url), self.assertRaises(ValueError):
                 parse_input(json.dumps(value).encode())
-        with self.assertRaises(Exception):
+        with self.assertRaises(ValueError):
             parse_input(b" " * (16 * 1024 + 1))
 
     def test_synthetic_ingress_uses_actual_wire_field_and_server_owner(self):

@@ -60,7 +60,7 @@ class BackendBaseAmountClientTests(unittest.TestCase):
             window_end="2026-08-05T09:04:59+09:00",
             limit=100,
             timeout_seconds=7,
-            auth_token="token",
+            auth_token="token",  # noqa: S106 - 테스트용 가짜 토큰
         )
 
         self.assertEqual(result["collectionRunId"], 101)
@@ -335,7 +335,7 @@ class BackendBaseAmountClientTests(unittest.TestCase):
         report_base_amount_manual_collection_failure(
             **common,
             manual_request_id=9,
-            manual_processing_token="383410a5-da10-4e80-a39a-bf8787d45790",
+            manual_processing_token="383410a5-da10-4e80-a39a-bf8787d45790",  # noqa: S106 - 테스트용 가짜 토큰
         )
         manual_body = post.call_args.kwargs["json"]
         self.assertEqual(manual_body["businessType"], "GOODS")

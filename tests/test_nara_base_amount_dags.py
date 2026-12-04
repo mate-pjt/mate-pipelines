@@ -456,7 +456,7 @@ class BaseAmountDagShapeTests(unittest.TestCase):
             print("PARSE_OK")
             """
         )
-        result = subprocess.run(
+        result = subprocess.run(  # noqa: S603 - 고정 인자만 쓰는 호출
             [sys.executable, "-c", script],
             check=False,
             capture_output=True,

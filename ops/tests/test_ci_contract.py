@@ -326,7 +326,7 @@ class ImageVerificationCommandTests(unittest.TestCase):
                     "sys.exit(37 if len(calls) == int(os.environ['FAIL_AT']) else 0)\n"
                 )
                 fake.chmod(0o700)
-                result = subprocess.run(
+                result = subprocess.run(  # noqa: S603 - 고정 인자만 쓰는 호출
                     [shutil.which("bash"), str(ROOT / "ops/ci/verify_image.sh")],
                     env={"PATH": str(root) + os.pathsep + os.defpath,
                          "CALLS": str(root / "calls"), "FAIL_AT": str(failed_stage)},

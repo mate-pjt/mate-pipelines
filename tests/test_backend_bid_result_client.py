@@ -108,7 +108,7 @@ class BackendBidResultClientTests(unittest.TestCase):
         result = create_bid_result_recheck_run(
             "http://backend/recheck", collection_run_key="bid-result-recheck:key",
             window_start="start", window_end="end", limit=100,
-            timeout_seconds=7, auth_token="token",
+            timeout_seconds=7, auth_token="token",  # noqa: S106 - 테스트용 가짜 토큰
         )
         self.assertEqual(result["targets"][0]["directRequestKey"], summary_target()["requestKey"])
         post.assert_called_once_with(

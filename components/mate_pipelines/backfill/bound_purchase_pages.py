@@ -23,7 +23,7 @@ def collect_bound_purchase_pages(*, context, runtime, target, lease, collect_wit
     size = context.plan.page_size
     page_no, page_count, total = 1, 1, None
     while page_no <= page_count:
-        def fetch():
+        def fetch(page_no=page_no):
             """동일 target·page 원천 재시도 전에 lease를 검산한다."""
             lease.check()
             return fetch_purchase_item_direct_payload_json(target=target, nara_base_url=url,
@@ -46,7 +46,7 @@ def collect_bound_purchase_pages(*, context, runtime, target, lease, collect_wit
             collection_mode="BACKFILL", collection_run_id=context.claim.run_id, page_no=page_no,
             target_page_count=page_count, num_of_rows=size)
         sync_bound_target_page(context=context, runtime=runtime, operation="PURCHASE_ITEM", page_no=page_no,
-            collect_source_payload=lambda: payload, get_total_count=get_purchase_item_total_count,
+            collect_source_payload=lambda payload=payload: payload, get_total_count=get_purchase_item_total_count,
             assert_claim_active=lease.check)
         page_no += 1
     return {"pageCount": page_count, "totalCount": total}

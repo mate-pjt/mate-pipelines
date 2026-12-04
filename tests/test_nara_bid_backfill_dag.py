@@ -5,6 +5,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from airflow.dag_processing.dagbag import DagBag
+from mate_pipelines.backend.client import BackendCollectionRunError
 
 
 class BoundBackfillDagTests(unittest.TestCase):
@@ -48,7 +49,7 @@ class BoundBackfillDagTests(unittest.TestCase):
             ),
             patch.dict(os.environ, {}, clear=True),
         ):
-            with self.assertRaises(Exception):
+            with self.assertRaises(BackendCollectionRunError):
                 function()
             with patch.dict(os.environ, {"NARA_RANGE_BACKFILL_ENABLED": "true"}):
                 self.assertEqual(function(), "execute_bound_attempt")

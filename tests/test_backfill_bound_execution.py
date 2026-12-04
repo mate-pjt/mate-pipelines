@@ -4,7 +4,7 @@ from contextlib import ExitStack
 from dataclasses import replace
 from unittest.mock import Mock, patch
 
-from mate_pipelines.backend.client import BackendIngestionError
+from mate_pipelines.backend.client import BackendCollectionRunError, BackendIngestionError
 from mate_pipelines.backfill.bound_execution import (
     SourceRetriesExhausted,
     collect_source_with_retry,
@@ -74,7 +74,7 @@ class BoundExecutionTests(unittest.TestCase):
     def run_execution(self, *, progress=None, sync=None, terminal=None, ready=None, fetched=None):
         progress = progress or self.progress
         with ExitStack() as stack:
-            bootstrap = stack.enter_context(
+            stack.enter_context(
                 patch(
                     "mate_pipelines.backfill.bound_execution.bound_client.fetch_bootstrap_progress",
                     return_value=(replace(self.context, claim=None), progress),
@@ -252,7 +252,7 @@ class BoundExecutionTests(unittest.TestCase):
         source.assert_not_called()
         post.assert_not_called()
         with patch("mate_pipelines.backfill.bound_execution.bound_client.fetch_bootstrap_progress") as get:
-            with self.assertRaises(Exception):
+            with self.assertRaises(BackendCollectionRunError):
                 execute_bound_attempt(conf=self.identity, dag_run_id=self.context.dag_run_id, runtime=self.runtime)
             get.assert_not_called()
 

@@ -238,7 +238,7 @@ class BaseAmountPayloadTests(unittest.TestCase):
             **common,
             target_type="BASE_AMOUNT",
             manual_request_id=9,
-            manual_processing_token="token",
+            manual_processing_token="token",  # noqa: S106 - 테스트용 가짜 토큰
         )
         automatic = collect_automatic_base_amount_source_payload(
             **{**common, "business_type": "CONSTRUCTION"},

@@ -1,5 +1,6 @@
 """승인된 단일 bound target만 재개하며 Backend가 다음 논리 시도를 소유한다."""
 
+from contextlib import suppress
 from dataclasses import replace
 from time import monotonic
 
@@ -68,13 +69,11 @@ def _accepted(progress, context, group, page_no):
 def _reconcile_delivery(lease, context, group, page_no):
     """ingress 응답유실은 최대3회 읽기로 조정하고 미확인 원문을 다시 수집하지 않는다."""
     for _ in range(3):
-        try:
+        with suppress(Exception):
             progress = lease.reconcile()
             ended = progress_result(progress, context)
             if ended or _accepted(progress, context, group, page_no):
                 return progress, ended
-        except Exception:
-            continue
     raise BoundExecutionStopped("Backend page acceptance remains unconfirmed")
 
 
@@ -87,13 +86,11 @@ def _submit_terminal(report, *, context, runtime, lease):
                 timeout_seconds=10, auth_token=runtime.auth_token)
             return execution_result(context, response["targetStatus"], acknowledged=True)
         except Exception:
-            try:
+            with suppress(Exception):
                 progress = lease.reconcile()
                 ended = progress_result(progress, context)
                 if ended:
                     return ended
-            except Exception:
-                pass
     return execution_result(context, "UNCONFIRMED_UNACKNOWLEDGED")
 
 
@@ -176,13 +173,11 @@ def execute_bound_attempt(*, conf, dag_run_id, runtime, enabled=False, clock=mon
         if clock() >= started + 1770:
             raise BoundExecutionStopped("Local task budget reached")
         if progress["attemptStatus"] == "PREPARED":
-            try:
+            # 최초 응답유실은 같은 key progress로만 복원한다. 새 run/claim key를 만들지 않는다.
+            with suppress(Exception):
                 claimed = bound_client.claim_attempt(runtime.backend_base_url, context=context,
                     timeout_seconds=10, auth_token=runtime.auth_token)
                 context = replace(context, claim=claim_expectation(claimed))
-            except Exception:
-                # 최초 응답유실은 같은 key progress로만 복원한다. 새 run/claim key를 만들지 않는다.
-                pass
             sent = clock()
             progress = bound_client.fetch_attempt_progress(runtime.backend_base_url, context=context,
                 timeout_seconds=10, auth_token=runtime.auth_token)
@@ -192,10 +187,14 @@ def execute_bound_attempt(*, conf, dag_run_id, runtime, enabled=False, clock=mon
         if ended:
             return ended
         require(context.claim is not None)
-        fetch_progress = lambda: bound_client.fetch_attempt_progress(runtime.backend_base_url, context=context,
-            timeout_seconds=10, auth_token=runtime.auth_token)
-        renew = lambda sequence: bound_client.renew_attempt_lease(runtime.backend_base_url, context=context,
-            renewal_sequence=sequence, timeout_seconds=10, auth_token=runtime.auth_token)
+        def fetch_progress():
+            return bound_client.fetch_attempt_progress(runtime.backend_base_url, context=context,
+                timeout_seconds=10, auth_token=runtime.auth_token)
+
+        def renew(sequence):
+            return bound_client.renew_attempt_lease(runtime.backend_base_url, context=context,
+                renewal_sequence=sequence, timeout_seconds=10, auth_token=runtime.auth_token)
+
         with lease_factory(context=context, progress=progress, request_started=sent, task_started=started,
                            fetch_progress=fetch_progress, renew=renew, clock=clock) as lease:
             failures = {}
