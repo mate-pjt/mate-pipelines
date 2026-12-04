@@ -1821,14 +1821,19 @@ class Mat267BackendWireFixtureTests(unittest.TestCase):
             self.assertEqual(wire["httpStatus"], 200)
             self.assertEqual(case["auth"], "internal")
             res = response(wire["envelope"], wire["httpStatus"], envelope=False)
-            with self.subTest(case=case["id"]), patch.object(requests, case["method"].lower(), return_value=res) as request:
+            with (
+                self.subTest(case=case["id"]),
+                patch.object(requests, case["method"].lower(), return_value=res) as request,
+            ):
                 self.assertEqual(self._consume(case), wire["envelope"]["data"])
             request.assert_called_once()
             self.assertEqual(request.call_args.args, ("http://backend.test" + case["path"],))
             self.assertEqual(request.call_args.kwargs.get("json"), case["requestJson"])
             self.assertEqual(request.call_args.kwargs["timeout"], 10)
             self.assertTrue(request.call_args.kwargs["stream"])
-            self.assertEqual(request.call_args.kwargs["headers"]["Authorization"], "Bearer synthetic-wire-internal-token")
+            self.assertEqual(
+                request.call_args.kwargs["headers"]["Authorization"], "Bearer synthetic-wire-internal-token"
+            )
             if case["path"].endswith("/ingest"):
                 self.assertIs(request.call_args.kwargs["json"], case["requestJson"])
             res.close.assert_called_once()
@@ -1848,7 +1853,9 @@ class Mat267BackendWireFixtureTests(unittest.TestCase):
         self.assertEqual(data["legacy_v2_applied_replay"], data["legacy_v2_applied_null"])
         self.assertEqual(data["v3_zero_relation_full"]["acceptedRelationPairCount"], 0)
         self.assertEqual(data["v3_zero_relation_full"]["deactivatedRelationCount"], 1)
-        self.assertEqual(data["v3_unchanged_partial"]["addedRelationCount"] + data["v3_unchanged_partial"]["updatedRelationCount"], 0)
+        self.assertEqual(
+            data["v3_unchanged_partial"]["addedRelationCount"] + data["v3_unchanged_partial"]["updatedRelationCount"], 0
+        )
         self.assertEqual(data["v3_unchanged_partial"]["acceptedRelationPairCount"], 1)
         self.assertEqual(data["v3_zero_accepted_blocked"]["acceptedRelationPairCount"], 0)
         self.assertIsNone(data["v3_basic_blocked"]["acceptedRelationPairCount"])
@@ -1862,8 +1869,14 @@ class Mat267BackendWireFixtureTests(unittest.TestCase):
     def test_derived_legacy_examples_preserve_absent_and_null(self):
         cases = self.fixture["compatibilityCases"]
         self.assertEqual(len(cases), 6)
-        self.assertEqual({case["id"] for case in cases},
-            {f"legacy_{status}_{form}" for status in ("incomplete", "blocked", "applied") for form in ("absent", "null")})
+        self.assertEqual(
+            {case["id"] for case in cases},
+            {
+                f"legacy_{status}_{form}"
+                for status in ("incomplete", "blocked", "applied")
+                for form in ("absent", "null")
+            },
+        )
         for case in cases:
             with self.subTest(case=case["id"]):
                 self.assertEqual(case["evidence"], "derived_legacy_compatibility")
@@ -2024,7 +2037,10 @@ class IndustryClientTests(unittest.TestCase):
         blocked = state(runStatus="BLOCKED", relationPublicationStatus="BLOCKED")
         for example in (state(), applied(), partially_applied(), blocked):
             for invalid in (True, False, -1, 1.0, "1", [], {}):
-                with self.subTest(status=example["runStatus"], accepted=invalid), self.assertRaises(client.IndustrySyncContractError):
+                with (
+                    self.subTest(status=example["runStatus"], accepted=invalid),
+                    self.assertRaises(client.IndustrySyncContractError),
+                ):
                     client.validate_run_state({**example, "acceptedRelationPairCount": invalid}, 12, "producer")
         numeric_fields = (
             "syncRunId", "runRevision", "totalCount", "expectedPageCount", "sourcePayloadCount",
@@ -2047,11 +2063,16 @@ class IndustryClientTests(unittest.TestCase):
         )
         for change in changes:
             for method in ("get", "post"):
-                data = partially_applied(**change, message="synthetic-private-message", payloadJson="synthetic-private-raw")
+                data = partially_applied(
+                    **change, message="synthetic-private-message", payloadJson="synthetic-private-raw"
+                )
                 original = copy.deepcopy(data)
                 res = response(data)
-                with self.subTest(change=change, method=method), patch.object(requests, method, return_value=res) as request, \
-                     self.assertRaises(client.IndustrySyncContractError) as caught:
+                with (
+                    self.subTest(change=change, method=method),
+                    patch.object(requests, method, return_value=res) as request,
+                    self.assertRaises(client.IndustrySyncContractError) as caught,
+                ):
                     if method == "get":
                         client.fetch_sync_run("http://backend.test/12", 12, "producer")
                     else:
@@ -2069,8 +2090,11 @@ class IndustryClientTests(unittest.TestCase):
             "duplicate": True, **dict.fromkeys(client.INGEST_COUNTS, 0)}
         for change in ({"status": "FAILED"}, {"status": "UNKNOWN"}, {"pageNo": 2}, {"syncRunId": 13},
             {"requestKey": "wrong"}, {"sourcePayloadId": False}, {"processingJobId": 0}, {"duplicate": 1}):
-            with self.subTest(change=change), patch.object(requests, "post", return_value=response({**valid, **change})), \
-                 self.assertRaises(client.IndustrySyncContractError):
+            with (
+                self.subTest(change=change),
+                patch.object(requests, "post", return_value=response({**valid, **change})),
+                self.assertRaises(client.IndustrySyncContractError),
+            ):
                 client.ingest_page("http://backend.test/ingest", body)
 
     def test_only_four_run_publication_pairs_are_valid(self):
@@ -2092,12 +2116,16 @@ class IndustryClientTests(unittest.TestCase):
             self.assertIsNone(client.validate_run_state(explicit_null, 12, "producer")["acceptedRelationPairCount"])
         for factory in (state, applied, partially_applied):
             for invalid in (-1, True, False, "1", 1.0, [], {}):
-                with self.subTest(factory=factory.__name__, invalid=invalid), self.assertRaises(client.IndustrySyncContractError):
+                with (
+                    self.subTest(factory=factory.__name__, invalid=invalid),
+                    self.assertRaises(client.IndustrySyncContractError),
+                ):
                     client.validate_run_state(factory(acceptedRelationPairCount=invalid), 12, "producer")
         for accepted in (None, 0):
             with self.subTest(accepted=accepted), self.assertRaises(client.IndustrySyncContractError):
                 client.validate_run_state(partially_applied(acceptedRelationPairCount=accepted), 12, "producer")
-        missing = partially_applied(); del missing["acceptedRelationPairCount"]
+        missing = partially_applied()
+        del missing["acceptedRelationPairCount"]
         with self.assertRaises(client.IndustrySyncContractError):
             client.validate_run_state(missing, 12, "producer")
 
@@ -2169,7 +2197,8 @@ class IndustryClientTests(unittest.TestCase):
         for field in client.FINAL_COUNTS:
             for invalid in (None, -1, True, "1", 1.0):
                 bad_changes.append({field: invalid})
-            missing = partially_applied(); del missing[field]
+            missing = partially_applied()
+            del missing[field]
             with self.subTest(missing=field), self.assertRaises(client.IndustrySyncContractError):
                 client.validate_run_state(missing, 12, "producer")
         for change in bad_changes:
@@ -2188,12 +2217,18 @@ class IndustryClientTests(unittest.TestCase):
             with self.subTest(example=example):
                 self.assertEqual(client.validate_run_state(example, 12, "producer"), example)
         with self.assertRaises(client.IndustrySyncContractError):
-            client.validate_run_state(applied(acceptedRelationPairCount=2, addedRelationCount=2, updatedRelationCount=1), 12, "producer")
+            client.validate_run_state(
+                applied(acceptedRelationPairCount=2, addedRelationCount=2, updatedRelationCount=1), 12, "producer"
+            )
 
     def test_partial_completion_replay_and_get_preserve_wire_state(self):
         expected = partially_applied(runRevision=9)
-        with patch.object(requests, "post", side_effect=[requests.Timeout(), response(expected), response(expected)]) as post, \
-             patch.object(requests, "get", return_value=response(expected)) as get:
+        with (
+            patch.object(
+                requests, "post", side_effect=[requests.Timeout(), response(expected), response(expected)]
+            ) as post,
+            patch.object(requests, "get", return_value=response(expected)) as get,
+        ):
             with self.assertRaises(client.IndustrySyncContractError):
                 client.complete_sync_run("http://backend.test/completion", 12, "producer", 7)
             self.assertEqual(client.complete_sync_run("http://backend.test/completion", 12, "producer", 7), expected)
@@ -2213,7 +2248,9 @@ class IndustryClientTests(unittest.TestCase):
         with patch.object(requests, "post", return_value=response({
             "syncRunId": 13, "producerRunKey": "next-producer", "previousAppliedRunId": 12,
         })), patch.object(requests, "get") as get:
-            self.assertEqual(client.register_sync_run("http://backend.test", "next-producer", 2)["previousAppliedRunId"], 12)
+            self.assertEqual(
+                client.register_sync_run("http://backend.test", "next-producer", 2)["previousAppliedRunId"], 12
+            )
             get.assert_not_called()
 
     def test_registration_fixed_full_contract_and_compact_response(self):
@@ -2223,8 +2260,18 @@ class IndustryClientTests(unittest.TestCase):
             result = client.register_sync_run("http://backend.test/sync-runs", "producer", 999, auth_token="synthetic")
         self.assertEqual(result["syncRunId"], 12)
         body = post.call_args.kwargs["json"]
-        self.assertEqual(body, {"producerRunKey": "producer", "scope": "FULL", "firstPageNo": 1,
-            "numOfRows": 999, "source": "NARA", "operation": "getIndstrytyBaseLawrgltInfoList", "requestParams": {"type": "json"}})
+        self.assertEqual(
+            body,
+            {
+                "producerRunKey": "producer",
+                "scope": "FULL",
+                "firstPageNo": 1,
+                "numOfRows": 999,
+                "source": "NARA",
+                "operation": "getIndstrytyBaseLawrgltInfoList",
+                "requestParams": {"type": "json"},
+            },
+        )
         self.assertTrue(post.call_args.kwargs["stream"])
         self.assertEqual(post.call_args.kwargs["headers"]["Authorization"], "Bearer synthetic")
 
@@ -2247,13 +2294,19 @@ class IndustryClientTests(unittest.TestCase):
     def test_bounded_transport_and_safe_error_classification(self):
         for status in (400, 401, 403, 404, 409, 408, 429, 500, 503, 201):
             res = response({"raw": "sensitive"}, status)
-            with patch.object(requests, "get", return_value=res), self.assertRaises(client.IndustrySyncContractError) as error:
+            with (
+                patch.object(requests, "get", return_value=res),
+                self.assertRaises(client.IndustrySyncContractError) as error,
+            ):
                 client.fetch_sync_run("http://backend.test", 12, "producer")
             self.assertEqual(error.exception.retryable, status in (408, 429, 500, 503))
             self.assertNotIn("sensitive", str(error.exception))
             res.close.assert_called_once()
         for exc in (requests.Timeout("sensitive"), requests.ConnectionError("sensitive")):
-            with patch.object(requests, "get", side_effect=exc), self.assertRaises(client.IndustrySyncContractError) as error:
+            with (
+                patch.object(requests, "get", side_effect=exc),
+                self.assertRaises(client.IndustrySyncContractError) as error,
+            ):
                 client.fetch_sync_run("http://backend.test", 12, "producer")
             self.assertTrue(error.exception.retryable)
             self.assertNotIn("sensitive", str(error.exception))
@@ -2270,7 +2323,8 @@ class IndustryClientTests(unittest.TestCase):
             for bad in (-1, True, "0"):
                 with self.subTest(field=name, bad=bad), self.assertRaises(client.IndustrySyncContractError):
                     client.validate_run_state(applied(**{name: bad}), 12, "producer")
-            missing = applied(); del missing[name]
+            missing = applied()
+            del missing[name]
             with self.assertRaises(client.IndustrySyncContractError):
                 client.validate_run_state(missing, 12, "producer")
         for change in ({"runStatus": []}, {"runStatus": "UNKNOWN"}, {"syncRunId": 13},
@@ -2290,7 +2344,13 @@ class IndustryClientTests(unittest.TestCase):
         self.assertEqual([call.kwargs["json"] for call in post.call_args_list], [{"expectedRunRevision": 6}] * 2)
 
     def test_ingest_preserves_body_and_rejects_wrong_membership(self):
-        payload = {"syncRunId": 12, "pageNo": 1, "requestKey": "key", "payloadJson": {"raw": "original"}, "fetchedAt": "fixed"}
+        payload = {
+            "syncRunId": 12,
+            "pageNo": 1,
+            "requestKey": "key",
+            "payloadJson": {"raw": "original"},
+            "fetchedAt": "fixed",
+        }
         data = {"syncRunId": 12, "pageNo": 1, "requestKey": "key", "sourcePayloadId": 5, "processingJobId": 6,
             "status": "PARTIALLY_PROCESSED", "relationPublicationStatus": "WAITING_FOR_RUN", "duplicate": False,
             **dict.fromkeys(client.INGEST_COUNTS, 0)}
@@ -2303,7 +2363,10 @@ class IndustryClientTests(unittest.TestCase):
             {"status": "PARTIAL"}, {"status": "PROCESSING"}, {"status": "UNKNOWN"},
             {"relationPublicationStatus": "UNKNOWN"}, {"relationPublicationStatus": "LEGACY_OBSERVATION_ONLY"},
             {"relationPublicationStatus": "BLOCKED"}, {"requestKey": "raw"}, {"duplicate": 1}):
-            with patch.object(requests, "post", return_value=response({**data, **change})), self.assertRaises(client.IndustrySyncContractError):
+            with (
+                patch.object(requests, "post", return_value=response({**data, **change})),
+                self.assertRaises(client.IndustrySyncContractError),
+            ):
                 client.ingest_page("http://backend.test", payload)
         for field in ("syncRunId", "pageNo", "sourcePayloadId", "processingJobId", *client.INGEST_COUNTS):
             for invalid in (True, "1", -1, None):

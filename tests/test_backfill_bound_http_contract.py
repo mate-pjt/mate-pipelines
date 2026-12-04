@@ -27,7 +27,10 @@ def check(condition):
 def parse_input(raw):
     check(len(raw) <= 16 * 1024)
     value = json.loads(raw)
-    check(type(value) is dict and set(value) == {"protocolVersion", "phase", "baseUrl", "authToken", "identity", "dagRunId"})
+    check(
+        type(value) is dict
+        and set(value) == {"protocolVersion", "phase", "baseUrl", "authToken", "identity", "dagRunId"}
+    )
     check(type(value["protocolVersion"]) is int and value["protocolVersion"] == 1)
     check(value["phase"] in PHASES)
     url = urlsplit(value["baseUrl"])
@@ -46,13 +49,28 @@ def source_body(context, progress):
     check(group["queryType"] == "REGISTERED_AT")
     start = datetime.fromisoformat(plan["windowStart"]).astimezone(KST)
     end = datetime.fromisoformat(plan["windowEndExclusive"]).astimezone(KST) - timedelta(minutes=1)
-    return {"source": "NARA", "operation": group["sourceOperation"], "collectionMode": "BACKFILL",
+    return {
+        "source": "NARA",
+        "operation": group["sourceOperation"],
+        "collectionMode": "BACKFILL",
         "requestKey": f"mat85-http-contract:{context.attempt_id}:page1",
-        "requestParams": {"inqryDiv": "1", "inqryBgnDt": start.strftime("%Y%m%d%H%M"),
-            "inqryEndDt": end.strftime("%Y%m%d%H%M"), "pageNo": 1, "numOfRows": plan["pageSize"]},
-        "payloadJson": {"response": {"header": {"resultCode": "03"}}}, "fetchedAt": progress["asOf"],
-        "collectionRunId": context.claim.run_id, "collectionOperation": "BID_NOTICE_LIST",
-        "rangeOwnership": {"attemptId": context.attempt_id, "claimKey": context.claim_key(), "generation": context.claim.generation}}
+        "requestParams": {
+            "inqryDiv": "1",
+            "inqryBgnDt": start.strftime("%Y%m%d%H%M"),
+            "inqryEndDt": end.strftime("%Y%m%d%H%M"),
+            "pageNo": 1,
+            "numOfRows": plan["pageSize"],
+        },
+        "payloadJson": {"response": {"header": {"resultCode": "03"}}},
+        "fetchedAt": progress["asOf"],
+        "collectionRunId": context.claim.run_id,
+        "collectionOperation": "BID_NOTICE_LIST",
+        "rangeOwnership": {
+            "attemptId": context.attempt_id,
+            "claimKey": context.claim_key(),
+            "generation": context.claim.generation,
+        },
+    }
 
 
 def rejected(call, status, code=None):
@@ -114,8 +132,12 @@ def execute(value):
         facts = {"renewalSequence": sequence, "renewalReplay": False, "currentValidity": "VALID"}
     elif phase == "ingest":
         body = source_body(context, progress)
-        first = post_source_payload_to_backend(f"{base}/internal/v1/nara/source-payloads", body, timeout_seconds=10, auth_token=token)
-        duplicate = post_source_payload_to_backend(f"{base}/internal/v1/nara/source-payloads", body, timeout_seconds=10, auth_token=token)
+        first = post_source_payload_to_backend(
+            f"{base}/internal/v1/nara/source-payloads", body, timeout_seconds=10, auth_token=token
+        )
+        duplicate = post_source_payload_to_backend(
+            f"{base}/internal/v1/nara/source-payloads", body, timeout_seconds=10, auth_token=token
+        )
         check(first["duplicate"] is False and duplicate["duplicate"] is True and first["id"] == duplicate["id"])
         progress = bound_client.fetch_attempt_progress(base, **options)
         count = sum(len(group["pages"]) for group in progress["acceptedPageSnapshot"]["groups"])
@@ -132,15 +154,37 @@ def execute(value):
         progress = bound_client.fetch_attempt_progress(base, **options)
         result = progress_result(progress, context)
         check(result is not None and result["collectionSucceeded"] is True)
-        facts = {"readinessStatus": ready["coverage"]["status"], "targetStatus": "SUCCEEDED", "terminalReplay": True, "terminalAcknowledged": True}
+        facts = {
+            "readinessStatus": ready["coverage"]["status"],
+            "targetStatus": "SUCCEEDED",
+            "terminalReplay": True,
+            "terminalAcknowledged": True,
+        }
     else:
-        rejected(lambda: bound_client.fetch_attempt_progress(base, **{**options, "auth_token": "intentionally-invalid-fixture-token"}), 401)
+        rejected(
+            lambda: bound_client.fetch_attempt_progress(
+                base, **{**options, "auth_token": "intentionally-invalid-fixture-token"}
+            ),
+            401,
+        )
         wrong = replace(context, logical_task_id="different-contract-owner")
         rejected(lambda: bound_client.claim_attempt(base, **{**options, "context": wrong}), 409, "NRC011")
         body = source_body(context, progress)
         body["rangeOwnership"]["claimKey"] = wrong.claim_key()
-        rejected(lambda: post_source_payload_to_backend(f"{base}/internal/v1/nara/source-payloads", body, timeout_seconds=10, auth_token=token), 409, "NRC015")
-        facts = {"authStatus": 401, "claimStatus": 409, "claimCode": "NRC011", "ownerStatus": 409, "ownerCode": "NRC015"}
+        rejected(
+            lambda: post_source_payload_to_backend(
+                f"{base}/internal/v1/nara/source-payloads", body, timeout_seconds=10, auth_token=token
+            ),
+            409,
+            "NRC015",
+        )
+        facts = {
+            "authStatus": 401,
+            "claimStatus": 409,
+            "claimCode": "NRC011",
+            "ownerStatus": 409,
+            "ownerCode": "NRC015",
+        }
     return {"version": 1, "phase": phase, "ok": True, "ids": value["identity"],
         "runId": context.claim.run_id, "generation": context.claim.generation, "facts": facts}
 
@@ -162,7 +206,10 @@ def isolated_local_http(base_url):
         check(session.trust_env is False and not kwargs.get("proxies"))
         return original_send(session, request, **kwargs)
 
-    with patch.object(requests.sessions.Session, "__init__", isolated_init), patch.object(requests.sessions.Session, "send", local_send):
+    with (
+        patch.object(requests.sessions.Session, "__init__", isolated_init),
+        patch.object(requests.sessions.Session, "send", local_send),
+    ):
         yield
 
 
@@ -222,9 +269,12 @@ class BoundHttpProbeProtocolTests(unittest.TestCase):
         base = "http://127.0.0.1:12345"
         environment = {"HTTP_PROXY": "http://external.invalid:8080", "HTTPS_PROXY": "http://external.invalid:8080",
             "ALL_PROXY": "http://external.invalid:8080", "NO_PROXY": "", "NETRC": "/must-not-be-read"}
-        with patch.dict(os.environ, environment, clear=True), isolated_local_http(base), \
-                patch("requests.sessions.get_netrc_auth", side_effect=AssertionError("netrc must not be read")) as netrc, \
-                patch("requests.adapters.HTTPAdapter.send", return_value=response) as adapter:
+        with (
+            patch.dict(os.environ, environment, clear=True),
+            isolated_local_http(base),
+            patch("requests.sessions.get_netrc_auth", side_effect=AssertionError("netrc must not be read")) as netrc,
+            patch("requests.adapters.HTTPAdapter.send", return_value=response) as adapter,
+        ):
             requests.get(f"{base}/synthetic", timeout=10)
             request = adapter.call_args.args[0]
             self.assertEqual(request.url, f"{base}/synthetic")

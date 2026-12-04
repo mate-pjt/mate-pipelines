@@ -30,10 +30,18 @@ RECEIPT = {"syncRunId": 12, "pageNo": 1, "totalCount": 3, "numOfRows": 2, "expec
 
 class IndustryCompletionPolicyTests(unittest.TestCase):
     def setUp(self):
-        env = patch.dict(os.environ, ENV, clear=True); env.start(); self.addCleanup(env.stop)
-        context = patch("mate_pipelines.task_execution.get_current_context", return_value={
-            "task_instance": SimpleNamespace(try_number=1), "task": SimpleNamespace(retries=1),
-        }); context.start(); self.addCleanup(context.stop)
+        env = patch.dict(os.environ, ENV, clear=True)
+        env.start()
+        self.addCleanup(env.stop)
+        context = patch(
+            "mate_pipelines.task_execution.get_current_context",
+            return_value={
+                "task_instance": SimpleNamespace(try_number=1),
+                "task": SimpleNamespace(retries=1),
+            },
+        )
+        context.start()
+        self.addCleanup(context.stop)
 
     def test_actual_producer_completion_envelopes_map_to_full_partial_pending_or_failure(self):
         cases = {case["id"]: case for case in json.loads(MAT267_WIRE_JSON)["cases"]}
@@ -66,8 +74,14 @@ class IndustryCompletionPolicyTests(unittest.TestCase):
                 )} | {"completionOutcome": outcome})
                 self.assertEqual(len(result), 10)
                 self.assertEqual(len(events), 1)
-                self.assertEqual((events[0].status, events[0].levelno, events[0].finalDeferredRelationItemCount),
-                    (outcome, logging.WARNING if outcome == "PARTIAL" else logging.INFO, data["finalDeferredRelationItemCount"]))
+                self.assertEqual(
+                    (events[0].status, events[0].levelno, events[0].finalDeferredRelationItemCount),
+                    (
+                        outcome,
+                        logging.WARNING if outcome == "PARTIAL" else logging.INFO,
+                        data["finalDeferredRelationItemCount"],
+                    ),
+                )
             else:
                 self.assertIsNone(result)
                 self.assertEqual(events, [])
@@ -78,18 +92,38 @@ class IndustryCompletionPolicyTests(unittest.TestCase):
             get.assert_not_called()
 
     def test_readiness_waits_then_pins_revision_without_polling_loop(self):
-        with patch.object(requests, "get", side_effect=[response(state(pendingPayloadCount=1, processedPayloadCount=0)), response(state(runRevision=8))]) as get:
+        with patch.object(
+            requests,
+            "get",
+            side_effect=[
+                response(state(pendingPayloadCount=1, processedPayloadCount=0)),
+                response(state(runRevision=8)),
+            ],
+        ) as get:
             self.assertIsNone(runtime.fetch_industry_sync_readiness(CONTEXT, RECEIPT))
             self.assertEqual(get.call_count, 1)
-            self.assertEqual(runtime.fetch_industry_sync_readiness(CONTEXT, RECEIPT), {"syncRunId": 12, "expectedRunRevision": 8})
+            self.assertEqual(
+                runtime.fetch_industry_sync_readiness(CONTEXT, RECEIPT), {"syncRunId": 12, "expectedRunRevision": 8}
+            )
 
     def test_failed_missing_blocked_mismatched_or_initial_readiness_is_failure(self):
-        for change in ({"failedPayloadCount": 1, "processedPayloadCount": 0},
+        for change in (
+            {"failedPayloadCount": 1, "processedPayloadCount": 0},
             {"missingPageCount": 1, "sourcePayloadCount": 1, "processedPayloadCount": 0},
-            {"totalCount": 4}, {"runStatus": "BLOCKED", "relationPublicationStatus": "BLOCKED"},
-            {"totalCount": None, "expectedPageCount": None, "missingPageCount": None, "sourcePayloadCount": 0, "processedPayloadCount": 0, "partiallyProcessedPayloadCount": 0}):
+            {"totalCount": 4},
+            {"runStatus": "BLOCKED", "relationPublicationStatus": "BLOCKED"},
+            {
+                "totalCount": None,
+                "expectedPageCount": None,
+                "missingPageCount": None,
+                "sourcePayloadCount": 0,
+                "processedPayloadCount": 0,
+                "partiallyProcessedPayloadCount": 0,
+            },
+        ):
             with self.subTest(change=change), patch.object(requests, "get", return_value=response(state(**change))):
-                with self.assertRaises(AirflowFailException): runtime.fetch_industry_sync_readiness(CONTEXT, RECEIPT)
+                with self.assertRaises(AirflowFailException):
+                    runtime.fetch_industry_sync_readiness(CONTEXT, RECEIPT)
 
     def test_full_completion_and_pending_or_invalid_final_state(self):
         ready = {"syncRunId": 12, "expectedRunRevision": 7}
@@ -98,11 +132,17 @@ class IndustryCompletionPolicyTests(unittest.TestCase):
         self.assertEqual(result["runStatus"], "APPLIED")
         self.assertEqual(result["completionOutcome"], "FULL")
         self.assertNotIn("payloadJson", result)
-        for data in (state(), state(runStatus="BLOCKED", relationPublicationStatus="BLOCKED"),
-            state(pendingPayloadCount=1, processedPayloadCount=0, finalUnresolvedItemCount=1), applied(finalDeferredRelationItemCount=1)):
+        for data in (
+            state(),
+            state(runStatus="BLOCKED", relationPublicationStatus="BLOCKED"),
+            state(pendingPayloadCount=1, processedPayloadCount=0, finalUnresolvedItemCount=1),
+            applied(finalDeferredRelationItemCount=1),
+        ):
             with patch.object(requests, "post", return_value=response(data)), self.assertRaises(AirflowFailException):
                 runtime.complete_industry_sync_run(CONTEXT, RECEIPT, ready)
-        with patch.object(requests, "post", return_value=response(state(pendingPayloadCount=1, processedPayloadCount=0))):
+        with patch.object(
+            requests, "post", return_value=response(state(pendingPayloadCount=1, processedPayloadCount=0))
+        ):
             self.assertIsNone(runtime.complete_industry_sync_run(CONTEXT, RECEIPT, ready))
         with patch.object(requests, "get", return_value=response(applied())):
             self.assertEqual(runtime.fetch_industry_sync_readiness(CONTEXT, RECEIPT), ready)
@@ -135,7 +175,12 @@ class IndustryCompletionPolicyTests(unittest.TestCase):
             for field in ("collectionRunId", "failedItemCount", "pendingCount", "acceptedRelationPairCount"):
                 self.assertFalse(hasattr(record, field))
             rendered = "\n".join(logging.Formatter(fmt="%(levelname)s:%(message)s").format(r) for r in logs.records)
-            for marker in ("synthetic-private", "synthetic-free-text", "synthetic-auth-secret", "acceptedRelationPairCount"):
+            for marker in (
+                "synthetic-private",
+                "synthetic-free-text",
+                "synthetic-auth-secret",
+                "acceptedRelationPairCount",
+            ):
                 self.assertNotIn(marker, rendered + json.dumps(result))
             if outcome == "PARTIAL":
                 self.assertNotIn("industry_sync_full", rendered)
@@ -146,9 +191,12 @@ class IndustryCompletionPolicyTests(unittest.TestCase):
         original = copy.deepcopy((CONTEXT, RECEIPT, ready))
         snapshots = [state(runRevision=revision, pendingPayloadCount=1, processedPayloadCount=0) for revision in (8, 9)]
         snapshots.append(partially_applied(runRevision=10))
-        with patch.object(requests, "post", side_effect=[response(data) for data in snapshots]) as post, \
-             patch.object(requests, "get") as get, patch.object(runtime, "collect_industry_master_source_payload") as source, \
-             patch.object(runtime, "log_pipeline_event", wraps=runtime.log_pipeline_event) as event:
+        with (
+            patch.object(requests, "post", side_effect=[response(data) for data in snapshots]) as post,
+            patch.object(requests, "get") as get,
+            patch.object(runtime, "collect_industry_master_source_payload") as source,
+            patch.object(runtime, "log_pipeline_event", wraps=runtime.log_pipeline_event) as event,
+        ):
             for _ in range(2):
                 self.assertIsNone(runtime.complete_industry_sync_run(CONTEXT, RECEIPT, ready))
                 event.assert_not_called()
@@ -157,11 +205,15 @@ class IndustryCompletionPolicyTests(unittest.TestCase):
         self.assertEqual(result["runStatus"], "PARTIALLY_APPLIED")
         self.assertEqual([call.kwargs["json"] for call in post.call_args_list], [{"expectedRunRevision": 7}] * 3)
         event.assert_called_once()
-        get.assert_not_called(); source.assert_not_called()
+        get.assert_not_called()
+        source.assert_not_called()
         self.assertEqual((CONTEXT, RECEIPT, ready), original)
 
     def test_partial_receipt_mismatch_is_failure_before_terminal_event(self):
-        for change in ({"totalCount": 4}, {"expectedPageCount": 3, "sourcePayloadCount": 3, "processedPayloadCount": 2}):
+        for change in (
+            {"totalCount": 4},
+            {"expectedPageCount": 3, "sourcePayloadCount": 3, "processedPayloadCount": 2},
+        ):
             for method in ("get", "post"):
                 with self.subTest(change=change, method=method), \
                      patch.object(requests, method, return_value=response(partially_applied(**change))) as request, \
@@ -169,19 +221,32 @@ class IndustryCompletionPolicyTests(unittest.TestCase):
                     if method == "get":
                         runtime.fetch_industry_sync_readiness(CONTEXT, RECEIPT)
                     else:
-                        runtime.complete_industry_sync_run(CONTEXT, RECEIPT, {"syncRunId": 12, "expectedRunRevision": 7})
+                        runtime.complete_industry_sync_run(
+                            CONTEXT, RECEIPT, {"syncRunId": 12, "expectedRunRevision": 7}
+                        )
                 request.assert_called_once()
                 event.assert_not_called()
 
     def test_exhausted_transport_errors_remain_errors_without_terminal_outcome(self):
-        failures = (requests.Timeout("synthetic-private-timeout"), requests.ConnectionError("synthetic-private-connection"),
-            response({"message": "synthetic-private-error"}, 408), response({}, 429), response({}, 503))
+        failures = (
+            requests.Timeout("synthetic-private-timeout"),
+            requests.ConnectionError("synthetic-private-connection"),
+            response({"message": "synthetic-private-error"}, 408),
+            response({}, 429),
+            response({}, 503),
+        )
         for failure in failures:
-            with self.subTest(failure=type(failure).__name__), \
-                 patch("mate_pipelines.task_execution.get_current_context", return_value={
-                     "task_instance": SimpleNamespace(try_number=2), "task": SimpleNamespace(retries=1)}), \
-                 patch.object(requests, "post", side_effect=[failure]) as post, patch.object(requests, "get") as get, \
-                 patch.object(runtime, "log_pipeline_event") as event, self.assertLogs(runtime.LOGGER, level="INFO") as logs:
+            with (
+                self.subTest(failure=type(failure).__name__),
+                patch(
+                    "mate_pipelines.task_execution.get_current_context",
+                    return_value={"task_instance": SimpleNamespace(try_number=2), "task": SimpleNamespace(retries=1)},
+                ),
+                patch.object(requests, "post", side_effect=[failure]) as post,
+                patch.object(requests, "get") as get,
+                patch.object(runtime, "log_pipeline_event") as event,
+                self.assertLogs(runtime.LOGGER, level="INFO") as logs,
+            ):
                 with self.assertRaises(backend.IndustrySyncContractError) as caught:
                     runtime.complete_industry_sync_run(CONTEXT, RECEIPT, {"syncRunId": 12, "expectedRunRevision": 7})
             self.assertTrue(caught.exception.retryable)
@@ -193,7 +258,8 @@ class IndustryCompletionPolicyTests(unittest.TestCase):
             self.assertNotIn("synthetic-private", str(caught.exception) + rendered)
             self.assertNotIn("status=PARTIAL", rendered)
             self.assertNotIn("status=FULL", rendered)
-            event.assert_not_called(); get.assert_not_called()
+            event.assert_not_called()
+            get.assert_not_called()
             post.assert_called_once()
             self.assertEqual(post.call_args.kwargs["json"], {"expectedRunRevision": 7})
 
@@ -212,8 +278,12 @@ class IndustryCompletionPolicyTests(unittest.TestCase):
                  self.assertRaises((AirflowFailException, backend.IndustrySyncContractError)):
                 runtime.complete_industry_sync_run(CONTEXT, RECEIPT, ready)
             event.assert_not_called()
-        with patch.object(requests, "post", return_value=response(state(pendingPayloadCount=1, processedPayloadCount=0))), \
-             patch.object(runtime, "log_pipeline_event") as event:
+        with (
+            patch.object(
+                requests, "post", return_value=response(state(pendingPayloadCount=1, processedPayloadCount=0))
+            ),
+            patch.object(runtime, "log_pipeline_event") as event,
+        ):
             self.assertIsNone(runtime.complete_industry_sync_run(CONTEXT, RECEIPT, ready))
         event.assert_not_called()
 
@@ -223,12 +293,17 @@ class IndustryCompletionPolicyTests(unittest.TestCase):
         for data, reason in ((blocked, "Industry sync run is blocked"),
             ({**blocked, "addedRelationCount": 0}, "Industry sync contract is invalid")):
             for method in ("get", "post"):
-                with self.subTest(reason=reason, method=method), patch.object(requests, method, return_value=response(data)):
+                with (
+                    self.subTest(reason=reason, method=method),
+                    patch.object(requests, method, return_value=response(data)),
+                ):
                     with self.assertRaisesRegex(AirflowFailException, f"^{reason}$"):
                         if method == "get":
                             runtime.fetch_industry_sync_readiness(CONTEXT, RECEIPT)
                         else:
-                            runtime.complete_industry_sync_run(CONTEXT, RECEIPT, {"syncRunId": 12, "expectedRunRevision": 7})
+                            runtime.complete_industry_sync_run(
+                                CONTEXT, RECEIPT, {"syncRunId": 12, "expectedRunRevision": 7}
+                            )
 
     def test_blocked_deferred_above_total_remains_permanent_failure_without_terminal_event(self):
         # legacy/v3 형태의 합성 응답이며 실제 Backend 반례 직렬화 증거는 별도 연결한다.
@@ -266,9 +341,14 @@ class IndustryCompletionPolicyTests(unittest.TestCase):
         with patch.object(requests, "get", return_value=response(terminal)):
             self.assertEqual(runtime.fetch_industry_sync_readiness(CONTEXT, RECEIPT),
                 {"syncRunId": 12, "expectedRunRevision": 9})
-        with patch.object(requests, "post", side_effect=[requests.Timeout(), response(terminal), response(terminal)]) as post, \
-             patch.object(requests, "get") as get, patch.object(runtime, "collect_industry_master_source_payload") as source, \
-             patch.object(runtime, "log_pipeline_event", wraps=runtime.log_pipeline_event) as event:
+        with (
+            patch.object(
+                requests, "post", side_effect=[requests.Timeout(), response(terminal), response(terminal)]
+            ) as post,
+            patch.object(requests, "get") as get,
+            patch.object(runtime, "collect_industry_master_source_payload") as source,
+            patch.object(runtime, "log_pipeline_event", wraps=runtime.log_pipeline_event) as event,
+        ):
             with self.assertRaises(backend.IndustrySyncContractError):
                 runtime.complete_industry_sync_run(CONTEXT, RECEIPT, ready)
             event.assert_not_called()
@@ -278,17 +358,25 @@ class IndustryCompletionPolicyTests(unittest.TestCase):
         self.assertEqual(first["completionOutcome"], "PARTIAL")
         self.assertEqual(event.call_count, 2)  # 실행별 관측이며 전역 exactly-once 로그를 주장하지 않는다.
         self.assertEqual([call.kwargs["json"] for call in post.call_args_list], [{"expectedRunRevision": 7}] * 3)
-        get.assert_not_called(); source.assert_not_called()
+        get.assert_not_called()
+        source.assert_not_called()
 
     def test_completion_timeout_reuses_fixed_body_and_never_rebases(self):
         ready = {"syncRunId": 12, "expectedRunRevision": 7}
-        with patch.object(requests, "post", side_effect=[requests.Timeout(), response(applied(runRevision=9))]) as post, patch.object(requests, "get") as get:
-            with self.assertRaises(backend.IndustrySyncContractError): runtime.complete_industry_sync_run(CONTEXT, RECEIPT, ready)
+        with (
+            patch.object(requests, "post", side_effect=[requests.Timeout(), response(applied(runRevision=9))]) as post,
+            patch.object(requests, "get") as get,
+        ):
+            with self.assertRaises(backend.IndustrySyncContractError):
+                runtime.complete_industry_sync_run(CONTEXT, RECEIPT, ready)
             runtime.complete_industry_sync_run(CONTEXT, RECEIPT, ready)
         self.assertEqual([call.kwargs["json"] for call in post.call_args_list], [{"expectedRunRevision": 7}] * 2)
         get.assert_not_called()
         for status in (400, 401, 403, 404, 409):
-            with patch.object(requests, "post", return_value=response({}, status)) as post, patch.object(requests, "get") as get:
+            with (
+                patch.object(requests, "post", return_value=response({}, status)) as post,
+                patch.object(requests, "get") as get,
+            ):
                 with self.assertRaises(AirflowFailException):
                     runtime.complete_industry_sync_run(CONTEXT, RECEIPT, ready)
             self.assertEqual(post.call_count, 1)
@@ -300,18 +388,37 @@ class IndustryCompletionDagRuntimeTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         fixture_dir = Path(__file__).resolve().parent / "fixtures"
-        bundle = patch.dict(os.environ, {
-            "AIRFLOW__DAG_PROCESSOR__DAG_BUNDLE_CONFIG_LIST": json.dumps([{
-                "name": "mat262-runtime-fixture", "classpath": "airflow.dag_processing.bundles.local.LocalDagBundle",
-                "kwargs": {"path": str(fixture_dir)},
-            }]), "AIRFLOW__CORE__LOAD_EXAMPLES": "false",
-        }); bundle.start(); cls.addClassCleanup(bundle.stop)
+        bundle = patch.dict(
+            os.environ,
+            {
+                "AIRFLOW__DAG_PROCESSOR__DAG_BUNDLE_CONFIG_LIST": json.dumps(
+                    [
+                        {
+                            "name": "mat262-runtime-fixture",
+                            "classpath": "airflow.dag_processing.bundles.local.LocalDagBundle",
+                            "kwargs": {"path": str(fixture_dir)},
+                        }
+                    ]
+                ),
+                "AIRFLOW__CORE__LOAD_EXAMPLES": "false",
+            },
+        )
+        bundle.start()
+        cls.addClassCleanup(bundle.stop)
         bag = DagBag(dag_folder=str(fixture_dir / "industry_master_completion_runtime_dag.py"), include_examples=False)
-        if bag.import_errors: raise AssertionError(bag.import_errors)
+        if bag.import_errors:
+            raise AssertionError(bag.import_errors)
         cls.dag = bag.dags["mat262_industry_completion_runtime"]
 
     def run_scenario(self, scenario, total=3):
-        evidence = {"ingests": [], "completions": [], "gets": 0, "producer": None, "source_pages": [], "terminal_events": []}
+        evidence = {
+            "ingests": [],
+            "completions": [],
+            "gets": 0,
+            "producer": None,
+            "source_pages": [],
+            "terminal_events": [],
+        }
         pages = max(1, (total + 1) // 2)
 
         def source(**kwargs):
@@ -321,7 +428,13 @@ class IndustryCompletionDagRuntimeTests(unittest.TestCase):
             return payload(page=kwargs["page_no"], total=total)["payloadJson"]
 
         def snapshot(pending=False, committed=False):
-            factory = partially_applied if committed and scenario in {"partial", "partial_lost", "partial_pending", "malformed_partial"} else applied if committed else state
+            factory = (
+                partially_applied
+                if committed and scenario in {"partial", "partial_lost", "partial_pending", "malformed_partial"}
+                else applied
+                if committed
+                else state
+            )
             data = factory(producerRunKey=evidence["producer"], totalCount=total,
                 expectedPageCount=pages, sourcePayloadCount=pages, processedPayloadCount=pages - int(pending),
                 partiallyProcessedPayloadCount=0, pendingPayloadCount=int(pending))
@@ -343,10 +456,14 @@ class IndustryCompletionDagRuntimeTests(unittest.TestCase):
             body = kwargs["json"]
             if url.endswith("/sync-runs"):
                 evidence["producer"] = body["producerRunKey"]
-                return response({"syncRunId": 12, "producerRunKey": body["producerRunKey"], "previousAppliedRunId": None})
+                return response(
+                    {"syncRunId": 12, "producerRunKey": body["producerRunKey"], "previousAppliedRunId": None}
+                )
             if url.endswith("/ingest"):
                 evidence["ingests"].append(copy.deepcopy(body))
-                if (scenario == "first_failed" and body["pageNo"] == 1) or (scenario == "remaining_failed" and body["pageNo"] == 2):
+                if (scenario == "first_failed" and body["pageNo"] == 1) or (
+                    scenario == "remaining_failed" and body["pageNo"] == 2
+                ):
                     return response({}, 409)
                 return response(ingest_result(body))
             if url.endswith("/completion"):
@@ -365,36 +482,58 @@ class IndustryCompletionDagRuntimeTests(unittest.TestCase):
             raise AssertionError("Unexpected synthetic POST")
 
         def get(url, **kwargs):
-            if not url.endswith("/sync-runs/12"): raise AssertionError("Unexpected synthetic GET")
+            if not url.endswith("/sync-runs/12"):
+                raise AssertionError("Unexpected synthetic GET")
             evidence["gets"] += 1
             if scenario == "missing_after_delivery":
                 return response({**snapshot(), "sourcePayloadCount": pages - 1,
                     "processedPayloadCount": pages - 1, "missingPageCount": 1})
             if scenario == "failed_after_delivery":
                 return response({**snapshot(), "processedPayloadCount": pages - 1, "failedPayloadCount": 1})
-            return response(snapshot(pending=scenario in {"pending", "timeout"} and evidence["gets"] == 1 or scenario == "timeout"))
+            return response(
+                snapshot(pending=scenario in {"pending", "timeout"} and evidence["gets"] == 1 or scenario == "timeout")
+            )
 
         timeouts = {name: self.dag.task_dict[name].timeout for name in (READY, COMPLETE)}
-        if scenario == "timeout": self.dag.task_dict[READY].timeout = 0
-        if scenario == "completion_pending": self.dag.task_dict[COMPLETE].timeout = 0
+        if scenario == "timeout":
+            self.dag.task_dict[READY].timeout = 0
+        if scenario == "completion_pending":
+            self.dag.task_dict[COMPLETE].timeout = 0
         # 계획 생산자 자체가 실패할 때 mapping skip이 join 성공을 만들지 않는지 검산한다.
-        plan_failure = patch.object(runtime, "build_remaining_page_plans",
-            side_effect=AirflowFailException("synthetic page plan failure")) if scenario == "plan_failed" else nullcontext()
+        plan_failure = (
+            patch.object(
+                runtime, "build_remaining_page_plans", side_effect=AirflowFailException("synthetic page plan failure")
+            )
+            if scenario == "plan_failed"
+            else nullcontext()
+        )
         try:
-            with patch.dict(os.environ, ENV), patch("mate_pipelines.nara.industry_payloads.fetch_industry_master_page", side_effect=source), \
-                 patch.object(requests, "post", side_effect=post), patch.object(requests, "get", side_effect=get), plan_failure, \
-                 patch.object(runtime, "log_pipeline_event", wraps=runtime.log_pipeline_event) as events:
+            with (
+                patch.dict(os.environ, ENV),
+                patch("mate_pipelines.nara.industry_payloads.fetch_industry_master_page", side_effect=source),
+                patch.object(requests, "post", side_effect=post),
+                patch.object(requests, "get", side_effect=get),
+                plan_failure,
+                patch.object(runtime, "log_pipeline_event", wraps=runtime.log_pipeline_event) as events,
+            ):
                 run = self.dag.test(logical_date=pendulum.now("UTC").add(microseconds=int(uuid4().hex[:5], 16)))
                 evidence["terminal_events"] = [{"event": call.args[1].value, "message": call.args[2],
                     "level": call.kwargs["level"], "extra": call.kwargs["context"].to_log_extra()}
                     for call in events.call_args_list]
         finally:
-            for name, timeout in timeouts.items(): self.dag.task_dict[name].timeout = timeout
+            for name, timeout in timeouts.items():
+                self.dag.task_dict[name].timeout = timeout
         with settings.Session() as session:
             states = {(ti.task_id, ti.map_index): ti.state for ti in session.scalars(select(TaskInstance).where(
                 TaskInstance.dag_id == self.dag.dag_id, TaskInstance.run_id == run.run_id))}
-            values = {(row.task_id, row.key, row.map_index): json.loads(row.value) if isinstance(row.value, str) else row.value
-                for row in session.scalars(select(XComModel).where(XComModel.dag_id == self.dag.dag_id, XComModel.run_id == run.run_id))}
+            values = {
+                (row.task_id, row.key, row.map_index): json.loads(row.value)
+                if isinstance(row.value, str)
+                else row.value
+                for row in session.scalars(
+                    select(XComModel).where(XComModel.dag_id == self.dag.dag_id, XComModel.run_id == run.run_id)
+                )
+            }
         if str(run.state) == "failed":
             self.assertEqual(evidence["terminal_events"], [])
             self.assertNotIn((COMPLETE, "return_value", -1), values)
@@ -495,7 +634,8 @@ class IndustryCompletionDagRuntimeTests(unittest.TestCase):
                 self.assertEqual(evidence["completions"], [])
                 self.assertEqual(evidence["gets"], 0)
                 self.assertNotEqual(states[(JOIN, -1)], "success")
-                if scenario == "plan_failed": self.assertEqual(evidence["source_pages"], [1])
+                if scenario == "plan_failed":
+                    self.assertEqual(evidence["source_pages"], [1])
 
     def test_backend_missing_page_after_successful_delivery_cannot_complete(self):
         status, states, _, evidence = self.run_scenario("missing_after_delivery")
