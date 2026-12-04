@@ -1,6 +1,6 @@
 ---
 name: to-issues
-description: Turn an approved pipeline capability into merge-safe Linear child PR slices.
+description: Turn an approved pipeline capability into merge-safe Plane issue PR slices.
 ---
 
 # To Issues

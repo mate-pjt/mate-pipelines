@@ -1,66 +1,99 @@
-# Mate Pipelines Codex Harness
+# Mate Pipelines Harness
 
-이 저장소는 Airflow 변경을 Linear child PR slice로 전달한다.
+이 저장소의 작업 단위는 다음과 같다.
 
 ```text
-1 child issue = 1 worktree = 1 branch = 1 issue-specific plan = 1 PR
+1 Plane issue(MATEP-n) 또는 task key = 1 branch = 1 PR
 ```
 
-PR slice는 독립적으로 merge, test, review, revert 가능한 최소 pipeline 기능 완성 단위다.
+PR은 독립적으로 merge, test, review, revert 가능한 최소 pipeline 기능 단위다. 작업은 origin/main 기준 worktree에서 한다.
 
-## Entry point
+규칙은 이 파일에만 쓴다. `CLAUDE.md`는 Claude Code가 이 파일을 읽도록 `@AGENTS.md` 한 줄만 둔다.
+
+## PR 크기
+
+사용자가 PR 코드를 직접 읽을 수 있도록 PR 하나의 변경량을 제한한다.
+
+| `pr_type` | 상한(추가한 줄) |
+| --- | --- |
+| `feature`, `fix` | 약 1,000줄 |
+| `refactor`, `harness`, `docs` | 약 400줄 |
+
+- 삭제 줄, 생성 파일(lock 파일), 통째로 삭제한 파일, `.agents/pstack/`은 세지 않는다.
+- 넘으면 각각 단독 merge 가능한 PR로 나눈다. 앞 PR이 merge된 뒤 다음 PR을 origin/main에서 시작한다.
+- 나눌 수 없으면 plan에 `size_exception: <이유>`를 적고 PR 본문 첫 줄에 같은 이유를 밝힌다.
+- `.agents/bin/workflow guard commit`이 이 상한을 검사한다.
+
+## 작업 방식: pstack
+
+작업은 pstack(`.agents/pstack/`, Claude Code용으로 수정한 원본 일부)을 따른다.
+
+1. `.agents/pstack/skills/poteto-mode/SKILL.md`를 먼저 읽는다.
+2. 작업에 맞는 플레이북을 고르고 기록한다.
 
 ```bash
-.agents/bin/workflow design
-.agents/bin/workflow implement
-.agents/bin/workflow test
-.agents/bin/workflow review
-.agents/bin/workflow inspect
+.agents/bin/workflow feature            # 새 기능
+.agents/bin/workflow bug-fix            # 버그 수정
+.agents/bin/workflow refactoring        # 동작을 바꾸지 않는 구조 변경
+.agents/bin/workflow perf-issue         # 성능
+.agents/bin/workflow investigation      # 읽기 전용 조사
+.agents/bin/workflow multi-phase-plan   # 여러 PR로 나눌 큰 작업의 계획
 .agents/bin/workflow harness-maintenance
 ```
 
-요청 단계에 맞는 launcher를 계획과 편집보다 먼저 실행한다. Workflow 시작과 재개 시 `check`, 편집 직전 `guard edit`, commit·push·PR 직전 `guard commit`을 사용한다.
-
-## Workflow map
-
-- `design`: 데이터 계약과 운영 경계를 합의하고 merge-safe child PR slice를 만든다.
-- `implement`: 전체 구현 전략을 먼저 승인받고, 각 coding step의 상세 전략을 다시 승인받은 뒤 해당 step만 구현한다. Step마다 focused validation과 완료 보고를 끝내고 다음 step 전략에서 다시 대기하며, 마지막에 근거 기반 implementation self-audit을 완료한다.
-- `test`: 실제 DAG·Python diff와 운영 위험을 분석해 PR-slice matrix를 실행한다.
-- `review`: Python·Airflow, orchestration·인프라·책임, 데이터·보안, 검증 무결성을 검토한다.
-- `inspect`: pre-PR full unittest/DAG QC와 PR 준비를 담당한다.
-- `harness-maintenance`: 사용자 승인 아래 `AGENTS.md`, `.agents/**`, `.github/workflows/harness-ci.yml`만 변경하며 제품 경로가 섞이면 실패한다.
-
-## Delivery state
+3. 플레이북 단계를 따른다. 코드 플레이북은 `.agents/local/plan.md`(git 추적 안 함)에 key와 `pr_type`을 둔다.
 
 ```text
-Ready
-→ In Progress: implement / test / review / inspect
-→ In Review: PR created
-→ Ready to Merge: clean CI + user final diff check
-→ Done: merge confirmed
+plane_issue: MATEP-n            # 또는 task_key: TASK-YYYYMMDD-slug
+pr_type: feature                # feature | fix | refactor | harness | docs (생략하면 플레이북 기준)
+size_exception:                 # 상한을 넘길 때만 이유
 ```
 
-## Pipeline rules
+4. 마지막은 pstack의 Opening a PR이다. commit 전 `.agents/bin/workflow guard commit`을 통과한다. PR 본문은 pstack의 영문 제목 대신 `.github/pull_request_template.md` 틀(왜 바꿨나요 / 무엇이 바뀌나요 / 바뀌지 않는 것 / 확인한 방법 / 화면 증거 / 조심할 점)로, 짧은 문장과 항목으로 나눠 읽기 쉽게 채운다.
 
-- Linear child의 `goal`, `done_when`, `non_goals`, `allowed_files`, `risk_checks`, `validation_commands`를 실행 계약으로 사용한다.
-- Mate workspace의 다른 repository는 API·DTO·데이터 흐름 확인에 필요한 파일만 cross-repo read-only로 참조할 수 있다.
-- 파일 수정·생성·삭제·포맷은 현재 repository/worktree의 승인된 범위에서만 수행하고, 제품 cross-repo 변경은 해당 repository의 별도 Linear slice로 분리한다. 단, inspect가 `UPDATE_REQUIRED`로 판정하고 final QC가 통과한 장기 문서는 현재 issue를 근거로 `../mate-docs/llms.md` 또는 `../mate-docs/docs/**`만 직접 갱신하며, 문서 commit과 PR은 `mate-docs`에 분리한다.
-- 연동 검증에 필요한 로컬 의존 서비스는 해당 repository의 공식 launcher로 실행할 수 있다. Backend는 `.agents/bin/dev-server`를 사용하며, launcher가 만드는 build artifact와 local 개발 DB 변경만 실행 부수효과로 허용한다.
-- 참조 repository에서 임의 build·test·dependency 설치·format 명령은 실행하지 않는다. 기존 로컬 서비스를 우선 사용하고, 현재 작업이 직접 시작한 process만 종료하며 사용자가 시작한 process는 종료하지 않는다.
+Mate 전용 스킬은 `.agents/skills/`에 있다(DAG 설계, task 구현, 규칙 점검, 테스트 계획, 구현 자체 감사, 진단, 이슈 분할). pstack과 이 문서가 충돌하면 이 문서를 따른다.
+
+## 승인
+
+- 사용자는 착수 범위(Plane 이슈·작업 지시서)와 merge를 결정한다. Plane 이슈를 새로 쓰거나 고칠 때는 `.agents/docs/user-explanation.md`의 이슈 틀을 쓴다.
+- 승인된 범위 안의 설계 세부, 구현 단계, 테스트, 리뷰 반영, commit·push·PR은 단계별 승인 없이 진행한다.
+- 범위·요구사항이 바뀌거나 코드로 답할 수 없는 결정이 생기면 그 결정만 모아 사용자에게 묻는다.
+- merge, 배포, 실제 데이터 변경, 비밀정보·권한·보안 설정은 사용자 승인 없이 하지 않는다.
+
+## 화면 증거
+
+pipeline 변경도 사용자가 확인할 수 있는 증거를 PR마다 남긴다.
+
+- DAG 실행 결과(로컬 Airflow의 task 로그·실행 화면 캡처)를 증거로 쓴다. 증빙에는 합성 데이터만 쓰고 실제 키·토큰·원문 payload는 쓰지 않는다.
+- 캡처는 공유 Google Drive 폴더에 올리고(`.agents/bin/evidence-upload`), Plane 이슈 댓글과 PR 본문에는 링크만 둔다. 댓글에는 시나리오, 기대 → 실제 결과, 근거를 쓴다.
+- 흐름과 manifest 형식은 `.agents/docs/evidence.md`를 따른다. `guard commit`이 manifest를 검사한다.
+- 보여 줄 수 없으면 `mode: unavailable`과 실제 사유, 대체 검증을 남기고 PR 본문에 화면 미검증을 밝힌다. 하네스·문서 변경은 `unavailable`이 기본이다.
+
+## 프로젝트 규칙
+
+- 코드 규칙은 `.agents/rules/`를 따른다. 테스트는 docker compose 로컬 Airflow와 pytest(unittest) 기준이며 변경 범위만 돌린다.
+- Mate workspace의 다른 저장소는 API·DTO·데이터 흐름 확인에 필요한 파일만 읽는다. 제품 cross-repo 변경은 그 저장소의 별도 이슈·PR로 한다. `mate-frontend`는 수정하지 않는다.
+- 연동 검증에 필요한 로컬 의존 서비스는 해당 저장소의 공식 launcher로 실행할 수 있다(Backend는 `.agents/bin/dev-server`). 현재 작업이 직접 시작한 process만 종료한다.
 - DAG 파일은 orchestration, reusable Python module은 task logic을 소유한다.
-- DAG import에서는 외부 API, DB, filesystem I/O와 무거운 parsing을 실행하지 않는다. Import는 가벼운 선언과 dependency 구성을 수행한다.
+- DAG import에서는 외부 API, DB, filesystem I/O와 무거운 parsing을 실행하지 않는다.
 - Task는 deterministic input, retry safety, idempotency, partial-success recovery를 제공한다.
 - 원문 데이터는 Backend ingestion API 경계를 통해 보존한다.
-- 외부 API 재처리, rate limit, pagination, timeout, secret, 조용한 실패를 risk checks에 연결한다.
-- 모든 신규·의미 변경 production 함수의 주석 필요 여부를 검토하고, task·client·오케스트레이션·비직관적 helper에는 역할 중심의 한국어 docstring 또는 이유 주석을 남긴다.
-- 현재 child 밖의 사용자 변경을 되돌리거나 삭제하거나 일괄 포맷하지 않는다.
-- 비밀값, 실제 환경값, access token, private payload를 읽거나 출력하거나 파일·로그·commit에 기록하지 않는다.
-- 공유 장기 맥락은 `../mate-docs/llms.md`에서 필요한 문서 하나를 선택한다.
-- 장기 문서 갱신 여부는 inspect만 최종 판정한다. `../mate-docs/llms.md`와 `../mate-docs/docs/engineering/documentation.md`의 Wiki Update Check를 적용하며 기본값은 `NOT_REQUIRED`다.
-- PR은 child에 `Fixes MAT-child`, parent에 `Refs MAT-parent`를 사용한다.
-- 사용자 승인 전에는 commit, push, PR 생성과 외부 상태 변경을 수행하지 않는다.
-- 구현 완료 보고 전 승인 계약과 실제 DAG graph·최종 diff를 `PASS`, `FAIL`, `N/A + 근거`로 대조하며, 미해결 `FAIL`이 있으면 test workflow로 인계하지 않는다.
+- 외부 API 재처리, rate limit, pagination, timeout, secret, 조용한 실패를 위험 점검에 넣는다.
+- 신규·의미 변경 production 함수는 `.agents/rules/07_code_comments.md`대로 한국어 docstring 또는 이유 주석을 검토한다.
+- 현재 작업 밖의 사용자 변경을 되돌리거나 삭제하거나 일괄 포맷하지 않는다.
+- 비밀값, 실제 환경값, access token, private payload를 읽거나 출력하거나 기록하지 않는다.
+- 장기 문서 갱신이 필요하면 `../mate-docs/llms.md`에서 관련 문서를 찾아 `mate-docs` 저장소의 별도 PR로 갱신한다. 기본은 갱신하지 않음이다.
+- branch와 PR 제목에는 Plane key(`MATEP-n`) 또는 task key를 넣는다. PR 본문에는 Plane 이슈 링크를 넣는다.
+- 사용자에게 하는 설명은 결과와 전후 변화를 먼저, 실제 데이터 흐름과 근거를 그다음에 쓴다(`.agents/docs/user-explanation.md`).
+- Airflow 학습 요청은 개념, component 위치, runtime 동작, Mate 적용, 확인 질문 순서로 설명한다.
 
-## Learning
+## 반복 실수는 검사로 막는다
 
-Airflow 학습 요청은 개념, component 위치, runtime 동작, Mate 적용, 확인 질문 순서로 설명한다. 개인 학습 폴더처럼 저장소 밖 경로에 의존하지 않는다.
+- 같은 지적(사용자·리뷰)이 두 번 나오면 `.agents/pstack/skills/correct/SKILL.md`대로 가장 높은 단계에서 막는다: 구조 → 타입 → 테스트(오류 메시지에 고치는 방법) → 문서. 새 검사는 실제 과거 실수에서 실패하는지 확인한다.
+- 이미 흔한 패턴은 지금 있는 위반을 얼려 두고 새로 늘어나는 것만 실패시킨다. 얼린 목록을 늘리거나 검사를 끄는 변경은 사용자 확인이 필요하다.
+
+| 규칙 | 강제 수단 |
+| --- | --- |
+| PR 크기 상한, branch·key 일치, 화면 증거 | `.agents/bin/workflow guard commit` |
+| 하네스 스크립트 문법·회귀 | `.agents/bin/harness-check` (CI) |
+| DAG import 가벼움, 멱등성, 코드 주석 | 없음(판단 필요) — AI 리뷰 |
