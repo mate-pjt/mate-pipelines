@@ -22,7 +22,8 @@ class BoundLeaseTests(unittest.TestCase):
         lease.update(later, 50)
         self.assertEqual(lease._hard, 1799)
         now[0] = 1799
-        with self.assertRaises(BoundExecutionStopped): lease.check(final=True)
+        with self.assertRaises(BoundExecutionStopped):
+            lease.check(final=True)
         long_context = replace(context, claim=replace(context.claim, processing_deadline_at="2026-09-03T00:00:01Z"))
         long_lease = BoundLease(context=long_context, progress=progress, request_started=0, task_started=0,
             fetch_progress=Mock(), renew=Mock(), clock=lambda: 0)
@@ -46,7 +47,8 @@ class BoundLeaseTests(unittest.TestCase):
             fetch_progress=fetch, renew=Mock(side_effect=RuntimeError("fixture")), clock=lambda: 0)
         lease.heartbeat_once()
         self.assertEqual(fetch.call_count, 3)
-        with self.assertRaises(BoundExecutionStopped): lease.check()
+        with self.assertRaises(BoundExecutionStopped):
+            lease.check()
 
     def test_independent_heartbeat_runs_while_main_http_is_blocked(self):
         context, progress, _ = bound_fixture()
@@ -83,12 +85,15 @@ class BoundLeaseTests(unittest.TestCase):
         fetch = Mock(side_effect=[RuntimeError("fixture"), progress, ended])
         lease = BoundLease(context=context, progress=progress, request_started=0, task_started=0,
             fetch_progress=fetch, renew=Mock(), clock=lambda: now[0])
-        with self.assertRaises(RuntimeError): lease.reconcile()
-        with self.assertRaises(BoundExecutionStopped): lease.check()
+        with self.assertRaises(RuntimeError):
+            lease.reconcile()
+        with self.assertRaises(BoundExecutionStopped):
+            lease.check()
         self.assertEqual(lease.reconcile(), progress)
         lease.check()
         now[0] = 150
-        with self.assertRaises(BoundExecutionStopped): lease.check(final=True)
+        with self.assertRaises(BoundExecutionStopped):
+            lease.check(final=True)
         self.assertEqual(lease.reconcile(), ended)
         self.assertEqual(fetch.call_count, 3)
 
@@ -99,5 +104,6 @@ class BoundLeaseTests(unittest.TestCase):
             fetch_progress=Mock(), renew=Mock(), clock=lambda: now[0])
         lease._lease = 1800
         now[0] = 1770
-        with self.assertRaises(BoundExecutionStopped): lease.check()
+        with self.assertRaises(BoundExecutionStopped):
+            lease.check()
         lease.check(final=True)

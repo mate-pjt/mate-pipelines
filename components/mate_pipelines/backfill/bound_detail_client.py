@@ -35,7 +35,10 @@ def _validate_result(data: object, context: BoundContext, operation: str, failur
     if failure:
         for name in ("skippedOperations", "abortedOperations"):
             values = data[name]
-            require(type(values) is list and all(type(value) is str and value in context.expected_operations for value in values))
+            require(
+                type(values) is list
+                and all(type(value) is str and value in context.expected_operations for value in values)
+            )
             require(len(values) == len(set(values)))
         require(not set(data["skippedOperations"]).intersection(data["abortedOperations"]))
     else:

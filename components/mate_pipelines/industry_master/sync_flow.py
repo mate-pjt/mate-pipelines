@@ -26,7 +26,9 @@ def build_sync_flow() -> None:
         """원천 수집 전에 같은 실행의 Backend 회차를 확보한다."""
         return sync_runtime.register_industry_sync_run(plan)
 
-    @task(task_id="collect_first_industry_master_page", show_return_value_in_logs=False, **build_nara_http_task_kwargs())
+    @task(
+        task_id="collect_first_industry_master_page", show_return_value_in_logs=False, **build_nara_http_task_kwargs()
+    )
     def collect_first_industry_master_page(collection_plan):
         """첫 원문을 보존용 XCom으로 전달하며 반환값 로그는 남기지 않는다."""
         return sync_runtime.collect_industry_master_page(collection_plan)
@@ -41,7 +43,11 @@ def build_sync_flow() -> None:
         """첫 페이지 접수 성공에 의존하여 고정 총수의 나머지 페이지를 계획한다."""
         return sync_runtime.build_remaining_page_plans(collection_plan, first_receipt)
 
-    @task(task_id="collect_remaining_industry_master_page", show_return_value_in_logs=False, **build_nara_http_task_kwargs())
+    @task(
+        task_id="collect_remaining_industry_master_page",
+        show_return_value_in_logs=False,
+        **build_nara_http_task_kwargs(),
+    )
     def collect_remaining_industry_master_page(collection_plan):
         """나머지 페이지도 각각 수집 원문을 유지해 post 재시도에서 재수집하지 않는다."""
         return sync_runtime.collect_industry_master_page(collection_plan)

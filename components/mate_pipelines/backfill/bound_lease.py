@@ -35,7 +35,9 @@ class BoundLease:
             self._hard = min(self._hard, hard)
             self._lease = expiry
             self._progress = data
-            self._known = data["currentValidity"] == "VALID" and data["isCurrentAttempt"] and data["targetStatus"] == "RUNNING"
+            self._known = (
+                data["currentValidity"] == "VALID" and data["isCurrentAttempt"] and data["targetStatus"] == "RUNNING"
+            )
 
     def check(self, *, final=False):
         """종료용30초 여유는 보존하되 만료 owner로 terminal도 쓰지 않는다."""

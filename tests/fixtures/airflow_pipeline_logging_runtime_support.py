@@ -228,7 +228,9 @@ def run_oracle(output):
         bag = DagBag(dag_folder=str(dag_path), include_examples=False)
         assert not bag.import_errors, bag.import_errors
         assert len(bag.dags) == 7, sorted(bag.dags)
-        scenarios = os.environ.get("MAT275_RUNTIME_SCENARIOS", "success,pending,blocked,permanent,lost,exhausted,malformed").split(",")
+        scenarios = os.environ.get(
+            "MAT275_RUNTIME_SCENARIOS", "success,pending,blocked,permanent,lost,exhausted,malformed"
+        ).split(",")
         with patch.object(ExecutorLoader, "get_default_executor", side_effect=select_executor):
             # 첫 run이 bundle/version을 등록한다. 이어 같은 DAG의 두 run을 겹쳐 실행한다.
             save(run_one(scenarios[0]))

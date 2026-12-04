@@ -84,7 +84,9 @@ def execute_bound_result_stage(*, context, runtime, notices, lease, collect_with
                 context=context, runtime=runtime, lease=lease, collect_with_retry=collect_with_retry)
         _wait(context=context, runtime=runtime, lease=lease, summary_only=True)
         lease.check()
-        detail = bound_target_client.create_bound_target_snapshot(context=context, runtime=runtime, operation="BID_RESULT")
+        detail = bound_target_client.create_bound_target_snapshot(
+            context=context, runtime=runtime, operation="BID_RESULT"
+        )
         targets = _targets(context=context, runtime=runtime, lease=lease)
         # unresolved에 부분 접수 target이 남을 수 있다. 중복 marker에서는 저장 페이지를 새 응답과 합치지 않는다.
         require(not detail["duplicate"] or not targets)

@@ -29,7 +29,9 @@ class BoundResultStageTests(unittest.TestCase):
         self.detail = self.patch("bound_target_client.create_bound_target_snapshot", return_value={"duplicate": False})
         self.targets = self.patch("bound_target_client.fetch_bound_result_targets",
             return_value={"targets": [], "hasNext": False, "nextAfterTargetId": None})
-        self.complete = self.patch("bound_detail_client.complete_bound_operation", return_value={"operationStatus": "COMPLETED"})
+        self.complete = self.patch(
+            "bound_detail_client.complete_bound_operation", return_value={"operationStatus": "COMPLETED"}
+        )
         self.fail = self.patch("bound_detail_client.fail_bound_operation", return_value={"operationStatus": "FAILED"})
         self.report = self.patch("bound_target_client.report_bound_target_failure")
 

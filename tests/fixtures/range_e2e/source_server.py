@@ -89,7 +89,9 @@ def source_query(path, allowed_keys=()):
             if any(not re.fullmatch(r"[0-9]{1,10}", values[name]) for name in ("bidClsfcNo", "rbidNo")):
                 raise ValueError("Source execution rejected")
         else:
-            query = "4" if route in {"/results/getOpengResultListInfoCnstwk", "/results/getScsbidListSttusCnstwk"} else "2"
+            query = (
+                "4" if route in {"/results/getOpengResultListInfoCnstwk", "/results/getScsbidListSttusCnstwk"} else "2"
+            )
             if values["inqryDiv"] != query:
                 raise ValueError("Source query kind rejected")
     return values
@@ -183,7 +185,10 @@ class FixtureHandler(BaseHTTPRequestHandler):
             status, body = (200 if configured else 503), {"ok": configured, "mode": "bounded-real-source"}
         elif self.path == "/calls":
             with CALL_LOCK:
-                status, body = 200, {"pages": list(CALLS), "calls": list(OPERATIONS), "attempts": len(CALLS), "limit": MAX_ATTEMPTS}
+                status, body = (
+                    200,
+                    {"pages": list(CALLS), "calls": list(OPERATIONS), "attempts": len(CALLS), "limit": MAX_ATTEMPTS},
+                )
         else:
             try:
                 allowed_keys = read_allowed_keys(os.environ.get("MATE_E2E_ALLOWED_NOTICE_KEYS", ""))

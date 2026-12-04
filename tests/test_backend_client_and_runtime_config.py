@@ -70,7 +70,9 @@ class BoundedBackendResponseTests(unittest.TestCase):
             request = Mock(return_value=response)
             args = dict(timeout_seconds=7, max_response_bytes=10, expected_success_status=200)
             if status == 200:
-                self.assertEqual(_request_backend_json(request, "https://fixture.invalid", BackendCollectionRunError, **args), {})
+                self.assertEqual(
+                    _request_backend_json(request, "https://fixture.invalid", BackendCollectionRunError, **args), {}
+                )
             else:
                 with self.assertRaises(BackendCollectionRunError) as error:
                     _request_backend_json(request, "https://fixture.invalid", BackendCollectionRunError, **args)

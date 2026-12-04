@@ -75,12 +75,16 @@ def execute_bound_base_stage(*, context, runtime, notices, lease, collect_with_r
         lease.check()
         base = create_bound_initial_targets(runtime.backend_base_url, context=context, phase="BASE_AMOUNT",
             notices=notices, auth_token=runtime.auth_token)
-        _collect_phase(marker=base, context=context, runtime=runtime, lease=lease, collect_with_retry=collect_with_retry)
+        _collect_phase(
+            marker=base, context=context, runtime=runtime, lease=lease, collect_with_retry=collect_with_retry
+        )
         _wait(context=context, runtime=runtime, lease=lease)
         lease.check()
         a_value = create_bound_initial_targets(runtime.backend_base_url, context=context, phase="A_VALUE",
             notices=notices, auth_token=runtime.auth_token)
-        _collect_phase(marker=a_value, context=context, runtime=runtime, lease=lease, collect_with_retry=collect_with_retry)
+        _collect_phase(
+            marker=a_value, context=context, runtime=runtime, lease=lease, collect_with_retry=collect_with_retry
+        )
         _wait(context=context, runtime=runtime, lease=lease, final_markers=(base, a_value))
         lease.check()
         return bound_detail_client.complete_bound_operation(runtime.backend_base_url,

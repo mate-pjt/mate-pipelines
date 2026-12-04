@@ -417,10 +417,18 @@ class NaraBidNoticeEnrichmentDagTests(unittest.TestCase):
             observer = tasks[f"observe_{name}_operation"]
             self.assertEqual(observer.trigger_rule.value, "all_done")
             self.assertIn("notify_bid_notice_list_operation_failure", observer.upstream_task_ids)
-            self.assertNotIn("notify_bid_notice_list_operation_failure",
-                             tasks["create_purchase_item_target_snapshot" if name == "purchase_item" else f"choose_{name}_collection_path"].upstream_task_ids)
+            self.assertNotIn(
+                "notify_bid_notice_list_operation_failure",
+                tasks[
+                    "create_purchase_item_target_snapshot"
+                    if name == "purchase_item"
+                    else f"choose_{name}_collection_path"
+                ].upstream_task_ids,
+            )
         for name in ("bid_notice_list", "license_limit", "participation_region", "purchase_item"):
-            notification_id = "fail_purchase_item_operation" if name == "purchase_item" else f"notify_{name}_operation_failure"
+            notification_id = (
+                "fail_purchase_item_operation" if name == "purchase_item" else f"notify_{name}_operation_failure"
+            )
             notification = tasks[notification_id]
             self.assertEqual(notification.retries, 2)
             self.assertEqual(notification.retry_delay.total_seconds(), 60)
