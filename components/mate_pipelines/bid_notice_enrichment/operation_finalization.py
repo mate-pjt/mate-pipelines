@@ -1,9 +1,8 @@
 """통합 수집의 실제 task 상태를 판정하며 Backend 종료 요청과는 분리한다."""
 
-from dataclasses import dataclass
 import re
-from typing import Mapping
-
+from collections.abc import Mapping
+from dataclasses import dataclass
 
 OPERATIONS = frozenset({
     "BID_NOTICE_LIST", "LICENSE_LIMIT", "PARTICIPATION_REGION", "PURCHASE_ITEM"

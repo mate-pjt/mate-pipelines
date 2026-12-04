@@ -11,7 +11,6 @@ from mate_pipelines.nara.client import (
 )
 from mate_pipelines.nara.keys import SOURCE, build_request_key
 
-
 BID_NOTICE_LIST_OPERATION = CONSTRUCTION_BID_NOTICE_SOURCE.source_operation
 BID_NOTICE_LIST_ENDPOINT_PATH = "/internal/v1/nara/source-payloads"
 DEFAULT_BID_NOTICE_LIST_URL = CONSTRUCTION_BID_NOTICE_SOURCE.default_url

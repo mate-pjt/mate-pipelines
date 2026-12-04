@@ -10,9 +10,8 @@ from mate_pipelines.backend.client import (
     _unwrap_backend_response,
     complete_collection_operation,
 )
-from mate_pipelines.remote_errors import RemoteErrorType
 from mate_pipelines.backend.range_ownership import range_owner_body
-
+from mate_pipelines.remote_errors import RemoteErrorType
 
 BASE_AMOUNT_TARGET_TYPES = {"BASE_AMOUNT", "A_VALUE"}
 BASE_AMOUNT_BUSINESS_TYPES = {"CONSTRUCTION", "GOODS", "SERVICE"}

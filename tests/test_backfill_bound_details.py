@@ -1,19 +1,25 @@
 import copy
-from dataclasses import replace
 import unittest
+from dataclasses import replace
 from unittest.mock import patch
 
 from mate_pipelines.backend.client import BackendCollectionRunError
 from mate_pipelines.backfill.bound_contract import profile_operations
-from mate_pipelines.backfill.bound_detail_client import complete_bound_operation, fail_bound_operation, fetch_bound_operation_readiness
+from mate_pipelines.backfill.bound_detail_client import (
+    complete_bound_operation,
+    fail_bound_operation,
+    fetch_bound_operation_readiness,
+)
 from mate_pipelines.nara.bid_notice_sources import BID_NOTICE_SOURCE_CONFIGS
+
 from tests import test_backfill_bound_client as fixtures
 
 
 class BoundDetailClientTests(unittest.TestCase):
     def test_empty_initial_summary_is_bound_base_only_not_legacy_or_null(self):
-        from tests.test_backfill_bound_terminal import ready_fixture
         from mate_pipelines.backend.client import _validate_collection_operation_readiness
+
+        from tests.test_backfill_bound_terminal import ready_fixture
         ready, _ = ready_fixture(self.context, self.fixture.progress)
         ready.update(operation="BASE_AMOUNT", coverage=None, targetSummary={"selectedTargetCount": 0,
             "sourcePayloadReceivedTargetCount": 0, "externalCallFailedTargetCount": 0, "missingTargetCount": 0})

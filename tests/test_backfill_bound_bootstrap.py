@@ -1,11 +1,12 @@
 import copy
-from dataclasses import replace
 import unittest
+from dataclasses import replace
+
+from mate_pipelines.backend.client import BackendCollectionRunError
+from mate_pipelines.backfill.bound_bootstrap import bootstrap_context, bound_identity
+from mate_pipelines.backfill.bound_contract import profile_operations, validate_progress_response
 
 from tests import test_backfill_bound_client as fixtures
-from mate_pipelines.backfill.bound_bootstrap import bound_identity, bootstrap_context
-from mate_pipelines.backfill.bound_contract import profile_operations, validate_progress_response
-from mate_pipelines.backend.client import BackendCollectionRunError
 
 
 def bound_fixture():

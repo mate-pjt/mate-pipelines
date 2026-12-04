@@ -1,7 +1,8 @@
 """승인된 한 window만 유한하게 처리하며 완료 판정은 Backend 증거에 맡긴다."""
 
+from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Callable, TYPE_CHECKING
+from typing import TYPE_CHECKING
 
 from mate_pipelines.backfill.planning import BackfillGroup, BackfillPlan, BackfillWindow
 

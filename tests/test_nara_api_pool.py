@@ -1,9 +1,8 @@
 import os
-from pathlib import Path
 import unittest
+from pathlib import Path
 
 from airflow.dag_processing.dagbag import DagBag
-
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 DAG_FOLDER = Path(os.environ.get("MATE_PIPELINES_DAG_FOLDER", PROJECT_ROOT / "dags"))

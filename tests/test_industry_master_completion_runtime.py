@@ -1,12 +1,12 @@
 """합성 HTTP와 실제 DAG.test runner/API/metadata DB로 업종 final leaf를 검산한다."""
 import copy
-from contextlib import nullcontext
 import json
 import logging
 import os
+import unittest
+from contextlib import nullcontext
 from pathlib import Path
 from types import SimpleNamespace
-import unittest
 from unittest.mock import patch
 from uuid import uuid4
 
@@ -17,13 +17,13 @@ from airflow.dag_processing.dagbag import DagBag
 from airflow.models.taskinstance import TaskInstance
 from airflow.models.xcom import XComModel
 from airflow.sdk.exceptions import AirflowFailException
-from sqlalchemy import select
-
 from mate_pipelines.backend import industry_master_client as backend
 from mate_pipelines.industry_master import sync_runtime as runtime
-from tests.test_backend_industry_master_client import MAT267_WIRE_JSON, state, applied, partially_applied, response
-from tests.test_industry_master_sync_runtime import CONTEXT, ENV, payload, ingest_result
-from tests.test_nara_industry_master_dag import FIRST, POST_FIRST, PLANS, REST, POST_REST, JOIN, READY, COMPLETE
+from sqlalchemy import select
+
+from tests.test_backend_industry_master_client import MAT267_WIRE_JSON, applied, partially_applied, response, state
+from tests.test_industry_master_sync_runtime import CONTEXT, ENV, ingest_result, payload
+from tests.test_nara_industry_master_dag import COMPLETE, JOIN, POST_FIRST, POST_REST, READY, REST
 
 RECEIPT = {"syncRunId": 12, "pageNo": 1, "totalCount": 3, "numOfRows": 2, "expectedPageCount": 2}
 

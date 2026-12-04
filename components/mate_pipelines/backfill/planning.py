@@ -1,14 +1,13 @@
 """시계·환경·외부 호출 없이 백필 범위와 재시도 식별자를 계획한다."""
 
+import json
+import re
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta, timezone
 from hashlib import sha256
-import json
-import re
-from typing import Sequence
 
 from mate_pipelines.nara.bid_notice_sources import BID_NOTICE_SOURCE_CONFIGS
-
 
 KST = timezone(timedelta(hours=9))
 QUERY_TYPES = ("REGISTERED_AT", "CHANGED_AT")

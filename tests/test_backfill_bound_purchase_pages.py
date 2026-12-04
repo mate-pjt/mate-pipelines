@@ -1,12 +1,12 @@
-from dataclasses import replace
 import unittest
+from dataclasses import replace
 from unittest.mock import Mock, patch
 
-from mate_pipelines.backfill.bound_purchase_pages import collect_bound_purchase_pages, BoundPurchaseSourceFailure
+from mate_pipelines.backfill.bound_purchase_pages import BoundPurchaseSourceFailure, collect_bound_purchase_pages
 from mate_pipelines.backfill.page_runtime import BackfillRuntime
 from mate_pipelines.nara.client import NaraApiError
-from tests import test_backfill_bound_initial_base_page as fixtures
 
+from tests import test_backfill_bound_initial_base_page as fixtures
 
 MODULE = "mate_pipelines.backfill.bound_purchase_pages."
 

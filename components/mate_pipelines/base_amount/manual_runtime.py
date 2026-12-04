@@ -1,4 +1,5 @@
 from airflow.sdk.exceptions import AirflowFailException
+
 from mate_pipelines.backend.base_amount_client import (
     claim_base_amount_manual_request,
     complete_base_amount_collection_operation,
@@ -42,7 +43,6 @@ from mate_pipelines.task_execution import (
     execute_remote_call,
     execute_remote_call_with_final_failure_outcome,
 )
-
 
 DEFAULT_PAGE_NO = 1
 DEFAULT_TIMEOUT_SECONDS = 10

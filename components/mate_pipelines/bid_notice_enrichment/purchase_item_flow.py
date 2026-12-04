@@ -4,18 +4,22 @@ from typing import Any
 
 from airflow.sdk import PokeReturnValue, get_current_context, task, task_group
 from airflow.sdk.exceptions import AirflowFailException
-from mate_pipelines.bid_notice_enrichment.collection_run_flow import (
-    FAILURE_NOTIFICATION_TASK_KWARGS, notify_operation_failure,
-)
-from mate_pipelines.bid_notice_enrichment.operation_finalization import (
-    CollectionBranch, MappedTask, OperationTasks,
-)
+
 from mate_pipelines.backend.purchase_item_client import (
     MAX_AUTOMATIC_UNRESOLVED_TARGETS,
     complete_purchase_item_operation,
     create_purchase_item_target_snapshot,
     fetch_purchase_item_readiness,
     fetch_unresolved_purchase_item_targets,
+)
+from mate_pipelines.bid_notice_enrichment.collection_run_flow import (
+    FAILURE_NOTIFICATION_TASK_KWARGS,
+    notify_operation_failure,
+)
+from mate_pipelines.bid_notice_enrichment.operation_finalization import (
+    CollectionBranch,
+    MappedTask,
+    OperationTasks,
 )
 from mate_pipelines.bid_notice_enrichment.page_lifecycle import wire_paginated_pages
 from mate_pipelines.bid_notice_enrichment.source_payload_runtime import (
@@ -36,6 +40,8 @@ from mate_pipelines.pipeline_logging import (
 )
 from mate_pipelines.purchase_item_automatic import (
     sync_purchase_item_window_page as run_purchase_item_window_page,
+)
+from mate_pipelines.purchase_item_automatic import (
     sync_unresolved_purchase_item_target as run_unresolved_purchase_item_target,
 )
 from mate_pipelines.runtime_config import (
@@ -45,7 +51,6 @@ from mate_pipelines.runtime_config import (
     join_url,
 )
 from mate_pipelines.task_execution import execute_remote_call
-
 
 DEFAULT_PAGE_NO = 1
 DEFAULT_TIMEOUT_SECONDS = 10

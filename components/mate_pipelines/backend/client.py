@@ -8,7 +8,6 @@ from mate_pipelines.remote_errors import (
     classify_http_status,
 )
 
-
 ACCEPTED_STATUSES = {
     "RECEIVED",
     "PROCESSED",

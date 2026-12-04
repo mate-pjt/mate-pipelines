@@ -1,7 +1,7 @@
 """백필 페이지 원문은 기존 원천·Backend 전송 경계에서만 다룬다."""
 
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
-from typing import Callable, Mapping
 
 from mate_pipelines.backend.client import post_source_payload_to_backend
 from mate_pipelines.backfill.planning import BackfillGroup, BackfillPlan, BackfillWindow

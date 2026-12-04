@@ -17,7 +17,6 @@ from mate_pipelines.nara.bid_result_sources import (
     validate_bid_result_service_base_url,
 )
 
-
 BASE_URL = "https://apis.data.go.kr/1230000/as/ScsbidInfoService"
 
 

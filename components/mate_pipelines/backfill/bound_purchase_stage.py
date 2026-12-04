@@ -4,8 +4,8 @@ from mate_pipelines.backend.client import TERMINAL_OPERATION_STATUSES
 from mate_pipelines.backfill import bound_detail_client, bound_target_client
 from mate_pipelines.backfill.bound_contract import require
 from mate_pipelines.backfill.bound_lease import BoundExecutionStopped
-from mate_pipelines.backfill.bound_purchase_pages import collect_bound_purchase_pages, BoundPurchaseSourceFailure
-from mate_pipelines.backfill.bound_restriction_stage import _state, _failure
+from mate_pipelines.backfill.bound_purchase_pages import BoundPurchaseSourceFailure, collect_bound_purchase_pages
+from mate_pipelines.backfill.bound_restriction_stage import _failure, _state
 
 
 def execute_bound_purchase_stage(*, context, runtime, notices, lease, collect_with_retry):

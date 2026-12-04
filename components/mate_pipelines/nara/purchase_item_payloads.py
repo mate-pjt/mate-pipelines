@@ -13,7 +13,6 @@ from mate_pipelines.nara.client import (
 )
 from mate_pipelines.nara.keys import SOURCE, build_request_key
 
-
 PURCHASE_ITEM_COLLECTION_OPERATION = "PURCHASE_ITEM"
 PURCHASE_ITEM_SOURCE_PAYLOAD_ENDPOINT_PATH = (
     "/internal/v1/nara/bid-notice-purchase-items/source-payloads"

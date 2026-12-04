@@ -1,9 +1,9 @@
 import os
-from pathlib import Path
 import subprocess
 import sys
 import textwrap
 import unittest
+from pathlib import Path
 from unittest.mock import Mock, patch
 
 import pendulum
@@ -21,7 +21,6 @@ from mate_pipelines.base_amount import (
 )
 from mate_pipelines.remote_errors import RemoteErrorType
 from mate_pipelines.task_execution import FinalRemoteCallFailure
-
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 DAG_FOLDER = Path(os.environ.get("MATE_PIPELINES_DAG_FOLDER", PROJECT_ROOT / "dags"))

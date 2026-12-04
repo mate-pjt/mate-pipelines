@@ -2,6 +2,7 @@ from datetime import timedelta
 
 from airflow.sdk import PokeReturnValue, get_current_context, task
 from airflow.utils.state import TaskInstanceState
+
 from mate_pipelines.nara.airflow_config import build_nara_http_task_kwargs
 from mate_pipelines.purchase_item.manual_runtime import (
     assert_manual_terminal_status,
@@ -12,7 +13,6 @@ from mate_pipelines.purchase_item.manual_runtime import (
     is_purchase_item_ready,
     resolve_manual_request_conf,
 )
-
 
 READINESS_POKE_INTERVAL_SECONDS = 60
 READINESS_TIMEOUT_SECONDS = 30 * 60

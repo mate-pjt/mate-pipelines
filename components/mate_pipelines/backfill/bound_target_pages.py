@@ -2,18 +2,17 @@
 
 from collections.abc import Callable
 
+from mate_pipelines.backend.bid_result_client import ingest_bid_result_source_payload
 from mate_pipelines.backend.client import post_source_payload_to_backend
 from mate_pipelines.backend.purchase_item_client import post_purchase_item_source_payload
-from mate_pipelines.backend.bid_result_client import ingest_bid_result_source_payload
 from mate_pipelines.backfill.bound_contract import BoundContext, require
 from mate_pipelines.backfill.bound_detail_client import stage_identity
 from mate_pipelines.backfill.page_runtime import BackfillRuntime
 from mate_pipelines.bid_notice_enrichment.page_lifecycle import sync_paginated_page
+from mate_pipelines.nara.base_amount_payloads import BASE_AMOUNT_SOURCE_PAYLOAD_ENDPOINT_PATH
 from mate_pipelines.nara.license_limit_payloads import LICENSE_LIMIT_ENDPOINT_PATH
 from mate_pipelines.nara.participation_region_payloads import PARTICIPATION_REGION_ENDPOINT_PATH
-from mate_pipelines.nara.base_amount_payloads import BASE_AMOUNT_SOURCE_PAYLOAD_ENDPOINT_PATH
 from mate_pipelines.nara.purchase_item_payloads import PURCHASE_ITEM_SOURCE_PAYLOAD_ENDPOINT_PATH
-
 
 ENDPOINTS = {
     "LICENSE_LIMIT": LICENSE_LIMIT_ENDPOINT_PATH,

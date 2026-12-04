@@ -1,9 +1,13 @@
-from dataclasses import replace
 import unittest
+from dataclasses import replace
 from unittest.mock import Mock, patch
 
 from mate_pipelines.backend.client import BackendCollectionRunError
-from mate_pipelines.backfill.bound_restriction_execution import collect_bound_restrictions, RegionChangedScopeUnsupported
+from mate_pipelines.backfill.bound_restriction_execution import (
+    RegionChangedScopeUnsupported,
+    collect_bound_restrictions,
+)
+
 from tests import test_backfill_bound_detail_pages as fixtures
 
 

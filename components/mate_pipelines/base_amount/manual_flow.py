@@ -1,5 +1,6 @@
 from airflow.sdk import PokeReturnValue, get_current_context, task, task_group
 from airflow.sdk.exceptions import AirflowFailException
+
 from mate_pipelines.base_amount.manual_runtime import (
     NARA_FAILURE_REPORTED,
     NOT_CLAIMED,
@@ -13,7 +14,6 @@ from mate_pipelines.base_amount.manual_runtime import (
     resolve_manual_request_ids_runtime,
 )
 from mate_pipelines.nara.airflow_config import build_nara_http_task_kwargs
-
 
 MANUAL_PRIORITY_WEIGHT = 100
 READINESS_POKE_INTERVAL_SECONDS = 60

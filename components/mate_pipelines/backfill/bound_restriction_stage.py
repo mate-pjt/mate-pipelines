@@ -4,7 +4,10 @@ from mate_pipelines.backend.client import TERMINAL_OPERATION_STATUSES
 from mate_pipelines.backfill import bound_detail_client
 from mate_pipelines.backfill.bound_contract import require
 from mate_pipelines.backfill.bound_lease import BoundExecutionStopped
-from mate_pipelines.backfill.bound_restriction_execution import collect_bound_restrictions, RegionChangedScopeUnsupported
+from mate_pipelines.backfill.bound_restriction_execution import (
+    RegionChangedScopeUnsupported,
+    collect_bound_restrictions,
+)
 
 
 def _state(progress, operation):

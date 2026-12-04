@@ -8,13 +8,21 @@ from airflow.sdk.exceptions import AirflowFailException
 
 from mate_pipelines.backend import industry_master_client as backend
 from mate_pipelines.nara.industry_payloads import (
-    DEFAULT_INDUSTRY_MASTER_NUM_OF_ROWS, DEFAULT_INDUSTRY_MASTER_URL,
-    INDUSTRY_MASTER_ENDPOINT_PATH, INDUSTRY_MASTER_OPERATION,
-    IndustryMasterPayloadError, collect_industry_master_source_payload,
+    DEFAULT_INDUSTRY_MASTER_NUM_OF_ROWS,
+    DEFAULT_INDUSTRY_MASTER_URL,
+    INDUSTRY_MASTER_ENDPOINT_PATH,
+    INDUSTRY_MASTER_OPERATION,
+    IndustryMasterPayloadError,
+    collect_industry_master_source_payload,
     validate_full_industry_page,
 )
 from mate_pipelines.nara.keys import build_industry_producer_run_key, build_industry_sync_page_key
-from mate_pipelines.pipeline_logging import PipelineEventCode, PipelineLogContext, get_pipeline_logger, log_pipeline_event
+from mate_pipelines.pipeline_logging import (
+    PipelineEventCode,
+    PipelineLogContext,
+    get_pipeline_logger,
+    log_pipeline_event,
+)
 from mate_pipelines.runtime_config import get_env, get_optional_env, get_required_env, join_url
 from mate_pipelines.task_execution import execute_remote_call
 

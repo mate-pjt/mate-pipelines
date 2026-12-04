@@ -16,7 +16,6 @@ from mate_pipelines.nara.client import (
 )
 from mate_pipelines.nara.keys import SOURCE, build_request_key
 
-
 PARTICIPATION_REGION_OPERATION = "getBidPblancListInfoPrtcptPsblRgn"
 PARTICIPATION_REGION_ENDPOINT_PATH = (
     "/internal/v1/nara/bid-notice-participation-regions/source-payloads"

@@ -4,6 +4,7 @@ from unittest.mock import patch
 
 from mate_pipelines.backend.client import BackendCollectionRunError
 from mate_pipelines.backfill.bound_initial_target_client import create_bound_initial_targets
+
 from tests import test_backfill_bound_details as fixtures
 
 

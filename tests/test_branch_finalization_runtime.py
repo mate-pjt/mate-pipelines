@@ -7,15 +7,13 @@ mock/주입하지 않는다. 테스트 전용 DAG만 실행하고 그 Run만 cle
 
 import json
 import os
-from pathlib import Path
 import time
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 from uuid import uuid4
 
 import pendulum
-from sqlalchemy import select
-
 from airflow import settings
 from airflow.dag_processing.dagbag import DagBag
 from airflow.models.dagrun import DagRun
@@ -23,6 +21,7 @@ from airflow.models.taskinstance import TaskInstance, clear_task_instances
 from airflow.models.xcom import XComModel
 from airflow.sdk.definitions.dag import _run_task
 from airflow.serialization.serialized_objects import DagSerialization
+from sqlalchemy import select
 
 
 class BranchFinalizationRuntimeTests(unittest.TestCase):

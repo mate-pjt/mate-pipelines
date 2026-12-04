@@ -4,8 +4,13 @@ import requests
 
 from mate_pipelines.backend.client import BackendCollectionRunError, _build_json_headers, _request_backend_json
 from mate_pipelines.backfill.bound_contract import (
-    BoundContext, long_string, require, validate_context, validate_claim_response,
-    validate_progress_response, validate_renewal_response,
+    BoundContext,
+    long_string,
+    require,
+    validate_claim_response,
+    validate_context,
+    validate_progress_response,
+    validate_renewal_response,
 )
 from mate_pipelines.backfill.renewal_key import build_renewal_key
 
@@ -67,7 +72,7 @@ def fetch_attempt_progress(base_url: str, *, context: BoundContext, timeout_seco
 def fetch_bootstrap_progress(base_url: str, *, identity: dict, dag_run_id: str,
                              timeout_seconds: int = 10, auth_token: str | None = None) -> tuple:
     """실제 실행의 세 ID로 최초 progress를 읽고 서버 frozen plan에서 문맥을 만든다."""
-    from mate_pipelines.backfill.bound_bootstrap import bound_identity, bootstrap_context
+    from mate_pipelines.backfill.bound_bootstrap import bootstrap_context, bound_identity
     require(bound_identity(identity, dag_run_id) == identity)
     require(type(base_url) is str and bool(base_url) and base_url == base_url.strip())
     endpoint = f"{base_url.rstrip('/')}/internal/v1/nara/range-collection/attempts/{identity['attemptId']}/progress"

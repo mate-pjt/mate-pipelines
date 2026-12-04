@@ -14,7 +14,6 @@ from mate_pipelines.nara.base_amount_payloads import (
     get_base_amount_total_count,
 )
 
-
 WINDOW = {
     "collectionMode": "INCREMENTAL",
     "inqryBgnDt": "202608050000",

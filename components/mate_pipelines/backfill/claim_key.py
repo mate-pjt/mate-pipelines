@@ -3,7 +3,6 @@
 import json
 from uuid import UUID, uuid5
 
-
 # uuid5(NAMESPACE_URL, "urn:mate:backfill:claim-key:v1")의 고정 결과다.
 # namespace 또는 아래 V1 인코딩을 바꾸면 기존 claim을 복원할 수 없다.
 CLAIM_NAMESPACE_V1 = UUID("773fc5e1-6615-5fb7-bc5d-c2778f5386dc")

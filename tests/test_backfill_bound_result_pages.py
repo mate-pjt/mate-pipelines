@@ -1,13 +1,18 @@
+import unittest
 from dataclasses import replace
 from types import SimpleNamespace
-import unittest
 from unittest.mock import Mock, patch
 
-from mate_pipelines.backfill.bound_result_pages import initial_summary_target, collect_bound_result_pages, BoundResultSourceFailure
+from mate_pipelines.backfill.bound_result_pages import (
+    BoundResultSourceFailure,
+    collect_bound_result_pages,
+    initial_summary_target,
+)
 from mate_pipelines.backfill.page_runtime import BackfillRuntime
 from mate_pipelines.nara.bid_notice_sources import BidNoticeBusinessType
 from mate_pipelines.nara.client import NaraApiError
 from mate_pipelines.remote_errors import RemoteErrorType
+
 from tests import test_backfill_bound_initial_targets as fixtures
 
 

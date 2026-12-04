@@ -3,8 +3,11 @@
 import requests
 
 from mate_pipelines.backend.client import (
-    BackendCollectionRunError, COLLECTION_RUN_STATUSES, TERMINAL_OPERATION_STATUSES,
-    _build_json_headers, _request_backend_json,
+    COLLECTION_RUN_STATUSES,
+    TERMINAL_OPERATION_STATUSES,
+    BackendCollectionRunError,
+    _build_json_headers,
+    _request_backend_json,
     _validate_collection_operation_readiness,
 )
 from mate_pipelines.backfill.bound_client import _data, _endpoint

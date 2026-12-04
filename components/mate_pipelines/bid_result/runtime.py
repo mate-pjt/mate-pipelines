@@ -1,6 +1,5 @@
 """Shared BID_RESULT collection runtime without Airflow graph definitions."""
 
-import logging
 from math import ceil
 
 import pendulum
@@ -50,7 +49,6 @@ from mate_pipelines.task_execution import (
     execute_remote_call,
     execute_remote_call_with_final_failure_outcome,
 )
-
 
 KST = "Asia/Seoul"
 UTC = "UTC"

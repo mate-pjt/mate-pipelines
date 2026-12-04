@@ -3,7 +3,6 @@ from pathlib import Path
 
 import yaml
 
-
 REPO_ROOT = Path(__file__).resolve().parents[1]
 BUSINESS_URL_SETTINGS = (
     "NARA_BID_NOTICE_CONSTRUCTION_LIST_URL",

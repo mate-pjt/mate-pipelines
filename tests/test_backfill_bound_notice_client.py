@@ -1,11 +1,12 @@
 import copy
-from dataclasses import replace
 import unittest
+from dataclasses import replace
 from unittest.mock import patch
 
 from mate_pipelines.backend.client import BackendCollectionRunError
 from mate_pipelines.backfill.bound_contract import profile_operations
 from mate_pipelines.backfill.bound_notice_client import fetch_bound_notice_page
+
 from tests import test_backfill_bound_client as fixtures
 
 

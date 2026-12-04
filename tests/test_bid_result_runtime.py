@@ -4,7 +4,6 @@ from unittest.mock import call, patch
 
 import pendulum
 from airflow.sdk.exceptions import AirflowFailException
-
 from mate_pipelines.bid_result import runtime
 from mate_pipelines.nara.bid_notice_sources import BidNoticeBusinessType
 from mate_pipelines.nara.bid_result_client import BidResultFetchedPage

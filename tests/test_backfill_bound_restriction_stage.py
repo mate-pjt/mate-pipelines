@@ -3,6 +3,7 @@ from unittest.mock import Mock, patch
 
 from mate_pipelines.backfill.bound_lease import BoundExecutionStopped
 from mate_pipelines.backfill.bound_restriction_stage import execute_bound_restriction_stage
+
 from tests import test_backfill_bound_detail_pages as fixtures
 
 

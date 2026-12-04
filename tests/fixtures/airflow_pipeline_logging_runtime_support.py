@@ -7,9 +7,8 @@ Execution API는 Airflow의 실제 routes/DB를 쓰되 InProcessExecutionAPI의
 
 import json
 import os
-from pathlib import Path
 import time
-
+from pathlib import Path
 
 PRIVATE_MARKERS = ("mat275-private-raw", "mat275-private-free-text",
                    "mat275-private-auth", "mat275-private-exception")
@@ -33,6 +32,7 @@ def _identity():
     """실제 task child의 process와 logging 설정을 보조 증거로 남긴다."""
     import logging
     import multiprocessing
+
     from airflow.configuration import conf
     from airflow.sdk import get_current_context
 
@@ -51,6 +51,7 @@ def _identity():
 def complete_scenario(scenario, sync_run_id):
     """requests.post만 교체하고 production client/완료/공통 오류 처리를 실행한다."""
     from unittest.mock import patch
+
     import requests
     from airflow.sdk import get_current_context
     from mate_pipelines.industry_master.sync_runtime import complete_industry_sync_run
@@ -114,9 +115,13 @@ def complete_scenario(scenario, sync_run_id):
 def emit_safe_fields():
     """실제 event 함수를 호출해 저장 단계의 escape·0·False·extra 제외를 검사한다."""
     import logging
+
     from airflow.sdk import get_current_context
     from mate_pipelines.pipeline_logging import (
-        PipelineEventCode, PipelineLogContext, get_pipeline_logger, log_pipeline_event,
+        PipelineEventCode,
+        PipelineLogContext,
+        get_pipeline_logger,
+        log_pipeline_event,
     )
 
     _identity()
@@ -137,10 +142,11 @@ def run_oracle(output):
     """실제 LocalExecutor와 localhost Execution API로 fixture DAG를 실행한다."""
     import multiprocessing
     import socket
-    import threading
     import sys
+    import threading
     from concurrent.futures import ThreadPoolExecutor
     from unittest.mock import patch
+
     import airflow
     import uvicorn
     from airflow import settings

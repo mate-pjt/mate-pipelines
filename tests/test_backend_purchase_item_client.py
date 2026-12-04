@@ -1,5 +1,5 @@
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import patch
 
 from mate_pipelines.backend.purchase_item_client import (
     BackendPurchaseItemError,
@@ -12,7 +12,6 @@ from mate_pipelines.backend.purchase_item_client import (
     post_purchase_item_source_payload,
     report_purchase_item_collection_failure,
 )
-
 
 TOKEN = "11111111-2222-3333-4444-555555555555"
 

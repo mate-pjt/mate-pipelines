@@ -1,19 +1,25 @@
 import copy
-from dataclasses import replace
-from datetime import datetime
 import json
 import unittest
+from dataclasses import replace
+from datetime import datetime
 from unittest.mock import Mock, patch
 
 from mate_pipelines.backend.client import BackendCollectionRunError
 from mate_pipelines.backfill.bound_client import claim_attempt, fetch_attempt_progress, renew_attempt_lease
 from mate_pipelines.backfill.bound_contract import (
-    BoundContext, ClaimExpectation, instant_ns, long_string, profile_operations, validate_claim_response,
-    validate_progress_response, validate_renewal_response,
+    BoundContext,
+    ClaimExpectation,
+    instant_ns,
+    long_string,
+    profile_operations,
+    validate_claim_response,
+    validate_progress_response,
+    validate_renewal_response,
 )
 from mate_pipelines.backfill.planning import KST, PlanningLimits, plan_date_range
-from mate_pipelines.backfill.window_execution import WindowExecutionLimits
 from mate_pipelines.backfill.renewal_key import build_renewal_key
+from mate_pipelines.backfill.window_execution import WindowExecutionLimits
 
 
 class BoundClientTests(unittest.TestCase):
@@ -91,9 +97,10 @@ class BoundClientTests(unittest.TestCase):
             self.assertEqual(request.call_args.kwargs["max_response_bytes"], 8388608)
 
     def test_terminal_and_readiness_use_existing_bounded_transport(self):
-        from mate_pipelines.backfill.bound_client import post_attempt_terminal, fetch_bound_readiness
+        from mate_pipelines.backfill.bound_client import fetch_bound_readiness, post_attempt_terminal
         from mate_pipelines.backfill.bound_terminal import build_report
-        from tests.test_backfill_bound_terminal import terminal_fixture, ready_fixture
+
+        from tests.test_backfill_bound_terminal import ready_fixture, terminal_fixture
         report = build_report(self.bound, succeeded=True)
         ready, _ = ready_fixture(self.bound, self.progress)
         for function, data, extra, suffix in (

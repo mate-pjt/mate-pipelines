@@ -5,7 +5,6 @@ from datetime import datetime
 from mate_pipelines.backend.client import BackendCollectionRunError
 from mate_pipelines.backfill.planning import BackfillPlan, BackfillWindow
 
-
 CHECKS = {"UNKNOWN", "PENDING", "COMPLETE", "INVALID"}
 
 

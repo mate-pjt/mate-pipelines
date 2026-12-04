@@ -2,7 +2,15 @@
 
 from datetime import datetime
 
-from mate_pipelines.backfill.bound_contract import BoundContext, ClaimExpectation, fields, long_string, read_profile, require, validate_progress_response
+from mate_pipelines.backfill.bound_contract import (
+    BoundContext,
+    ClaimExpectation,
+    fields,
+    long_string,
+    read_profile,
+    require,
+    validate_progress_response,
+)
 from mate_pipelines.backfill.planning import BackfillGroup, PlanningLimits, plan_range
 from mate_pipelines.backfill.window_execution import WindowExecutionLimits
 

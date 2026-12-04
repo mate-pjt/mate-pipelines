@@ -1,11 +1,15 @@
 import copy
 import unittest
 from dataclasses import FrozenInstanceError, replace
+from datetime import datetime
 
-from mate_pipelines.backfill.accepted_pages import NORMALIZATION_STATUSES, OPERATION_STATUSES, plan_missing_page_candidates
+from mate_pipelines.backfill.accepted_pages import (
+    NORMALIZATION_STATUSES,
+    OPERATION_STATUSES,
+    plan_missing_page_candidates,
+)
 from mate_pipelines.backfill.planning import KST, PlanningLimits, plan_date_range
 from mate_pipelines.backfill.window_execution import WindowExecutionLimits
-from datetime import datetime
 
 
 class AcceptedPagesTest(unittest.TestCase):

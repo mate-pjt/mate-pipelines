@@ -1,8 +1,6 @@
 import pendulum
-
 from airflow.sdk import DAG
 from mate_pipelines.bid_result.backfill_flow import build_bid_result_backfill_flow
-
 
 KST = "Asia/Seoul"
 

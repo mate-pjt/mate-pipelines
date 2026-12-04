@@ -1,7 +1,12 @@
 import unittest
 from unittest.mock import patch
 
-from mate_pipelines.backfill.bound_target_client import create_bound_target_snapshot, report_bound_target_failure, fetch_bound_result_readiness
+from mate_pipelines.backfill.bound_target_client import (
+    create_bound_target_snapshot,
+    fetch_bound_result_readiness,
+    report_bound_target_failure,
+)
+
 from tests import test_backfill_bound_initial_base_page as fixtures
 
 

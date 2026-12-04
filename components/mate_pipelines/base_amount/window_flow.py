@@ -1,9 +1,10 @@
 from airflow.sdk import PokeReturnValue, get_current_context, task, task_group
 from airflow.sdk.exceptions import AirflowFailException
 from airflow.utils.state import TaskInstanceState
+
 from mate_pipelines.base_amount.window_runtime import (
-    build_first_window_page_plan,
     build_business_window_collection_context,
+    build_first_window_page_plan,
     build_remaining_window_page_plans,
     build_window_collection_context,
     complete_window_operation,
@@ -14,7 +15,6 @@ from mate_pipelines.base_amount.window_runtime import (
 )
 from mate_pipelines.nara.airflow_config import build_nara_http_task_kwargs
 from mate_pipelines.nara.base_amount_payloads import BASE_AMOUNT_SOURCE_CONFIGS
-
 
 WINDOW_PRIORITY_WEIGHT = 50
 READINESS_POKE_INTERVAL_SECONDS = 60

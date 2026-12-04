@@ -2,7 +2,6 @@ from copy import deepcopy
 
 from airflow.config_templates.airflow_local_settings import DEFAULT_LOGGING_CONFIG
 
-
 # Airflow가 공유하는 기본 객체를 변경하지 않고 이 프로세스 전용 사본만 수정한다.
 LOGGING_CONFIG = deepcopy(DEFAULT_LOGGING_CONFIG)
 

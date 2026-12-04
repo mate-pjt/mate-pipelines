@@ -3,16 +3,16 @@
 from dataclasses import replace
 from time import monotonic
 
+from mate_pipelines.backend.client import BackendIngestionError
 from mate_pipelines.backfill import bound_client
 from mate_pipelines.backfill.accepted_pages import plan_missing_page_candidates
 from mate_pipelines.backfill.bound_bootstrap import bound_identity, claim_expectation
 from mate_pipelines.backfill.bound_contract import require
-from mate_pipelines.backfill.bound_lease import BoundLease, BoundExecutionStopped
+from mate_pipelines.backfill.bound_detail_execution import execute_bound_details
+from mate_pipelines.backfill.bound_lease import BoundExecutionStopped, BoundLease
 from mate_pipelines.backfill.bound_terminal import build_report, execution_result, progress_result, readiness_report
 from mate_pipelines.backfill.page_runtime import sync_window_page
-from mate_pipelines.backend.client import BackendIngestionError
 from mate_pipelines.nara.client import NaraApiError
-from mate_pipelines.backfill.bound_detail_execution import execute_bound_details
 from mate_pipelines.remote_errors import RemoteErrorType
 
 

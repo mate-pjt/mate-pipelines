@@ -2,7 +2,11 @@ import unittest
 from unittest.mock import Mock, patch
 
 from mate_pipelines.bid_notice_enrichment.operation_finalization import (
-    CollectionBranch, MappedTask, OperationTasks, classify_operation, observe_operation,
+    CollectionBranch,
+    MappedTask,
+    OperationTasks,
+    classify_operation,
+    observe_operation,
 )
 
 

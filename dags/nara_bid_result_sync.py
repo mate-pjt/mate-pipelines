@@ -1,8 +1,6 @@
 import pendulum
-
 from airflow.sdk import DAG
 from mate_pipelines.bid_result.recheck_flow import build_bid_result_recheck_flow
-
 
 KST = "Asia/Seoul"
 DEFAULT_LIMIT = 100

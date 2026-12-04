@@ -1,9 +1,9 @@
 """기존 대상 snapshot과 실패 client를 같은 범위 owner로 호출한다."""
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
-from mate_pipelines.backend import base_amount_client, purchase_item_client, bid_result_client
-from mate_pipelines.backfill.bound_contract import require, number
+from mate_pipelines.backend import base_amount_client, bid_result_client, purchase_item_client
+from mate_pipelines.backfill.bound_contract import number, require
 from mate_pipelines.backfill.bound_detail_client import stage_identity
 
 
@@ -61,7 +61,7 @@ def report_bound_target_failure(*, context, runtime, operation, target, failed_p
             collection_run_id=context.claim.run_id, bid_notice_id=target["bidNoticeId"], business_type=target["businessType"],
             target_type=target["sourceOperation"], next_check_at=None, error_code=code, error_message=message,
             timeout_seconds=10, auth_token=runtime.auth_token, range_ownership=owner)
-    failed_at = datetime.now(timezone.utc).isoformat()
+    failed_at = datetime.now(UTC).isoformat()
     if operation == "PURCHASE_ITEM":
         return purchase_item_client.report_purchase_item_collection_failure(runtime.backend_url(
             "/internal/v1/nara/bid-notice-purchase-items/collection-failures"),

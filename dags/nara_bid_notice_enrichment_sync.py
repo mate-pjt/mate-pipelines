@@ -1,10 +1,9 @@
 import pendulum
-
 from airflow.sdk import DAG
 from mate_pipelines.bid_notice_enrichment.bid_notice_flow import (
     BID_NOTICE_COLLECTION_OPERATION,
-    build_bid_notice_flow,
     bid_notice_operation_tasks,
+    build_bid_notice_flow,
 )
 from mate_pipelines.bid_notice_enrichment.collection_run_flow import (
     build_collection_run_flow,
@@ -25,7 +24,6 @@ from mate_pipelines.bid_notice_enrichment.purchase_item_flow import (
     build_purchase_item_flow,
     purchase_item_operation_tasks,
 )
-
 
 KST = "Asia/Seoul"
 DEFAULT_WINDOW_MINUTES = 30

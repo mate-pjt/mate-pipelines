@@ -10,14 +10,13 @@ from mate_pipelines.backend.client import (
     _request_backend_json,
     _unwrap_backend_response,
 )
+from mate_pipelines.backend.range_ownership import range_owner_body
 from mate_pipelines.nara.bid_notice_sources import BidNoticeBusinessType
 from mate_pipelines.nara.bid_result_sources import (
     BidResultRequestKind,
     get_bid_result_source_config_by_operation,
 )
 from mate_pipelines.remote_errors import RemoteErrorType
-from mate_pipelines.backend.range_ownership import range_owner_body
-
 
 BID_RESULT_OPERATION = "BID_RESULT"
 RECHECK_TARGET_LIMIT = 100

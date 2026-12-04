@@ -1,5 +1,5 @@
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import patch
 
 from mate_pipelines.nara.client import (
     InqryDiv,
@@ -18,7 +18,6 @@ from mate_pipelines.nara.purchase_item_payloads import (
     get_purchase_item_source_config,
     get_purchase_item_total_count,
 )
-
 
 TOKEN = "11111111-2222-3333-4444-555555555555"
 RAW = {"response": {"body": {"totalCount": 1, "items": {"item": [{}]}}}}

@@ -5,6 +5,7 @@ from unittest.mock import Mock, patch
 from mate_pipelines.backend.client import BackendCollectionRunError
 from mate_pipelines.backfill.bound_target_pages import post_bound_source_payload, sync_bound_target_page
 from mate_pipelines.backfill.page_runtime import BackfillRuntime
+
 from tests import test_backfill_bound_details as fixtures
 
 

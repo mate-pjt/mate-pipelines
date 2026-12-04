@@ -1,6 +1,6 @@
-from copy import deepcopy
-from datetime import datetime, timezone
 import unittest
+from copy import deepcopy
+from datetime import UTC, datetime
 from unittest.mock import Mock, patch
 
 from mate_pipelines.backend.client import BackendCollectionRunError, create_collection_run
@@ -18,7 +18,7 @@ from mate_pipelines.backfill.coverage_client import (
     create_coverage_run,
     fetch_coverage_readiness,
 )
-from mate_pipelines.backfill.planning import KST, PlanningLimits, SUPPORTED_GROUPS, plan_date_range
+from mate_pipelines.backfill.planning import KST, SUPPORTED_GROUPS, PlanningLimits, plan_date_range
 
 
 class BackfillCoverageTests(unittest.TestCase):
@@ -76,7 +76,7 @@ class BackfillCoverageTests(unittest.TestCase):
         })
         echo = deepcopy(self.created)
         echo["coveragePlan"]["expectedGroups"].reverse()
-        echo["coveragePlan"]["windowStart"] = self.window.start.astimezone(timezone.utc).isoformat()
+        echo["coveragePlan"]["windowStart"] = self.window.start.astimezone(UTC).isoformat()
         self.assertEqual(validate_coverage_run(echo, **self.context), echo)
 
     def test_create_plan_echo_mismatch_or_absence_rejected(self):

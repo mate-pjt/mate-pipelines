@@ -6,11 +6,11 @@ from unittest.mock import patch
 
 import pendulum
 from airflow.sdk.exceptions import AirflowFailException
-
 from mate_pipelines.backend import industry_master_client as backend
 from mate_pipelines.industry_master import sync_runtime as runtime
 from mate_pipelines.nara.industry_payloads import collect_industry_master_source_payload
 from mate_pipelines.nara.keys import build_industry_sync_page_key
+
 from tests.test_backend_industry_master_client import response
 
 ENV = {"MATE_BACKEND_BASE_URL": "http://backend.test", "MATE_BACKEND_INGESTION_TOKEN": "synthetic", "NARA_SERVICE_KEY": "synthetic"}

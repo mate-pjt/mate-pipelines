@@ -1,8 +1,8 @@
 import os
+import unittest
 from datetime import timedelta
 from pathlib import Path
 from types import SimpleNamespace
-import unittest
 from unittest.mock import patch
 
 import pendulum

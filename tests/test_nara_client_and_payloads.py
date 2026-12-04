@@ -2,7 +2,6 @@ import unittest
 from unittest.mock import Mock, patch
 
 import requests
-
 from mate_pipelines.nara.client import (
     InqryDiv,
     NaraApiError,
@@ -31,7 +30,6 @@ from mate_pipelines.nara.payloads import (
     get_bid_notice_total_count,
 )
 from mate_pipelines.remote_errors import RemoteErrorType
-
 
 QUERY_WINDOW = {
     "collectionMode": "BACKFILL",

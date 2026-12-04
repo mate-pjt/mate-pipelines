@@ -1,11 +1,14 @@
 from typing import Any
 
 from airflow.sdk import task, task_group
+
 from mate_pipelines.backend.client import get_total_notice_count
-from mate_pipelines.bid_notice_enrichment.page_lifecycle import wire_paginated_pages
 from mate_pipelines.bid_notice_enrichment.operation_finalization import (
-    CollectionBranch, MappedTask, OperationTasks,
+    CollectionBranch,
+    MappedTask,
+    OperationTasks,
 )
+from mate_pipelines.bid_notice_enrichment.page_lifecycle import wire_paginated_pages
 from mate_pipelines.bid_notice_enrichment.participation_region_runtime import (
     PARTICIPATION_REGION_COLLECTION_OPERATION,
     complete_participation_region_operation_runtime,
@@ -16,7 +19,6 @@ from mate_pipelines.nara.client import InqryDiv
 from mate_pipelines.nara.participation_region_collection import (
     build_remaining_participation_region_plans,
 )
-
 
 DEFAULT_PAGE_NO = 1
 

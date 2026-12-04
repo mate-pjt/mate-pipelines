@@ -1,7 +1,8 @@
 import logging
+from collections.abc import Callable
 from dataclasses import dataclass, fields
 from time import perf_counter
-from typing import Callable, TypeVar
+from typing import TypeVar
 
 from airflow.sdk import get_current_context
 from airflow.sdk.exceptions import AirflowFailException
@@ -12,7 +13,6 @@ from mate_pipelines.pipeline_logging import (
     log_pipeline_event,
 )
 from mate_pipelines.remote_errors import RemoteCallError, RemoteErrorType
-
 
 ResultT = TypeVar("ResultT")
 

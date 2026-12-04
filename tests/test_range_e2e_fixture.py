@@ -2,10 +2,10 @@
 
 import importlib.util
 import json
-from pathlib import Path
-from types import SimpleNamespace
 import unittest
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import Mock, patch
 from urllib.parse import urlencode
 

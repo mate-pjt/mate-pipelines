@@ -1,13 +1,13 @@
 """범위 task 실행 시에만 기존 원천 registry의 연결 설정을 읽는다."""
 
 from mate_pipelines.backfill.page_runtime import BackfillRuntime
-from mate_pipelines.runtime_config import get_env, get_required_env, get_optional_env
-from mate_pipelines.nara.bid_notice_sources import BID_NOTICE_SOURCE_CONFIGS
 from mate_pipelines.nara.base_amount_payloads import BASE_AMOUNT_SOURCE_CONFIGS, DEFAULT_BID_PRICE_CALCULATION_A_URL
+from mate_pipelines.nara.bid_notice_sources import BID_NOTICE_SOURCE_CONFIGS
+from mate_pipelines.nara.bid_result_sources import DEFAULT_BID_RESULT_SERVICE_BASE_URL
 from mate_pipelines.nara.license_limit_payloads import DEFAULT_LICENSE_LIMIT_URL
 from mate_pipelines.nara.participation_region_payloads import DEFAULT_PARTICIPATION_REGION_URL
 from mate_pipelines.nara.purchase_item_payloads import PURCHASE_ITEM_SOURCE_CONFIGS
-from mate_pipelines.nara.bid_result_sources import DEFAULT_BID_RESULT_SERVICE_BASE_URL
+from mate_pipelines.runtime_config import get_env, get_optional_env, get_required_env
 
 
 def load_bound_runtime():

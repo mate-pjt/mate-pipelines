@@ -2,11 +2,11 @@
 
 from mate_pipelines.backfill.bound_contract import number, require
 from mate_pipelines.backfill.bound_detail_client import stage_identity
+from mate_pipelines.backfill.bound_lease import BoundExecutionStopped
 from mate_pipelines.backfill.bound_target_pages import post_bound_source_payload
 from mate_pipelines.bid_result.runtime import _build_ingest_payload, bid_result_total_count
-from mate_pipelines.nara.bid_result_client import fetch_bid_result_notice_page, fetch_bid_result_execution_page
-from mate_pipelines.nara.bid_result_sources import get_bid_result_source_config_by_operation, MAX_BID_RESULT_NUM_OF_ROWS
-from mate_pipelines.backfill.bound_lease import BoundExecutionStopped
+from mate_pipelines.nara.bid_result_client import fetch_bid_result_execution_page, fetch_bid_result_notice_page
+from mate_pipelines.nara.bid_result_sources import MAX_BID_RESULT_NUM_OF_ROWS, get_bid_result_source_config_by_operation
 from mate_pipelines.nara.client import NaraApiError
 from mate_pipelines.remote_errors import RemoteErrorType
 

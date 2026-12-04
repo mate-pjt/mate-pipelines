@@ -36,7 +36,6 @@ from mate_pipelines.task_execution import (
     execute_remote_call_with_final_failure_outcome,
 )
 
-
 DEFAULT_TIMEOUT_SECONDS = 10
 KST = "Asia/Seoul"
 

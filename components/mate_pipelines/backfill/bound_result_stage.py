@@ -4,9 +4,13 @@ from mate_pipelines.backend.client import TERMINAL_OPERATION_STATUSES
 from mate_pipelines.backfill import bound_detail_client, bound_target_client
 from mate_pipelines.backfill.bound_contract import require
 from mate_pipelines.backfill.bound_initial_target_client import create_bound_initial_targets
-from mate_pipelines.backfill.bound_result_pages import initial_summary_target, collect_bound_result_pages, BoundResultSourceFailure
 from mate_pipelines.backfill.bound_lease import BoundExecutionStopped
-from mate_pipelines.backfill.bound_restriction_stage import _state, _failure
+from mate_pipelines.backfill.bound_restriction_stage import _failure, _state
+from mate_pipelines.backfill.bound_result_pages import (
+    BoundResultSourceFailure,
+    collect_bound_result_pages,
+    initial_summary_target,
+)
 
 
 def _collect(targets, *, context, runtime, lease, collect_with_retry):

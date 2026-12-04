@@ -1,20 +1,18 @@
 import unittest
-
 from unittest.mock import patch
 
 from mate_pipelines.nara.license_limit_payloads import (
     LICENSE_LIMIT_OPERATION,
     WINDOW_REQUEST_SCOPE,
     LicenseLimitPayloadError,
-    build_license_limit_window_request_metadata,
     build_license_limit_request_metadata,
+    build_license_limit_window_request_metadata,
     build_remaining_license_limit_page_plans,
     build_remaining_license_limit_window_page_plans,
     collect_license_limit_source_payload,
     collect_license_limit_window_source_payload,
     get_license_limit_total_count,
 )
-
 
 LICENSE_LIMIT_PAYLOAD = {
     "response": {

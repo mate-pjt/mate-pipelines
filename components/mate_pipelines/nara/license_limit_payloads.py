@@ -14,7 +14,6 @@ from mate_pipelines.nara.keys import (
     build_license_limit_window_request_key,
 )
 
-
 LICENSE_LIMIT_OPERATION = "getBidPblancListInfoLicenseLimit"
 LICENSE_LIMIT_ENDPOINT_PATH = (
     "/internal/v1/nara/bid-notice-license-limits/source-payloads/ingest"

@@ -1,11 +1,17 @@
 import copy
-from dataclasses import replace
 import unittest
+from dataclasses import replace
 
-from tests.test_backfill_bound_bootstrap import bound_fixture
-from mate_pipelines.backfill.bound_terminal import build_report, progress_result, readiness_report, validate_terminal_response
 from mate_pipelines.backend.client import BackendCollectionRunError
 from mate_pipelines.backfill.bound_contract import profile_operations
+from mate_pipelines.backfill.bound_terminal import (
+    build_report,
+    progress_result,
+    readiness_report,
+    validate_terminal_response,
+)
+
+from tests.test_backfill_bound_bootstrap import bound_fixture
 
 
 def ready_fixture(context, progress):

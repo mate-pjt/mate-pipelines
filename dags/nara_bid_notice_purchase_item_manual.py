@@ -1,8 +1,6 @@
 import pendulum
-
 from airflow.sdk import DAG
 from mate_pipelines.purchase_item.manual_flow import build_manual_flow
-
 
 KST = "Asia/Seoul"
 DEFAULT_ARGS = {

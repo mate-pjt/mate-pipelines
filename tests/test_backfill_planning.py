@@ -1,12 +1,12 @@
-from dataclasses import replace
-from datetime import datetime, timedelta, timezone
 import unittest
+from dataclasses import replace
+from datetime import UTC, datetime, timedelta
 
 from mate_pipelines.backfill.planning import (
-    BackfillGroup,
     KST,
-    PlanningLimits,
     SUPPORTED_GROUPS,
+    BackfillGroup,
+    PlanningLimits,
     plan_date_range,
     plan_range,
 )
@@ -60,8 +60,8 @@ class BackfillPlanningTests(unittest.TestCase):
     def test_same_instants_in_utc_have_identical_plans_and_keys(self):
         plan = self.plan()
         utc_plan = plan_range(
-            plan.windows[0].start.astimezone(timezone.utc),
-            plan.windows[-1].end_exclusive.astimezone(timezone.utc),
+            plan.windows[0].start.astimezone(UTC),
+            plan.windows[-1].end_exclusive.astimezone(UTC),
             **self.options,
         )
         self.assertEqual(plan, utc_plan)
@@ -147,7 +147,7 @@ class BackfillPlanningTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.plan(eligible_end_exclusive=end.replace(second=1))
         with self.assertRaises(ValueError):
-            plan_range(datetime(9999, 12, 31, 23, 59, tzinfo=timezone.utc), end, **self.options)
+            plan_range(datetime(9999, 12, 31, 23, 59, tzinfo=UTC), end, **self.options)
 
     def test_invalid_limits_and_page_sizes_are_rejected(self):
         for field in ("max_windows", "batch_size", "max_page_size", "max_pages_per_group"):

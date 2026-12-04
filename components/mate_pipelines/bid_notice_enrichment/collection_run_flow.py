@@ -1,15 +1,16 @@
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import timedelta
-from typing import Any, Sequence
+from typing import Any
 
 import pendulum
-
 from airflow.sdk import PokeReturnValue, get_current_context, task
 from airflow.sdk.exceptions import AirflowFailException
+
 from mate_pipelines.backend.client import (
     create_collection_run,
-    fetch_collection_operation_readiness,
     fail_collection_operation,
+    fetch_collection_operation_readiness,
 )
 from mate_pipelines.bid_notice_enrichment.operation_finalization import OperationTasks, observe_operation
 from mate_pipelines.nara.license_limit_payloads import (
@@ -34,7 +35,6 @@ from mate_pipelines.runtime_config import (
     join_url,
 )
 from mate_pipelines.task_execution import execute_remote_call
-
 
 KST = "Asia/Seoul"
 DEFAULT_BID_NOTICE_NUM_OF_ROWS = 999
