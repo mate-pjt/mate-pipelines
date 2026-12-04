@@ -250,7 +250,7 @@ class Mat125RuntimeConfigTests(unittest.TestCase):
             environment = self._hook_environment("spawn")
             environment[WORKER_RESULT_ENV] = str(Path(temp_dir) / "worker.json")
             environment[TASK_RESULT_ENV] = str(Path(temp_dir) / "task.json")
-            completed = subprocess.run(
+            completed = subprocess.run(  # noqa: S603 -- 현재 인터프리터로 고정 oracle만 실행한다.
                 [
                     sys.executable,
                     "-c",
