@@ -442,7 +442,7 @@ class BackfillWindowExecutionTests(unittest.TestCase):
         self.assertEqual(len(self.completed), 1)
 
     def test_orchestration_import_does_not_load_airflow_or_requests(self):
-        output = subprocess.check_output([
+        output = subprocess.check_output([  # noqa: S603 -- 현재 인터프리터로 고정 코드만 실행한다.
             sys.executable, "-c",
             "import sys; import mate_pipelines.backfill.window_execution; "
             "assert 'requests' not in sys.modules; assert 'airflow' not in sys.modules; print('lightweight')",

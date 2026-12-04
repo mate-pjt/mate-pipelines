@@ -41,6 +41,9 @@ jobs:
       - name: Install lightweight checks
         run: python -m pip install --require-hashes -r ops/requirements-ci.txt
 
+      - name: Ruff
+        run: python -m ruff check .
+
       - name: CI boundary contracts
         run: python -m unittest discover -s ops/tests -p 'test_*.py' -v
 
