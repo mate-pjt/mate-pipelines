@@ -1,6 +1,6 @@
 ---
 name: implementation-self-audit
-description: Use after an approved Pipeline implementation slice is complete and before handoff to test workflow. Verify the final DAG and Python production diff against the approved operational contract and report auditable PASS, FAIL, or N/A evidence without prescribing test scenarios.
+description: Use after an approved Pipeline implementation slice is complete and before the PR. Verify the final DAG and Python production diff against the approved operational contract and report auditable PASS, FAIL, or N/A evidence without prescribing test scenarios.
 ---
 
 # Pipeline Implementation Self-Audit
@@ -9,7 +9,7 @@ Run this after production implementation and focused validation. It checks imple
 
 ## Inputs
 
-- Linear child `done_when`, `non_goals`, `allowed_files`, `risk_checks`, and `validation_commands`
+- Plane issue `끝나면 이렇게 돼요` and the issue’s 범위·위험 점검·검증 명령
 - Approved issue-specific plan and slice strategy
 - Final diff stat, name-only list, DAG graph changes, and path-scoped production diff
 - Focused validation output and unresolved failure evidence
@@ -37,7 +37,7 @@ Report every row as `PASS`, `FAIL`, or `N/A` with concrete evidence. `N/A` requi
 
 1. Build the audit from the approved plan, actual DAG graph, and final diff rather than the implementation summary.
 2. A `FAIL` returns the slice to the coding loop. Fix it, rerun affected focused validation, and repeat the full audit.
-3. Do not report implementation complete or hand off to test workflow while any `FAIL` remains.
+3. Do not report implementation complete or open the PR while any `FAIL` remains.
 4. Do not prescribe test files, scenarios, or a test matrix. Record production behavior and evidence only.
 5. Stop for a contract decision when the approved flow is contradictory instead of selecting a convenient runtime interpretation.
 6. Include the changed production function list and documentation decision in the audit; a missing required comment is a `FAIL`.
