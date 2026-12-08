@@ -8,7 +8,6 @@
 - 규칙 파일: AGENTS.md "반복 실수" 표의 "DAG import 가벼움, 멱등성, 코드 주석 — 없음(판단 필요) — AI 리뷰" 행, "프로젝트 규칙",
   .agents/rules/01_airflow_dag.md, 02_task_idempotency.md, 03_backend_boundary.md, 04_config_secrets_logging.md, 05_testing.md, 07_code_comments.md.
 - main merge가 곧 운영 배포다(워크스페이스 규칙). 위험도는 base main이면 High(risk.yml prod_deploy_bases).
-- 자세한 표: agent-briefs/2026-12-01-jisung-api/plans/review-drafts/findings-mate-pipelines.md
 -->
 # mate-pipelines 리뷰 기준
 
