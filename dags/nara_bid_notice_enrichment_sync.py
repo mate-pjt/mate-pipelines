@@ -60,6 +60,8 @@ with DAG(
         "license_limit_num_of_rows": "",
         "participation_region_num_of_rows": "",
         "purchase_item_num_of_rows": "",
+        # BACKFILL 수동 실행에서만 true를 허용한다. 구매품목 작업 없이 Run을 만든다.
+        "skip_purchase_items": False,
     },
     tags=[
         "mate",

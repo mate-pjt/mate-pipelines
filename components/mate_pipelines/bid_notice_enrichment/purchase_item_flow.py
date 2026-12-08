@@ -141,6 +141,21 @@ def _purchase_item_readiness_log_context(
     return replace(context, status=status)
 
 
+@task.short_circuit(
+    task_id="check_purchase_item_operation_included",
+    ignore_downstream_trigger_rules=True,
+)
+def check_purchase_item_operation_included(
+    collection_context: dict[str, object],
+) -> bool:
+    """Run에서 구매품목을 뺀 BACKFILL이면 구매품목 수집과 그 종료 확인 task를 모두 건너뛴다.
+
+    Backend Run에 PURCHASE_ITEM 작업이 없으므로 수집·실패 통지·결과 확인 모두 할 일이 없다.
+    all_done 종료 task까지 건너뛰도록 하위 trigger rule을 무시한다.
+    """
+    return PURCHASE_ITEM_COLLECTION_OPERATION not in collection_context.get("excludedOperations", [])
+
+
 @task(task_id="create_purchase_item_target_snapshot")
 def create_purchase_item_snapshot(
     collection_context: dict[str, object],
@@ -512,6 +527,7 @@ def build_purchase_item_flow(
 ) -> None:
     """구매품목 수집과 기존 통지 분기를 만들고 공통 관찰/결과 연결은 DAG에 맡긴다."""
     snapshot = create_purchase_item_snapshot(collection_context)
+    check_purchase_item_operation_included(collection_context) >> snapshot
     bid_notice_complete_result >> snapshot
 
     window_joins = [

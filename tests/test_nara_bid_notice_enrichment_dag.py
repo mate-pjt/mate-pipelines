@@ -164,6 +164,7 @@ class NaraBidNoticeEnrichmentDagTests(unittest.TestCase):
         self.assertEqual(self.dag.params["collection_mode"], "INCREMENTAL")
         self.assertEqual(self.dag.params["participation_region_num_of_rows"], "")
         self.assertEqual(self.dag.params["purchase_item_num_of_rows"], "")
+        self.assertIs(self.dag.params["skip_purchase_items"], False)
         self.assertEqual(
             self.dag.tags,
             {
@@ -228,6 +229,7 @@ class NaraBidNoticeEnrichmentDagTests(unittest.TestCase):
             "join_participation_region_collection",
             "wait_for_participation_region_readiness",
             "complete_participation_region_operation",
+            "check_purchase_item_operation_included",
             "create_purchase_item_target_snapshot",
             "join_purchase_item_windows",
             "wait_for_purchase_item_window_processing",
@@ -438,6 +440,25 @@ class NaraBidNoticeEnrichmentDagTests(unittest.TestCase):
             self.assertEqual(assertion.trigger_rule.value, "all_done")
             self.assertEqual(assertion.retries, 0)
 
+    def test_purchase_item_exclusion_gate_skips_only_purchase_item_tasks(self):
+        from mate_pipelines.bid_notice_enrichment.purchase_item_flow import purchase_item_operation_tasks
+
+        gate = self.dag.task_dict["check_purchase_item_operation_included"]
+        self.assertTrue(gate.ignore_downstream_trigger_rules)
+        self.assertEqual(gate.upstream_task_ids, {"create_collection_run"})
+        self.assertEqual(gate.downstream_task_ids, {"create_purchase_item_target_snapshot"})
+        # 건너뛰는 범위는 구매품목 수집과 그 종료 확인뿐이며 다른 작업과 실패 통지는 그대로 돈다.
+        self.assertEqual(
+            set(gate.get_flat_relative_ids(upstream=False)),
+            set(purchase_item_operation_tasks().task_ids) | {
+                "observe_purchase_item_operation",
+                "choose_purchase_item_finalization_path",
+                "skip_purchase_item_failure",
+                "fail_purchase_item_operation",
+                "assert_purchase_item_operation_result",
+            },
+        )
+
     def test_readiness_sensors_use_the_same_callable_with_distinct_operations(self):
         bid_notice_sensor = self.dag.task_dict["wait_for_bid_notice_list_readiness"]
         license_limit_sensor = self.dag.task_dict["wait_for_license_limit_readiness"]
@@ -617,9 +638,63 @@ class NaraBidNoticeEnrichmentTaskCallableTests(unittest.TestCase):
             result = task_callable()
 
         self.assertEqual(result["collectionRunKey"], "NARA:ENRICHMENT:MANUAL:202607080300:202607080329")
+        self.assertNotIn("excludedOperations", result)
         self.assertEqual(result["bidNoticeNumOfRows"], 500)
         self.assertEqual(result["licenseLimitNumOfRows"], 100)
         self.assertEqual(result["participationRegionNumOfRows"], 999)
+
+    def test_backfill_can_exclude_purchase_items_with_a_separate_run_key(self):
+        task_callable = self.task_callable("build_collection_window")
+        params = {
+            "window_minutes": 30,
+            "overlap_minutes": 0,
+            "window_start": "2021-01-04T00:00:00+09:00",
+            "window_end": "2021-01-04T23:59:59+09:00",
+            "collection_mode": "BACKFILL",
+            "bid_notice_num_of_rows": "100",
+        }
+
+        for skip, expected_key, expected_excluded in (
+            (False, "NARA:ENRICHMENT:BACKFILL:202101040000:202101042359", None),
+            (
+                True,
+                "NARA:ENRICHMENT:BACKFILL:202101040000:202101042359:EXCLUDE:PURCHASE_ITEM",
+                ["PURCHASE_ITEM"],
+            ),
+        ):
+            context = {"params": {**params, "skip_purchase_items": skip}}
+            with self.subTest(skip=skip), patch.dict(
+                task_callable.__globals__,
+                {"get_current_context": Mock(return_value=context)},
+            ):
+                result = task_callable()
+                self.assertEqual(result["collectionRunKey"], expected_key)
+                self.assertEqual(result.get("excludedOperations"), expected_excluded)
+
+    def test_purchase_item_exclusion_is_rejected_outside_backfill_or_for_non_bool(self):
+        task_callable = self.task_callable("build_collection_window")
+        params = {
+            "window_minutes": 30,
+            "overlap_minutes": 0,
+            "window_start": "2026-07-08T03:00:00+09:00",
+            "window_end": "2026-07-08T03:29:59+09:00",
+        }
+
+        for collection_mode, skip, message in (
+            ("INCREMENTAL", True, "only when collection_mode is BACKFILL"),
+            ("MANUAL", True, "only when collection_mode is BACKFILL"),
+            ("BACKFILL", "true", "must be true or false"),
+            ("BACKFILL", "false", "must be true or false"),
+        ):
+            context = {
+                "params": {**params, "collection_mode": collection_mode, "skip_purchase_items": skip},
+            }
+            with self.subTest(collection_mode=collection_mode, skip=skip), patch.dict(
+                task_callable.__globals__,
+                {"get_current_context": Mock(return_value=context)},
+            ):
+                with self.assertRaisesRegex(ValueError, message):
+                    task_callable()
 
     def test_build_collection_window_rejects_partial_manual_window_without_logical_date(self):
         task_callable = self.task_callable("build_collection_window")
@@ -731,6 +806,39 @@ class NaraBidNoticeEnrichmentTaskCallableTests(unittest.TestCase):
                 "PURCHASE_ITEM",
             ],
         )
+
+    @patch.dict(os.environ, {"MATE_BACKEND_BASE_URL": "http://backend"}, clear=True)
+    def test_create_collection_run_omits_excluded_purchase_item_operation(self):
+        task_callable = self.task_callable("create_collection_run")
+        create_run = Mock(return_value={"collectionRunId": "102"})
+        collection_window = {
+            "queryWindow": {
+                "collectionMode": "BACKFILL",
+                "windowStart": "2021-01-04T00:00:00+09:00",
+                "windowEnd": "2021-01-04T23:59:59+09:00",
+            },
+            "collectionRunKey": "NARA:ENRICHMENT:BACKFILL:202101040000:202101042359:EXCLUDE:PURCHASE_ITEM",
+            "excludedOperations": ["PURCHASE_ITEM"],
+        }
+
+        with patch.dict(task_callable.__globals__, {"create_collection_run": create_run}):
+            result = task_callable(collection_window)
+
+        self.assertEqual(result["excludedOperations"], ["PURCHASE_ITEM"])
+        self.assertEqual(
+            create_run.call_args.kwargs["operations"],
+            ["BID_NOTICE_LIST", "LICENSE_LIMIT", "PARTICIPATION_REGION"],
+        )
+        self.assertEqual(
+            create_run.call_args.kwargs["collection_run_key"],
+            "NARA:ENRICHMENT:BACKFILL:202101040000:202101042359:EXCLUDE:PURCHASE_ITEM",
+        )
+
+    def test_purchase_item_gate_continues_only_when_operation_is_included(self):
+        task_callable = self.task_callable("check_purchase_item_operation_included")
+
+        self.assertTrue(task_callable({"collectionRunId": 101}))
+        self.assertFalse(task_callable({"collectionRunId": 102, "excludedOperations": ["PURCHASE_ITEM"]}))
 
     def test_six_first_page_plans_share_run_and_preserve_business_and_query(self):
         collection_context = {

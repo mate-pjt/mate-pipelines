@@ -21,6 +21,7 @@ from mate_pipelines.nara.participation_region_payloads import (
 )
 from mate_pipelines.nara.purchase_item_payloads import (
     DEFAULT_PURCHASE_ITEM_NUM_OF_ROWS,
+    PURCHASE_ITEM_COLLECTION_OPERATION,
 )
 from mate_pipelines.nara.window import build_incremental_window
 from mate_pipelines.pipeline_logging import (
@@ -286,6 +287,21 @@ def _manual_query_window(
     }
 
 
+def _excluded_operations(params: dict[str, object], collection_mode: str) -> list[str]:
+    """BACKFILL 수동 실행만 구매품목 작업을 빼서 하루 단위 과거 수집 시간을 줄일 수 있게 한다.
+
+    문자열 "false"가 참으로 읽히지 않도록 bool만 받는다. 기본값(false)이면 빈 목록이다.
+    """
+    value = params.get("skip_purchase_items", False)
+    if not isinstance(value, bool):
+        raise ValueError("skip_purchase_items must be true or false")
+    if not value:
+        return []
+    if collection_mode != "BACKFILL":
+        raise ValueError("skip_purchase_items is allowed only when collection_mode is BACKFILL")
+    return [PURCHASE_ITEM_COLLECTION_OPERATION]
+
+
 def _optional_str_param(params: dict[str, object], name: str) -> str | None:
     value = params.get(name)
     if isinstance(value, str) and value.strip():
@@ -405,6 +421,7 @@ def build_collection_run_flow(operations: Sequence[str]) -> CollectionRunNodes:
         context = get_current_context()
         params = context["params"]
         collection_mode = str(params["collection_mode"])
+        excluded_operations = _excluded_operations(params, collection_mode)
         window_start = _optional_str_param(params, "window_start")
         window_end = _optional_str_param(params, "window_end")
 
@@ -424,7 +441,7 @@ def build_collection_run_flow(operations: Sequence[str]) -> CollectionRunNodes:
                 overlap_minutes=_non_negative_int_param(params, "overlap_minutes"),
             )
 
-        return {
+        collection_window = {
             "queryWindow": query_window,
             "collectionRunKey": _collection_run_key(query_window),
             "bidNoticeNumOfRows": _positive_int_param(
@@ -452,6 +469,12 @@ def build_collection_run_flow(operations: Sequence[str]) -> CollectionRunNodes:
                 DEFAULT_PURCHASE_ITEM_NUM_OF_ROWS,
             ),
         }
+        if excluded_operations:
+            # Backend는 coverage 없는 같은 key를 작업 목록 비교 없이 기존 Run으로 돌려준다.
+            # 전체 작업 Run과 섞이지 않도록 뺀 작업을 key에 남긴다.
+            collection_window["collectionRunKey"] += ":EXCLUDE:" + ",".join(excluded_operations)
+            collection_window["excludedOperations"] = excluded_operations
+        return collection_window
 
     @task(task_id="create_collection_run")
     def create_backend_collection_run(
@@ -460,6 +483,8 @@ def build_collection_run_flow(operations: Sequence[str]) -> CollectionRunNodes:
         query_window = collection_window["queryWindow"]
         if not isinstance(query_window, dict):
             raise ValueError("collection_window does not contain queryWindow")
+        excluded_operations = collection_window.get("excludedOperations", [])
+        operations = [operation for operation in collection_operations if operation not in excluded_operations]
 
         run_payload = execute_remote_call(
             action=lambda: create_collection_run(
@@ -471,7 +496,7 @@ def build_collection_run_flow(operations: Sequence[str]) -> CollectionRunNodes:
                 collection_mode=str(query_window["collectionMode"]),
                 window_start=str(query_window["windowStart"]),
                 window_end=str(query_window["windowEnd"]),
-                operations=collection_operations,
+                operations=operations,
                 timeout_seconds=get_env_int(
                     "MATE_BACKEND_HTTP_TIMEOUT_SECONDS",
                     DEFAULT_TIMEOUT_SECONDS,

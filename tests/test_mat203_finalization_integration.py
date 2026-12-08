@@ -2,6 +2,7 @@
 
 import json
 import unittest
+from copy import copy
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
@@ -288,6 +289,30 @@ class AirflowFinalizationMetadataTests(unittest.TestCase):
         )
         self.assertTrue(all(status.passed for status in statuses), statuses)
         assertion.state = "success"
+        self.run.update_state(session=self.session, execute_callbacks=False)
+        self.assertEqual(self.run.state, "success")
+
+    def test_purchase_item_exclusion_skips_purchase_finalization_and_run_succeeds(self):
+        from mate_pipelines.bid_notice_enrichment.purchase_item_flow import purchase_item_operation_tasks
+
+        gate = copy(self.runtime_dag.task_dict["check_purchase_item_operation_included"])
+        gate.op_args = [{"collectionRunId": 101}]
+        context = {"task": gate, "ti": Mock(task=gate, map_index=-1), "dag_run": Mock()}
+        self.assertIs(gate.execute(context), True)
+
+        gate.op_args = [{"collectionRunId": 101, "excludedOperations": ["PURCHASE_ITEM"]}]
+        with self.assertRaises(DownstreamTasksSkipped) as raised:
+            gate.execute(context)
+        skipped = set(raised.exception.tasks)
+        purchase_finalization = {"observe_purchase_item_operation", "choose_purchase_item_finalization_path",
+                                 "skip_purchase_item_failure", "fail_purchase_item_operation",
+                                 "assert_purchase_item_operation_result"}
+        self.assertEqual(skipped, set(purchase_item_operation_tasks().task_ids) | purchase_finalization)
+
+        # 나머지 세 작업은 성공하고 구매품목 쪽은 short-circuit이 건너뛴 상태로 DagRun을 판정한다.
+        for item in self.instances():
+            item.state = "skipped" if item.task_id in skipped else "success"
+        self.session.flush()
         self.run.update_state(session=self.session, execute_callbacks=False)
         self.assertEqual(self.run.state, "success")
 

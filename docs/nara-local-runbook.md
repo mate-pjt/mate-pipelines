@@ -299,6 +299,12 @@ Window와 Collection Run key를 만든다. 두 경계 중 하나만 보내면 �
 두 경계가 모두 없으면 기존처럼 logical date와 `window_minutes`, `overlap_minutes`로
 증분 Window를 계산한다.
 
+과거 공고를 하루 단위로 채울 때 구매품목 수집 시간을 아끼려면 BACKFILL conf에
+`"skip_purchase_items": true`를 더한다. 그러면 Backend Run을 `PURCHASE_ITEM` 작업 없이
+만들고, Run key 끝에 `:EXCLUDE:PURCHASE_ITEM`을 붙여 전체 작업 Run과 구분한다. 구매품목
+task와 그 종료 확인 task는 모두 skipped가 된다. 이 값은 bool만 받고, `collection_mode`가
+`BACKFILL`이 아니면 실행이 즉시 실패한다. 빠진 구매품목은 이 DAG가 다시 채우지 않는다.
+
 이 DAG는 하나의 Window와 Collection Run에 대해 여섯 전체 페이지 경로를 만든다.
 
 ```text
