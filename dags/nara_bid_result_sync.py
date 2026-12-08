@@ -3,7 +3,8 @@ from airflow.sdk import DAG
 from mate_pipelines.bid_result.recheck_flow import build_bid_result_recheck_flow
 
 KST = "Asia/Seoul"
-# 공고 하나의 개찰 요약에서 상세 대상이 최대 5개(개찰완료·유찰·재입찰·최종낙찰·복수예가) 생긴다.
+# 개찰 결과가 1건인 공고는 개찰 요약에서 상세 대상이 최대 5개(개찰완료·유찰·재입찰·최종낙찰·복수예가) 생긴다.
+# 개찰완료·유찰·재입찰은 개찰 결과 건마다 생기므로, 재입찰·분류번호 등으로 결과가 여러 건이면 더 늘어날 수 있다.
 # Backend는 한 Run의 상세 대상을 100개까지만 받으므로 요약 대상은 20건으로 제한한다.
 DEFAULT_LIMIT = 20
 
