@@ -39,10 +39,11 @@ from mate_pipelines.pipeline_logging import (
     get_pipeline_logger,
 )
 from mate_pipelines.purchase_item_automatic import (
-    sync_purchase_item_window_page as run_purchase_item_window_page,
+    batch_unresolved_purchase_item_targets,
+    keep_still_unresolved_targets,
 )
 from mate_pipelines.purchase_item_automatic import (
-    batch_unresolved_purchase_item_targets,
+    sync_purchase_item_window_page as run_purchase_item_window_page,
 )
 from mate_pipelines.purchase_item_automatic import (
     sync_unresolved_purchase_item_target_batch as run_unresolved_purchase_item_batch,
@@ -332,6 +333,12 @@ def wait_for_purchase_item_window_processing(
 def fetch_unresolved_targets(
     collection_context: dict[str, object],
 ) -> list[dict[str, object]]:
+    return _fetch_unresolved_targets(collection_context)
+
+
+def _fetch_unresolved_targets(
+    collection_context: dict[str, object],
+) -> list[dict[str, object]]:
     collection_run_id = int(collection_context["collectionRunId"])
     return execute_remote_call(
         action=lambda: fetch_unresolved_purchase_item_targets(
@@ -380,6 +387,11 @@ def sync_unresolved_purchase_item_target_batch(
     targets: list[dict[str, object]],
     collection_context: dict[str, object],
 ) -> None:
+    if int(get_current_context()["task_instance"].try_number) > 1:
+        targets = keep_still_unresolved_targets(
+            targets,
+            _fetch_unresolved_targets(collection_context),
+        )
     run_unresolved_purchase_item_batch(
         targets,
         collection_context,

@@ -6,6 +6,7 @@ from airflow.sdk.exceptions import AirflowFailException
 from mate_pipelines.nara.purchase_item_payloads import PurchaseItemPayloadError
 from mate_pipelines.purchase_item_automatic import (
     batch_unresolved_purchase_item_targets,
+    keep_still_unresolved_targets,
     sync_purchase_item_window_page,
     sync_unresolved_purchase_item_target,
     sync_unresolved_purchase_item_target_batch,
@@ -199,11 +200,6 @@ class PurchaseItemAutomaticTests(unittest.TestCase):
             )
         self.assertEqual(report.call_args.kwargs["manual_processing_token"], TOKEN)
 
-
-if __name__ == "__main__":
-    unittest.main()
-
-
 class PurchaseItemUnresolvedBatchTests(unittest.TestCase):
     def setUp(self):
         self.logger = Mock(spec=logging.Logger)
@@ -221,6 +217,15 @@ class PurchaseItemUnresolvedBatchTests(unittest.TestCase):
         self.assertEqual(batch_unresolved_purchase_item_targets([]), [])
         with self.assertRaises(ValueError):
             batch_unresolved_purchase_item_targets(targets, 0)
+
+    def test_retry_keeps_only_targets_backend_still_reports_unresolved(self):
+        targets = [{**TARGET, "targetId": target_id} for target_id in (1, 2, 3)]
+        unresolved = [{**TARGET, "targetId": 3}, {**TARGET, "targetId": 99}]
+
+        kept = keep_still_unresolved_targets(targets, unresolved)
+
+        self.assertEqual([target["targetId"] for target in kept], [3])
+        self.assertEqual(keep_still_unresolved_targets(targets, []), [])
 
     def test_batch_syncs_each_target_in_order_with_same_context(self):
         targets = [{**TARGET, "targetId": target_id} for target_id in (7, 8, 9)]
@@ -275,3 +280,7 @@ class PurchaseItemUnresolvedBatchTests(unittest.TestCase):
                 )
         self.assertIs(raised.exception, retryable)
         self.assertEqual(post.call_count, 1)
+
+
+if __name__ == "__main__":
+    unittest.main()

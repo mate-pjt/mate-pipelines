@@ -334,6 +334,21 @@ def batch_unresolved_purchase_item_targets(
     ]
 
 
+def keep_still_unresolved_targets(
+    targets: list[dict[str, object]],
+    unresolved_targets: list[dict[str, object]],
+) -> list[dict[str, object]]:
+    """재시도 전에 이미 해결된 대상을 묶음에서 뺀다.
+
+    묶음을 다시 실행하면 앞선 시도에서 원문을 보낸 공고도 다시 조회한다. 그 공고의
+    마지막 시도 조회가 실패하면 데이터가 들어간 공고를 외부 실패로 보고하게 되므로,
+    Backend가 아직 미해결로 보는 대상만 남긴다. 재시도 간격(1분 이상) 동안 보낸 원문은
+    대부분 처리되어 미해결 목록에서 빠진다.
+    """
+    unresolved_ids = {int(target["targetId"]) for target in unresolved_targets}
+    return [target for target in targets if int(target["targetId"]) in unresolved_ids]
+
+
 def sync_unresolved_purchase_item_target_batch(
     targets: list[dict[str, object]],
     collection_context: dict[str, object],

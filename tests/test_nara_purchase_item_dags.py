@@ -382,6 +382,30 @@ class PurchaseItemDagCallableTests(unittest.TestCase):
                 with self.assertRaises(AirflowFailException):
                     invoke(callable_, {**base, "failedPayloadCount": 1})
 
+    def test_unresolved_batch_drops_resolved_targets_only_on_retry(self):
+        callable_ = self.main.task_dict[
+            "sync_unresolved_purchase_item_target_batch"
+        ].python_callable
+        targets = [{"targetId": 1}, {"targetId": 2}]
+        context = {"collectionRunId": 101}
+        for try_number, expected in ((1, [1, 2]), (2, [2])):
+            run_batch = Mock()
+            fetch = Mock(return_value=[{"targetId": 2}])
+            task_instance = Mock(try_number=try_number)
+            with self.subTest(try_number=try_number), patch.dict(
+                callable_.__globals__,
+                {
+                    "get_current_context": Mock(return_value={"task_instance": task_instance}),
+                    "_fetch_unresolved_targets": fetch,
+                    "run_unresolved_purchase_item_batch": run_batch,
+                },
+            ):
+                callable_(targets, context)
+            self.assertEqual(
+                [target["targetId"] for target in run_batch.call_args.args[0]], expected
+            )
+            self.assertEqual(fetch.call_count, 0 if try_number == 1 else 1)
+
     def test_automatic_finalizer_routes_failed_terminal_tasks_to_failure(self):
         callable_ = self.main.task_dict[
             "choose_purchase_item_finalization_path"
