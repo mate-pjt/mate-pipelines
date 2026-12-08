@@ -232,7 +232,8 @@ class NaraBidNoticeEnrichmentDagTests(unittest.TestCase):
             "join_purchase_item_windows",
             "wait_for_purchase_item_window_processing",
             "fetch_unresolved_purchase_item_targets",
-            "sync_unresolved_purchase_item_target",
+            "build_unresolved_purchase_item_batches",
+            "sync_unresolved_purchase_item_target_batch",
             "wait_for_purchase_item_final_readiness",
             "complete_purchase_item_operation",
             "assert_purchase_item_terminal_status",
@@ -538,7 +539,7 @@ class NaraBidNoticeEnrichmentDagTests(unittest.TestCase):
                 "collect_goods_purchase_items.sync_remaining_window_page",
                 "collect_service_purchase_items.sync_first_window_page",
                 "collect_service_purchase_items.sync_remaining_window_page",
-                "sync_unresolved_purchase_item_target",
+                "sync_unresolved_purchase_item_target_batch",
             },
         )
 

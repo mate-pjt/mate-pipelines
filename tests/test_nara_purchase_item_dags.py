@@ -133,18 +133,18 @@ class PurchaseItemDagShapeTests(unittest.TestCase):
         )
         self.assertTrue(
             {
-                "fetch_unresolved_purchase_item_targets",
-                "sync_unresolved_purchase_item_target",
+                "build_unresolved_purchase_item_batches",
+                "sync_unresolved_purchase_item_target_batch",
             }.issubset(final_readiness.upstream_task_ids)
         )
         complete = self.main.task_dict["complete_purchase_item_operation"]
         self.assertIn(
             "wait_for_purchase_item_final_readiness", complete.upstream_task_ids
         )
-        self.assertNotIn("sync_unresolved_purchase_item_target", complete.upstream_task_ids)
+        self.assertNotIn("sync_unresolved_purchase_item_target_batch", complete.upstream_task_ids)
         self.assertFalse(
             task_setting(
-                self.main.task_dict["sync_unresolved_purchase_item_target"],
+                self.main.task_dict["sync_unresolved_purchase_item_target_batch"],
                 "do_xcom_push",
             )
         )
@@ -153,7 +153,7 @@ class PurchaseItemDagShapeTests(unittest.TestCase):
         no_xcom = (
             "collect_goods_purchase_items.sync_remaining_window_page",
             "collect_service_purchase_items.sync_remaining_window_page",
-            "sync_unresolved_purchase_item_target",
+            "sync_unresolved_purchase_item_target_batch",
         )
         for task_id in no_xcom:
             with self.subTest(task_id=task_id):
@@ -169,7 +169,7 @@ class PurchaseItemDagShapeTests(unittest.TestCase):
         cases = (
             (self.main, "collect_goods_purchase_items.sync_first_window_page", 50),
             (self.main, "collect_service_purchase_items.sync_remaining_window_page", 50),
-            (self.main, "sync_unresolved_purchase_item_target", 10),
+            (self.main, "sync_unresolved_purchase_item_target_batch", 10),
             (self.manual, "collect_and_post_direct_pages", 100),
         )
         for dag, task_id, priority in cases:

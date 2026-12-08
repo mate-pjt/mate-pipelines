@@ -38,6 +38,7 @@ from mate_pipelines.task_execution import (
 
 DEFAULT_TIMEOUT_SECONDS = 10
 KST = "Asia/Seoul"
+UNRESOLVED_TARGET_BATCH_SIZE = 25
 
 
 def _backend_url(path: str) -> str:
@@ -313,3 +314,42 @@ def sync_unresolved_purchase_item_target(
             manual_processing_token=manual_processing_token,
         )
         _post_source_payload(source_payload, logger=logger)
+
+
+def batch_unresolved_purchase_item_targets(
+    targets: list[dict[str, object]],
+    batch_size: int = UNRESOLVED_TARGET_BATCH_SIZE,
+) -> list[list[dict[str, object]]]:
+    """미해결 대상을 작업 하나가 이어서 처리할 묶음으로 나눈다.
+
+    대상마다 Airflow 작업을 따로 띄우면 실제 호출(약 1.4초)보다 작업 준비(약 7초)가
+    길어서, 과거 하루 창 수집이 nara_api pool을 몇 시간씩 차지한다. 받은 순서를
+    그대로 자르므로 같은 대상 목록이면 언제나 같은 묶음이 나온다.
+    """
+    if batch_size < 1:
+        raise ValueError("purchase-item unresolved batch size must be positive")
+    return [
+        list(targets[start : start + batch_size])
+        for start in range(0, len(targets), batch_size)
+    ]
+
+
+def sync_unresolved_purchase_item_target_batch(
+    targets: list[dict[str, object]],
+    collection_context: dict[str, object],
+    *,
+    logger: logging.Logger,
+) -> None:
+    """묶음 안의 미해결 대상을 순서대로 단건 조회해 Backend로 보낸다.
+
+    재시도할 수 있는 오류는 그대로 올려 Airflow가 묶음 전체를 다시 실행한다. 이미
+    보낸 원문은 Backend가 같은 requestKey의 중복 요청으로 받아 주므로 다시 보내도
+    안전하다. 마지막 시도의 원격 실패는 대상별로 Backend에 보고하고 다음 대상으로
+    넘어가므로, 한 공고의 실패가 묶음의 나머지 공고를 막지 않는다.
+    """
+    for target in targets:
+        sync_unresolved_purchase_item_target(
+            target,
+            collection_context,
+            logger=logger,
+        )

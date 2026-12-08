@@ -49,7 +49,7 @@ EXPECTED_POOLED_TASKS = {
         "collect_goods_purchase_items.sync_remaining_window_page",
         "collect_service_purchase_items.sync_first_window_page",
         "collect_service_purchase_items.sync_remaining_window_page",
-        "sync_unresolved_purchase_item_target",
+        "sync_unresolved_purchase_item_target_batch",
     },
     "nara_bid_notice_purchase_item_manual": {
         "collect_and_post_direct_pages",
