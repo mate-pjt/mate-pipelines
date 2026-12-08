@@ -149,6 +149,18 @@ class BidResultDagShapeTests(unittest.TestCase):
             self.assertEqual(dag.max_active_runs, 1)
             self.assertEqual(dag.start_date, pendulum.datetime(2026, 1, 1, tz="Asia/Seoul"))
 
+    def test_sync_default_limit_keeps_detail_targets_within_backend_cap(self):
+        # 요약 1건당 상세 대상이 최대 5개 생기고 Backend는 한 Run에 100개까지만 받는다.
+        # 기본값이 이 곱을 넘으면 상세 대상 확정이 409로 거절돼 수집이 멈춘다.
+        max_detail_targets_per_summary = 5
+        backend_max_detail_targets = 100
+        limit = self.sync.params["limit"]
+        self.assertLessEqual(
+            limit * max_detail_targets_per_summary,
+            backend_max_detail_targets,
+            "개찰 결과 재확인 기본 limit은 20 이하여야 합니다.",
+        )
+
     def test_core_dependency_order_cannot_bypass_readiness_or_finalization(self):
         sync_edges = edge_signature(self.sync)
         for edge in (
