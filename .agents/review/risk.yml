@@ -1,0 +1,13 @@
+# mate-pipelines 위험도 규칙(초안). agent-tools 기본 규칙에 더한다. 기본 High 규칙은 끌 수 없다.
+# 근거: 워크스페이스 규칙 "mate-pipelines는 main merge가 곧 운영 배포다"(기본 규칙 repos 항목에도 있음),
+#       실제 운영 실행 파일 ops/runtime/(entrypoint.py, check_dependencies.py), CI 계약 ops/ci/.
+#       mine-findings 14건에 사람 확인 범주 지적은 없어 auth·migration 경로는 더하지 않는다.
+version: 1
+
+# ---- High (사람이 merge)
+infra: ["ops/**"]
+prod_deploy_bases: [main]
+
+# ---- Medium (자동 merge, 이유 표시)
+product: ["dags/**", "components/**", "plugins/**", "config/**"]
+test: ["tests/**"]
