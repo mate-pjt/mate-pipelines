@@ -6,7 +6,7 @@ version: 1
 category: data
 triggers:
   paths: ["dags/**", "components/mate_pipelines/**"]
-  added_lines: ["request_key", "retries", "retry_delay", "execution_timeout", "max_active_runs", "catchup",
+  added_lines: ["request_key|requestKey", "retries", "retry_delay", "execution_timeout", "max_active_runs", "catchup",
                 "trigger_rule", "\.expand\(", "page_no|pageNo|page_number", "window|구간", "backfill",
                 "timeout=", "requests\.", "httpx", "xcom"]
 ---
@@ -37,4 +37,4 @@ triggers:
 - 지난 지적에는 이 범주 지적이 없다(14건 중 제품 코드 nit 3건: #54·#57·#61). 규칙 근거로 둔다.
 - 규칙: .agents/rules/00_mindset.md("Design for reruns first"), 02_task_idempotency.md(전체), 01_airflow_dag.md(retries·task 모양),
   04_config_secrets_logging.md(timeout·재시도 명시), 05_testing.md(위험 점검 목록), AGENTS.md "반복 실수" 표의 멱등성 AI 리뷰 행.
-- 코드: request key를 만드는 Backend client(`components/mate_pipelines/backend/*_client.py`), `max_active_runs`를 둔 DAG 6개(origin/main 756ba52).
+- 코드: request key를 만드는 `components/mate_pipelines/nara/keys.py`와 이를 Backend에 전달·검증하는 client(`components/mate_pipelines/backend/*_client.py`), `max_active_runs`를 둔 DAG 6개(origin/main 756ba52).

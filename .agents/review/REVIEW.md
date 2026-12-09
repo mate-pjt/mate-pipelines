@@ -57,4 +57,5 @@ Mate 도메인 정규화와 저장은 Backend가 맡는다(00_mindset.md, 03_bac
 
 - 여러 PR로 나눈 정리 작업(ruff 등)에서, 다음 PR에서 고친다고 밝히고 그 브랜치에서 확인되는 줄(#55 반박 수용).
 - 지시서가 정한 설정을 그대로 옮긴 것에 대한 설정 취향(#52: ruff `src` 설정, 반박 수용).
-- CI가 강제하는 것: ruff, 전체 unittest·DAG 스위트(Airflow 깨끗한 환경), `harness-check`, `guard commit`.
+- CI가 강제하는 것: ruff, 전체 unittest·DAG 스위트(Airflow 깨끗한 환경), `harness-check`.
+  (커밋 전 로컬 `guard commit`의 PR 크기·branch key·화면 증거 검사는 CI에서 돌지 않는다. 어긋나면 지적한다.)
