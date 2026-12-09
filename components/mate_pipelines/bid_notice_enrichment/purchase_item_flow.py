@@ -39,10 +39,14 @@ from mate_pipelines.pipeline_logging import (
     get_pipeline_logger,
 )
 from mate_pipelines.purchase_item_automatic import (
+    batch_unresolved_purchase_item_targets,
+    keep_still_unresolved_targets,
+)
+from mate_pipelines.purchase_item_automatic import (
     sync_purchase_item_window_page as run_purchase_item_window_page,
 )
 from mate_pipelines.purchase_item_automatic import (
-    sync_unresolved_purchase_item_target as run_unresolved_purchase_item_target,
+    sync_unresolved_purchase_item_target_batch as run_unresolved_purchase_item_batch,
 )
 from mate_pipelines.runtime_config import (
     get_env_int,
@@ -329,6 +333,12 @@ def wait_for_purchase_item_window_processing(
 def fetch_unresolved_targets(
     collection_context: dict[str, object],
 ) -> list[dict[str, object]]:
+    return _fetch_unresolved_targets(collection_context)
+
+
+def _fetch_unresolved_targets(
+    collection_context: dict[str, object],
+) -> list[dict[str, object]]:
     collection_run_id = int(collection_context["collectionRunId"])
     return execute_remote_call(
         action=lambda: fetch_unresolved_purchase_item_targets(
@@ -358,20 +368,32 @@ def fetch_unresolved_targets(
     )
 
 
+@task(task_id="build_unresolved_purchase_item_batches")
+def build_unresolved_batches(
+    targets: list[dict[str, object]],
+) -> list[list[dict[str, object]]]:
+    return batch_unresolved_purchase_item_targets(targets)
+
+
 @task(
-    task_id="sync_unresolved_purchase_item_target",
+    task_id="sync_unresolved_purchase_item_target_batch",
     do_xcom_push=False,
     **build_nara_http_task_kwargs(
         priority_weight=PURCHASE_ITEM_DIRECT_PRIORITY_WEIGHT,
         execution_timeout=PURCHASE_ITEM_EXECUTION_TIMEOUT,
     ),
 )
-def sync_unresolved_purchase_item_target(
-    target: dict[str, object],
+def sync_unresolved_purchase_item_target_batch(
+    targets: list[dict[str, object]],
     collection_context: dict[str, object],
 ) -> None:
-    run_unresolved_purchase_item_target(
-        target,
+    if int(get_current_context()["task_instance"].try_number) > 1:
+        targets = keep_still_unresolved_targets(
+            targets,
+            _fetch_unresolved_targets(collection_context),
+        )
+    run_unresolved_purchase_item_batch(
+        targets,
         collection_context,
         logger=LOGGER,
     )
@@ -535,15 +557,16 @@ def build_purchase_item_flow(
 
     unresolved_targets = fetch_unresolved_targets(collection_context)
     window_processing >> unresolved_targets
-    unresolved_syncs = sync_unresolved_purchase_item_target.partial(
+    unresolved_batches = build_unresolved_batches(unresolved_targets)
+    unresolved_syncs = sync_unresolved_purchase_item_target_batch.partial(
         collection_context=collection_context,
-    ).expand(target=unresolved_targets)
+    ).expand(targets=unresolved_batches)
 
     final_readiness = wait_for_purchase_item_final_readiness(
         collection_context,
         snapshot,
     )
-    unresolved_targets >> final_readiness
+    unresolved_batches >> final_readiness
     unresolved_syncs >> final_readiness
 
     complete_result = complete_purchase_items(collection_context)
@@ -557,6 +580,7 @@ def build_purchase_item_flow(
         windows_joined,
         window_processing,
         unresolved_targets,
+        unresolved_batches,
         unresolved_syncs,
         final_readiness,
         complete_result,
@@ -574,9 +598,10 @@ def purchase_item_operation_tasks() -> OperationTasks:
     """구매품목 window 분기와 미해결 대상 mapping의 필수 증거를 명시한다."""
     task_ids = ["create_purchase_item_target_snapshot", "join_purchase_item_windows",
                 "wait_for_purchase_item_window_processing", "fetch_unresolved_purchase_item_targets",
-                "sync_unresolved_purchase_item_target", "wait_for_purchase_item_final_readiness",
+                "build_unresolved_purchase_item_batches",
+                "sync_unresolved_purchase_item_target_batch", "wait_for_purchase_item_final_readiness",
                 "complete_purchase_item_operation", "assert_purchase_item_terminal_status"]
-    mapped = [MappedTask("sync_unresolved_purchase_item_target", "fetch_unresolved_purchase_item_targets")]
+    mapped = [MappedTask("sync_unresolved_purchase_item_target_batch", "build_unresolved_purchase_item_batches")]
     branches = []
     for source in PURCHASE_ITEM_SOURCE_CONFIGS:
         group = source.task_group_id

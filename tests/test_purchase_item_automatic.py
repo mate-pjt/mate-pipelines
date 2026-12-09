@@ -5,8 +5,11 @@ from unittest.mock import Mock, patch
 from airflow.sdk.exceptions import AirflowFailException
 from mate_pipelines.nara.purchase_item_payloads import PurchaseItemPayloadError
 from mate_pipelines.purchase_item_automatic import (
+    batch_unresolved_purchase_item_targets,
+    keep_still_unresolved_targets,
     sync_purchase_item_window_page,
     sync_unresolved_purchase_item_target,
+    sync_unresolved_purchase_item_target_batch,
 )
 from mate_pipelines.remote_errors import RemoteErrorType
 from mate_pipelines.task_execution import FinalRemoteCallFailure
@@ -196,6 +199,87 @@ class PurchaseItemAutomaticTests(unittest.TestCase):
                 manual_processing_token=TOKEN,
             )
         self.assertEqual(report.call_args.kwargs["manual_processing_token"], TOKEN)
+
+class PurchaseItemUnresolvedBatchTests(unittest.TestCase):
+    def setUp(self):
+        self.logger = Mock(spec=logging.Logger)
+
+    def test_batches_keep_order_and_cover_every_target_once(self):
+        targets = [{**TARGET, "targetId": target_id} for target_id in range(1, 54)]
+
+        batches = batch_unresolved_purchase_item_targets(targets)
+
+        self.assertEqual([len(batch) for batch in batches], [25, 25, 3])
+        self.assertEqual(
+            [target["targetId"] for batch in batches for target in batch],
+            list(range(1, 54)),
+        )
+        self.assertEqual(batch_unresolved_purchase_item_targets([]), [])
+        with self.assertRaises(ValueError):
+            batch_unresolved_purchase_item_targets(targets, 0)
+
+    def test_retry_keeps_only_targets_backend_still_reports_unresolved(self):
+        targets = [{**TARGET, "targetId": target_id} for target_id in (1, 2, 3)]
+        unresolved = [{**TARGET, "targetId": 3}, {**TARGET, "targetId": 99}]
+
+        kept = keep_still_unresolved_targets(targets, unresolved)
+
+        self.assertEqual([target["targetId"] for target in kept], [3])
+        self.assertEqual(keep_still_unresolved_targets(targets, []), [])
+
+    def test_batch_syncs_each_target_in_order_with_same_context(self):
+        targets = [{**TARGET, "targetId": target_id} for target_id in (7, 8, 9)]
+        sync = Mock()
+        with patch(
+            "mate_pipelines.purchase_item_automatic.sync_unresolved_purchase_item_target",
+            sync,
+        ):
+            sync_unresolved_purchase_item_target_batch(targets, CONTEXT, logger=self.logger)
+
+        self.assertEqual(
+            [call.args[0]["targetId"] for call in sync.call_args_list], [7, 8, 9]
+        )
+        for call in sync.call_args_list:
+            self.assertIs(call.args[1], CONTEXT)
+            self.assertIs(call.kwargs["logger"], self.logger)
+
+    def test_batch_continues_after_reported_final_failure_and_stops_on_retryable_error(self):
+        targets = [{**TARGET, "targetId": target_id} for target_id in (1, 2, 3)]
+        final_failure = FinalRemoteCallFailure(
+            remote_system="NARA",
+            error_type=RemoteErrorType.TIMEOUT,
+        )
+        report = Mock()
+        post = Mock()
+        fetch = Mock(side_effect=[final_failure, nara_payload(0), nara_payload(0)])
+        with patch.multiple(
+            "mate_pipelines.purchase_item_automatic",
+            execute_remote_call_with_final_failure_outcome=fetch,
+            _report_direct_failure=report,
+            _post_source_payload=post,
+            get_required_env=Mock(return_value="secret"),
+        ):
+            sync_unresolved_purchase_item_target_batch(targets, CONTEXT, logger=self.logger)
+        self.assertEqual(report.call_args.args[0]["targetId"], 1)
+        self.assertEqual(post.call_count, 2)
+
+        retryable = RuntimeError("retry later")
+        post.reset_mock()
+        with patch.multiple(
+            "mate_pipelines.purchase_item_automatic",
+            execute_remote_call_with_final_failure_outcome=Mock(
+                side_effect=[nara_payload(0), retryable]
+            ),
+            _report_direct_failure=Mock(),
+            _post_source_payload=post,
+            get_required_env=Mock(return_value="secret"),
+        ):
+            with self.assertRaises(RuntimeError) as raised:
+                sync_unresolved_purchase_item_target_batch(
+                    targets, CONTEXT, logger=self.logger
+                )
+        self.assertIs(raised.exception, retryable)
+        self.assertEqual(post.call_count, 1)
 
 
 if __name__ == "__main__":

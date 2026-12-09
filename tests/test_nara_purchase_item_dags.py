@@ -133,18 +133,18 @@ class PurchaseItemDagShapeTests(unittest.TestCase):
         )
         self.assertTrue(
             {
-                "fetch_unresolved_purchase_item_targets",
-                "sync_unresolved_purchase_item_target",
+                "build_unresolved_purchase_item_batches",
+                "sync_unresolved_purchase_item_target_batch",
             }.issubset(final_readiness.upstream_task_ids)
         )
         complete = self.main.task_dict["complete_purchase_item_operation"]
         self.assertIn(
             "wait_for_purchase_item_final_readiness", complete.upstream_task_ids
         )
-        self.assertNotIn("sync_unresolved_purchase_item_target", complete.upstream_task_ids)
+        self.assertNotIn("sync_unresolved_purchase_item_target_batch", complete.upstream_task_ids)
         self.assertFalse(
             task_setting(
-                self.main.task_dict["sync_unresolved_purchase_item_target"],
+                self.main.task_dict["sync_unresolved_purchase_item_target_batch"],
                 "do_xcom_push",
             )
         )
@@ -153,7 +153,7 @@ class PurchaseItemDagShapeTests(unittest.TestCase):
         no_xcom = (
             "collect_goods_purchase_items.sync_remaining_window_page",
             "collect_service_purchase_items.sync_remaining_window_page",
-            "sync_unresolved_purchase_item_target",
+            "sync_unresolved_purchase_item_target_batch",
         )
         for task_id in no_xcom:
             with self.subTest(task_id=task_id):
@@ -169,7 +169,7 @@ class PurchaseItemDagShapeTests(unittest.TestCase):
         cases = (
             (self.main, "collect_goods_purchase_items.sync_first_window_page", 50),
             (self.main, "collect_service_purchase_items.sync_remaining_window_page", 50),
-            (self.main, "sync_unresolved_purchase_item_target", 10),
+            (self.main, "sync_unresolved_purchase_item_target_batch", 10),
             (self.manual, "collect_and_post_direct_pages", 100),
         )
         for dag, task_id, priority in cases:
@@ -381,6 +381,30 @@ class PurchaseItemDagCallableTests(unittest.TestCase):
             with self.subTest(callable=callable_.__name__):
                 with self.assertRaises(AirflowFailException):
                     invoke(callable_, {**base, "failedPayloadCount": 1})
+
+    def test_unresolved_batch_drops_resolved_targets_only_on_retry(self):
+        callable_ = self.main.task_dict[
+            "sync_unresolved_purchase_item_target_batch"
+        ].python_callable
+        targets = [{"targetId": 1}, {"targetId": 2}]
+        context = {"collectionRunId": 101}
+        for try_number, expected in ((1, [1, 2]), (2, [2])):
+            run_batch = Mock()
+            fetch = Mock(return_value=[{"targetId": 2}])
+            task_instance = Mock(try_number=try_number)
+            with self.subTest(try_number=try_number), patch.dict(
+                callable_.__globals__,
+                {
+                    "get_current_context": Mock(return_value={"task_instance": task_instance}),
+                    "_fetch_unresolved_targets": fetch,
+                    "run_unresolved_purchase_item_batch": run_batch,
+                },
+            ):
+                callable_(targets, context)
+            self.assertEqual(
+                [target["targetId"] for target in run_batch.call_args.args[0]], expected
+            )
+            self.assertEqual(fetch.call_count, 0 if try_number == 1 else 1)
 
     def test_automatic_finalizer_routes_failed_terminal_tasks_to_failure(self):
         callable_ = self.main.task_dict[
