@@ -44,8 +44,8 @@ Mate 도메인 정규화와 저장은 Backend가 맡는다(00_mindset.md, 03_bac
 
 - 위험 점검 목록(05_testing.md): DAG import, 의존 모양, 페이지, 빈·깨진 응답, timeout, rate limit, 재시도, 멱등성, 중복 전달, Backend 거절, 원문 보존, 비밀 로그, 조용한 실패.
   이 PR이 바꾼 것에 해당하는 항목에 테스트가 있는가.
-- 테스트가 짝이 맞아야 하는 두 목록을 길이까지 확인하는가(#57 nit: `zip(strict=False)`로 개수 차이를 놓침).
-- 재시도·멱등성·페이지·trigger rule·timeout·외부 API 계약을 담은 함수에 한국어 docstring이 있고 실제 동작과 맞는가(07_code_comments.md).
+- DAG factory·TaskFlow task·client public 함수·모듈 경계에 한국어 docstring이 있는가. 재시도·멱등성·페이지·trigger rule·timeout·외부 API 계약을 담은
+  내부 함수는 한국어 docstring 또는 가까운 이유 주석이면 된다. 둘 다 실제 동작과 맞는가(07_code_comments.md).
   주석의 수량·조건이 코드와 다르지 않은가(#61 nit: "공고당 5개 이하"가 실제로는 개찰 결과 건마다 생김).
 
 ## 6. 하네스(`.agents/**`)
