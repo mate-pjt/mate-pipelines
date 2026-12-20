@@ -37,7 +37,7 @@ from mate_pipelines.pipeline_logging import (
     PipelineLogContext,
     get_pipeline_logger,
 )
-from mate_pipelines.remote_errors import RemoteErrorType
+from mate_pipelines.remote_errors import RemoteCallError, RemoteErrorType
 from mate_pipelines.runtime_config import (
     get_env_int,
     get_optional_env,
@@ -502,15 +502,45 @@ def batch_detail_targets(
     return batches
 
 
-def sync_direct_targets(targets: list[dict[str, object]]) -> None:
+def sync_direct_targets(
+    targets: list[dict[str, object]],
+    *,
+    retry_attempt: bool,
+) -> None:
     """묶음 안의 상세 대상을 차례로 수집한다.
 
-    대상별 원격 실패는 sync_direct_target이 Backend에 보고하고 다음 대상으로 넘어간다.
-    task가 재시도되면 묶음 전체를 다시 수집하지만 원문은 page requestKey로 중복 접수되지 않는다.
+    대상 1건마다 task를 만들던 때처럼 대상마다 시도 횟수가 따로 쌓이도록 한다.
+    재시도할 수 있는 오류가 나도 묶음의 나머지 대상은 이번 시도에서 계속 수집하고, 끝난 뒤
+    첫 오류를 올려 Airflow가 묶음을 다시 실행하게 한다. 그래서 앞 대상의 재시도가 뒤 대상의
+    시도 기회를 빼앗지 않는다. 마지막 시도의 원격 실패는 sync_direct_target이 대상별로 보고한다.
+
+    재시도 때는 Backend가 아직 미해결로 보는 대상만 남긴다. 앞선 시도에서 원문을 보낸 대상을
+    다시 조회하다 실패하면, 데이터가 들어간 대상을 외부 실패로 보고하게 되기 때문이다.
     """
 
+    if retry_attempt and targets:
+        targets = _keep_still_unresolved(targets)
+    first_retryable_error: RemoteCallError | None = None
     for target in targets:
-        sync_direct_target(target)
+        try:
+            sync_direct_target(target)
+        except RemoteCallError as error:
+            # 재시도할 수 있는 원격 오류만 여기까지 올라온다. 영구 오류는 AirflowFailException으로 바로 끝낸다.
+            if first_retryable_error is None:
+                first_retryable_error = error
+    if first_retryable_error is not None:
+        raise first_retryable_error
+
+
+def _keep_still_unresolved(targets: list[dict[str, object]]) -> list[dict[str, object]]:
+    collection_run_ids = {int(target["collectionRunId"]) for target in targets}
+    if len(collection_run_ids) != 1:
+        raise AirflowFailException("BID_RESULT detail batch mixes Collection Runs")
+    unresolved_ids = {
+        int(target["targetId"])
+        for target in load_unresolved_targets(collection_run_ids.pop())
+    }
+    return [target for target in targets if int(target["targetId"]) in unresolved_ids]
 
 
 def fetch_readiness(collection_run_id: int) -> dict[str, object]:

@@ -153,7 +153,8 @@ def build_bid_result_post_summary_flow(
         ),
     )
     def sync_detail_target(targets: list[dict[str, object]]) -> None:
-        sync_direct_targets(targets)
+        retry_attempt = int(get_current_context()["task_instance"].try_number) > 1
+        sync_direct_targets(targets, retry_attempt=retry_attempt)
 
     @task.sensor(
         task_id="wait_for_final_readiness",

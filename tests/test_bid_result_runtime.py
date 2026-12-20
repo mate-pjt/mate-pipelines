@@ -7,7 +7,7 @@ from airflow.sdk.exceptions import AirflowFailException
 from mate_pipelines.bid_result import runtime
 from mate_pipelines.nara.bid_notice_sources import BidNoticeBusinessType
 from mate_pipelines.nara.bid_result_client import BidResultFetchedPage
-from mate_pipelines.remote_errors import RemoteErrorType
+from mate_pipelines.remote_errors import RemoteCallError, RemoteErrorType
 from mate_pipelines.task_execution import FinalRemoteCallFailure
 
 
@@ -233,13 +233,43 @@ class BidResultDetailBatchTests(unittest.TestCase):
         with self.assertRaisesRegex(AirflowFailException, "max_map_length"):
             runtime.batch_detail_targets(targets)
 
+    @patch("mate_pipelines.bid_result.runtime.load_unresolved_targets")
     @patch("mate_pipelines.bid_result.runtime.sync_direct_target")
-    def test_batch_syncs_each_target_in_order(self, sync_direct_target):
-        targets = [{"targetId": 1}, {"targetId": 2}]
+    def test_first_attempt_syncs_each_target_in_order(self, sync_direct_target, load_unresolved):
+        targets = [{"targetId": 1, "collectionRunId": 101}, {"targetId": 2, "collectionRunId": 101}]
 
-        runtime.sync_direct_targets(targets)
+        runtime.sync_direct_targets(targets, retry_attempt=False)
 
         self.assertEqual([call.args[0] for call in sync_direct_target.call_args_list], targets)
+        load_unresolved.assert_not_called()
+
+    @patch("mate_pipelines.bid_result.runtime.sync_direct_target")
+    def test_retryable_error_does_not_take_attempt_from_later_targets(self, sync_direct_target):
+        targets = [{"targetId": 1, "collectionRunId": 101}, {"targetId": 2, "collectionRunId": 101}]
+        error = RemoteCallError(
+            "timeout",
+            remote_system="NARA",
+            error_type=RemoteErrorType.TIMEOUT,
+            retryable=True,
+        )
+        sync_direct_target.side_effect = (error, None)
+
+        with self.assertRaises(RemoteCallError) as raised:
+            runtime.sync_direct_targets(targets, retry_attempt=False)
+
+        self.assertIs(raised.exception, error)
+        self.assertEqual([call.args[0] for call in sync_direct_target.call_args_list], targets)
+
+    @patch("mate_pipelines.bid_result.runtime.load_unresolved_targets")
+    @patch("mate_pipelines.bid_result.runtime.sync_direct_target")
+    def test_retry_skips_targets_already_resolved_by_backend(self, sync_direct_target, load_unresolved):
+        targets = [{"targetId": 1, "collectionRunId": 101}, {"targetId": 2, "collectionRunId": 101}]
+        load_unresolved.return_value = [{"targetId": 2, "collectionRunId": 101}]
+
+        runtime.sync_direct_targets(targets, retry_attempt=True)
+
+        load_unresolved.assert_called_once_with(101)
+        self.assertEqual([call.args[0] for call in sync_direct_target.call_args_list], [targets[1]])
 
     @patch("mate_pipelines.bid_result.runtime._max_map_length", return_value=1)
     @patch("mate_pipelines.bid_result.runtime.execute_remote_call")
