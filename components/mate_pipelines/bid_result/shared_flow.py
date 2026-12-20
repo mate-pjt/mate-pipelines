@@ -9,12 +9,13 @@ from airflow.utils.state import TaskInstanceState
 
 from mate_pipelines.bid_result.runtime import (
     SUCCESSFUL_OPERATION_STATUSES,
+    batch_detail_targets,
     complete_bid_result_operation,
     create_detail_target_snapshot,
     fail_bid_result_operation,
     fetch_readiness,
     load_unresolved_targets,
-    sync_direct_target,
+    sync_direct_targets,
 )
 from mate_pipelines.nara.airflow_config import build_nara_http_task_kwargs
 
@@ -124,7 +125,7 @@ def build_bid_result_post_summary_flow(
     def load_detail_targets(
         run_value: dict[str, object],
         snapshot: dict[str, object],
-    ) -> list[dict[str, object]]:
+    ) -> list[list[dict[str, object]]]:
         selected_count = int(snapshot["selectedTargetCount"])
         if detail_target_limit is not None and selected_count > detail_target_limit:
             raise AirflowFailException(
@@ -139,7 +140,7 @@ def build_bid_result_post_summary_flow(
             raise AirflowFailException(
                 "Backend BID_RESULT unresolved targets do not match the new snapshot"
             )
-        return targets
+        return batch_detail_targets(targets)
 
     @task(
         task_id=DETAIL_MAPPED_TASK_ID,
@@ -151,8 +152,8 @@ def build_bid_result_post_summary_flow(
             max_retry_delay=BID_RESULT_NARA_MAX_RETRY_DELAY,
         ),
     )
-    def sync_detail_target(target: dict[str, object]) -> None:
-        sync_direct_target(target)
+    def sync_detail_target(targets: list[dict[str, object]]) -> None:
+        sync_direct_targets(targets)
 
     @task.sensor(
         task_id="wait_for_final_readiness",
@@ -265,7 +266,7 @@ def build_bid_result_post_summary_flow(
     detail_snapshot = create_detail_snapshot(run)
     summary_readiness >> detail_snapshot
     detail_targets = load_detail_targets(run, detail_snapshot)
-    detail_syncs = sync_detail_target.expand(target=detail_targets)
+    detail_syncs = sync_detail_target.expand(targets=detail_targets)
 
     final_readiness = wait_for_final_readiness(run, detail_snapshot)
     detail_targets >> final_readiness

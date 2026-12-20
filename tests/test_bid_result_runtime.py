@@ -211,5 +211,48 @@ class BidResultUnresolvedPaginationTests(unittest.TestCase):
             runtime.load_unresolved_targets(101)
 
 
+
+class BidResultDetailBatchTests(unittest.TestCase):
+    @patch("mate_pipelines.bid_result.runtime._max_map_length", return_value=1024)
+    def test_targets_over_map_length_are_grouped_into_batches_in_order(self, max_map):
+        targets = [{"targetId": index} for index in range(1, 1425)]
+
+        batches = runtime.batch_detail_targets(targets)
+
+        self.assertEqual(len(batches), 143)
+        self.assertTrue(all(len(batch) <= runtime.DETAIL_TARGET_BATCH_SIZE for batch in batches))
+        self.assertEqual([target for batch in batches for target in batch], targets)
+
+    @patch("mate_pipelines.bid_result.runtime._max_map_length", return_value=1024)
+    def test_zero_targets_create_no_batches(self, max_map):
+        self.assertEqual(runtime.batch_detail_targets([]), [])
+
+    @patch("mate_pipelines.bid_result.runtime._max_map_length", return_value=2)
+    def test_batch_count_over_map_length_is_rejected(self, max_map):
+        targets = [{"targetId": index} for index in range(runtime.DETAIL_TARGET_BATCH_SIZE * 2 + 1)]
+        with self.assertRaisesRegex(AirflowFailException, "max_map_length"):
+            runtime.batch_detail_targets(targets)
+
+    @patch("mate_pipelines.bid_result.runtime.sync_direct_target")
+    def test_batch_syncs_each_target_in_order(self, sync_direct_target):
+        targets = [{"targetId": 1}, {"targetId": 2}]
+
+        runtime.sync_direct_targets(targets)
+
+        self.assertEqual([call.args[0] for call in sync_direct_target.call_args_list], targets)
+
+    @patch("mate_pipelines.bid_result.runtime._max_map_length", return_value=1)
+    @patch("mate_pipelines.bid_result.runtime.execute_remote_call")
+    def test_unresolved_targets_over_map_length_but_within_batches_are_loaded(self, execute, max_map):
+        execute.side_effect = (
+            {
+                "targets": [{"targetId": index} for index in range(1, runtime.DETAIL_TARGET_BATCH_SIZE + 1)],
+                "hasNext": False,
+                "nextAfterTargetId": None,
+            },
+        )
+
+        self.assertEqual(len(runtime.load_unresolved_targets(101)), runtime.DETAIL_TARGET_BATCH_SIZE)
+
 if __name__ == "__main__":
     unittest.main()
