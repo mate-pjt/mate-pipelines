@@ -37,7 +37,7 @@ from mate_pipelines.pipeline_logging import (
     PipelineLogContext,
     get_pipeline_logger,
 )
-from mate_pipelines.remote_errors import RemoteErrorType
+from mate_pipelines.remote_errors import RemoteCallError, RemoteErrorType
 from mate_pipelines.runtime_config import (
     get_env_int,
     get_optional_env,
@@ -54,6 +54,9 @@ KST = "Asia/Seoul"
 UTC = "UTC"
 DEFAULT_BACKEND_TIMEOUT_SECONDS = 10
 DEFAULT_MAX_MAP_LENGTH = 1024
+# 상세 대상 1건마다 mapped task를 만들면 Airflow max_map_length(1024)에 막힌다.
+# 분류번호가 수백 개인 유찰 공고 하나만으로 상세 대상이 1,400건을 넘으므로 task 하나가 여러 대상을 차례로 처리한다.
+DETAIL_TARGET_BATCH_SIZE = 10
 RECHECK_ENDPOINT = "/internal/v1/nara/bid-result-recheck-runs"
 INGEST_ENDPOINT = "/internal/v1/nara/bid-result-source-payloads"
 GENERIC_FAILURE_CODE = "BID_RESULT_PIPELINE_FAILED"
@@ -483,6 +486,63 @@ def sync_direct_target(target: dict[str, object]) -> None:
         _post_page(target, fetched, page_no, target_page_count)
 
 
+def batch_detail_targets(
+    targets: list[dict[str, object]],
+) -> list[list[dict[str, object]]]:
+    """상세 대상을 순서대로 묶어 mapped task 수가 max_map_length를 넘지 않게 한다."""
+
+    batches = [
+        targets[index : index + DETAIL_TARGET_BATCH_SIZE]
+        for index in range(0, len(targets), DETAIL_TARGET_BATCH_SIZE)
+    ]
+    if len(batches) > _max_map_length():
+        raise AirflowFailException(
+            "BID_RESULT detail target batches exceed Airflow max_map_length"
+        )
+    return batches
+
+
+def sync_direct_targets(
+    targets: list[dict[str, object]],
+    *,
+    retry_attempt: bool,
+) -> None:
+    """묶음 안의 상세 대상을 차례로 수집한다.
+
+    대상 1건마다 task를 만들던 때처럼 대상마다 시도 횟수가 따로 쌓이도록 한다.
+    재시도할 수 있는 오류가 나도 묶음의 나머지 대상은 이번 시도에서 계속 수집하고, 끝난 뒤
+    첫 오류를 올려 Airflow가 묶음을 다시 실행하게 한다. 그래서 앞 대상의 재시도가 뒤 대상의
+    시도 기회를 빼앗지 않는다. 마지막 시도의 원격 실패는 sync_direct_target이 대상별로 보고한다.
+
+    재시도 때는 Backend가 아직 미해결로 보는 대상만 남긴다. 앞선 시도에서 원문을 보낸 대상을
+    다시 조회하다 실패하면, 데이터가 들어간 대상을 외부 실패로 보고하게 되기 때문이다.
+    """
+
+    if retry_attempt and targets:
+        targets = _keep_still_unresolved(targets)
+    first_retryable_error: RemoteCallError | None = None
+    for target in targets:
+        try:
+            sync_direct_target(target)
+        except RemoteCallError as error:
+            # 재시도할 수 있는 원격 오류만 여기까지 올라온다. 영구 오류는 AirflowFailException으로 바로 끝낸다.
+            if first_retryable_error is None:
+                first_retryable_error = error
+    if first_retryable_error is not None:
+        raise first_retryable_error
+
+
+def _keep_still_unresolved(targets: list[dict[str, object]]) -> list[dict[str, object]]:
+    collection_run_ids = {int(target["collectionRunId"]) for target in targets}
+    if len(collection_run_ids) != 1:
+        raise AirflowFailException("BID_RESULT detail batch mixes Collection Runs")
+    unresolved_ids = {
+        int(target["targetId"])
+        for target in load_unresolved_targets(collection_run_ids.pop())
+    }
+    return [target for target in targets if int(target["targetId"]) in unresolved_ids]
+
+
 def fetch_readiness(collection_run_id: int) -> dict[str, object]:
     return execute_remote_call(
         action=lambda: fetch_bid_result_readiness(
@@ -555,9 +615,9 @@ def load_unresolved_targets(collection_run_id: int) -> list[dict[str, object]]:
             ),
         )
         targets.extend(page["targets"])
-        if len(targets) > _max_map_length():
+        if len(targets) > _max_map_length() * DETAIL_TARGET_BATCH_SIZE:
             raise AirflowFailException(
-                "BID_RESULT detail targets exceed Airflow max_map_length"
+                "BID_RESULT detail target batches exceed Airflow max_map_length"
             )
         if not page["hasNext"]:
             break
