@@ -66,6 +66,7 @@
 !components/mate_pipelines/bid_notice_enrichment/participation_region_flow.py
 !components/mate_pipelines/bid_notice_enrichment/participation_region_runtime.py
 !components/mate_pipelines/bid_notice_enrichment/purchase_item_flow.py
+!components/mate_pipelines/bid_notice_enrichment/recovery.py
 !components/mate_pipelines/bid_notice_enrichment/source_payload_runtime.py
 !components/mate_pipelines/bid_result/__init__.py
 !components/mate_pipelines/bid_result/backfill_flow.py
@@ -112,6 +113,7 @@
 !dags/nara_bid_notice_base_amount_manual.py
 !dags/nara_bid_notice_base_amount_recheck.py
 !dags/nara_bid_notice_base_amount_window_sync.py
+!dags/nara_bid_notice_enrichment_recovery.py
 !dags/nara_bid_notice_enrichment_sync.py
 !dags/nara_bid_notice_license_limit_target_sync.py
 !dags/nara_bid_notice_purchase_item_manual.py
@@ -183,6 +185,7 @@
 !tests/test_nara_bid_backfill_dag.py
 !tests/test_nara_bid_notice_business_groups.py
 !tests/test_nara_bid_notice_enrichment_dag.py
+!tests/test_nara_bid_notice_enrichment_recovery.py
 !tests/test_nara_bid_result_client.py
 !tests/test_nara_client_and_payloads.py
 !tests/test_nara_industry_master_dag.py
