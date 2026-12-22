@@ -48,7 +48,10 @@ class RecoveryWindow:
 
     @classmethod
     def from_logical_date(cls, logical_date: datetime) -> "RecoveryWindow":
-        """증분 DAG가 정기 실행 시각으로 구간을 만드는 방식(`build_incremental_window`)을 그대로 따른다."""
+        """증분 DAG 방식(`build_incremental_window`)으로 원래 구간을 구한 뒤 수집 시작만 1분 당긴다.
+
+        run_id에 쓰는 `stamp`는 당기기 전 원래 시작 시각이다.
+        """
         query_window = build_incremental_window(
             logical_date=pendulum.instance(logical_date),
             window_minutes=INCREMENTAL_WINDOW_MINUTES,
