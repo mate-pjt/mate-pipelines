@@ -17,11 +17,12 @@ FIXED_INPUTS = {
     "docs/nara-local-runbook.md", "tests/fixtures/range_e2e/docker-compose.yaml",
     # Backend wire 검증 원본 한 경로만 전달하며 다른 JSON 입력은 허용하지 않는다.
     "tests/fixtures/mat262-wire-contract.json",
-    "plugins/.gitkeep", "dags/.gitkeep", "config/.gitkeep",
+    "plugins/.gitkeep", "dags/.gitkeep", "dags/.airflowignore", "config/.gitkeep",
 }
 REQUIRED_INPUTS = FIXED_INPUTS | {
     "components/mate_pipelines/__init__.py", "config/airflow_local_settings.py",
-    "config/log_config.py", "ops/runtime/entrypoint.py", "ops/runtime/check_dependencies.py",
+    "config/log_config.py", "config/release_bundle.py",
+    "ops/runtime/entrypoint.py", "ops/runtime/check_dependencies.py",
     "tests/test_deployment.py",
 }
 

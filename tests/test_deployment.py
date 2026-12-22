@@ -135,7 +135,7 @@ class RuntimePackagingTests(unittest.TestCase):
         self.assertIn(
             "FROM "
             "apache/airflow:3.2.1-python3.13@sha256:069285a766069fc32c6c3a6d6dafc3838936d8b9e71e9e2184126d96b2b8452a "
-            "AS packaged",
+            "AS base",
             dockerfile,
         )
         self.assertIn(
@@ -150,6 +150,21 @@ class RuntimePackagingTests(unittest.TestCase):
         self.assertNotIn("COPY tests", packaged)
         self.assertNotIn("COPY docker-compose", packaged)
         self.assertTrue(dockerfile.rstrip().endswith("FROM packaged AS runtime"))
+
+    def test_collection_code_is_the_only_and_last_layer_of_the_runtime(self):
+        """배포가 마지막 레이어만 비교해 재시작 여부를 정하므로, 코드 뒤나 다른 레이어에 섞이면 안 된다."""
+        stages = (ROOT / "Dockerfile").read_text().split("\nFROM ")
+        packaged = next(stage for stage in stages if stage.startswith("base AS packaged\n"))
+        layers = [line for line in packaged.splitlines() if line.startswith(("COPY ", "RUN ", "ADD "))]
+        self.assertEqual(layers[-1], "COPY --from=code /code/ /opt/mate/",
+                         "Dockerfile의 packaged 단계에서 코드 COPY를 마지막 레이어로 되돌리세요.")
+        for line in layers[:-1]:
+            self.assertNotRegex(line, r"\b(dags|components)/")
+        code = next(stage for stage in stages if stage.startswith("base AS code\n"))
+        copied = [line.split()[-1] for line in code.splitlines() if line.startswith("COPY ")]
+        self.assertEqual(copied, ["/code/dags/", "/code/components/"])
+        self.assertTrue(stages[-1].startswith("packaged AS runtime"))
+        self.assertEqual([line for line in stages[-1].splitlines()[1:] if line.strip()], [])
 
     def test_docker_context_has_no_directory_or_glob_exceptions(self):
         rules = [line for line in (ROOT / ".dockerignore").read_text().splitlines()
@@ -167,6 +182,7 @@ class RuntimePackagingTests(unittest.TestCase):
             "docs/nara-local-runbook.md",
             "tests/fixtures/range_e2e/docker-compose.yaml",
             "tests/fixtures/mat262-wire-contract.json",
+            "dags/.airflowignore",
         }
         for directory in ("dags", "components", "config", "plugins", "tests", "ops/runtime"):
             expected.update(path.relative_to(ROOT).as_posix() for path in (ROOT / directory).rglob("*")
