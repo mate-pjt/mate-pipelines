@@ -25,6 +25,10 @@ DEFAULT_MAX_TRIGGERS_PER_RUN = 2
 RECOVERY_COLLECTION_MODE = "BACKFILL"
 # 운영 수동 복구와 같은 페이지 크기다. 증분 실행의 페이지 크기(기본 999)와 다르면 원문 requestKey도 달라진다.
 RECOVERY_BID_NOTICE_NUM_OF_ROWS = "100"
+# 상세 단계(면허제한·참가지역·구매품목) 원문의 requestKey에는 수집 방식이 없고 구간만 들어간다.
+# 실패한 실행이 상세까지 저장했다면 같은 구간의 재수집을 Backend가 다른 실행의 중복으로 보고 거절하므로,
+# 시작을 1분 당겨 requestKey를 다르게 한다. 겹치는 1분의 공고는 다시 저장돼도 결과가 같다.
+RECOVERY_WINDOW_START_SHIFT = timedelta(minutes=1)
 RECOVERY_RUN_ID_PREFIX = "recover__"
 # 운영자가 같은 구간을 손으로 복구할 때 쓰는 run_id다. 재시도는 window 시작을 1분 당긴 `_m1`을 붙인다.
 MANUAL_GAP_RUN_ID_PREFIX = "gap_"
@@ -36,7 +40,7 @@ LOGGER = get_pipeline_logger(__name__)
 
 @dataclass(frozen=True)
 class RecoveryWindow:
-    """실패한 정기 실행 하나가 맡았던 수집 구간과 그 구간을 가리키는 run_id 표기."""
+    """실패한 정기 실행 하나를 다시 수집할 구간과, 원래 구간의 시작을 가리키는 run_id 표기."""
 
     window_start: str
     window_end: str
@@ -44,7 +48,10 @@ class RecoveryWindow:
 
     @classmethod
     def from_logical_date(cls, logical_date: datetime) -> "RecoveryWindow":
-        """증분 DAG가 정기 실행 시각으로 구간을 만드는 방식(`build_incremental_window`)을 그대로 따른다."""
+        """증분 DAG 방식(`build_incremental_window`)으로 원래 구간을 구한 뒤 수집 시작만 1분 당긴다.
+
+        run_id에 쓰는 `stamp`는 당기기 전 원래 시작 시각이다.
+        """
         query_window = build_incremental_window(
             logical_date=pendulum.instance(logical_date),
             window_minutes=INCREMENTAL_WINDOW_MINUTES,
@@ -52,7 +59,7 @@ class RecoveryWindow:
         )
         start = pendulum.parse(query_window["windowStart"]).in_timezone(KST)
         return cls(
-            window_start=query_window["windowStart"],
+            window_start=(start - RECOVERY_WINDOW_START_SHIFT).isoformat(),
             window_end=query_window["windowEnd"],
             stamp=start.strftime("%Y%m%dT%H%M"),
         )

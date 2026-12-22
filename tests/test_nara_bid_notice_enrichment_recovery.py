@@ -30,8 +30,8 @@ def previous_failed_run_from(runs):
 
 
 class RecoveryWindowTests(unittest.TestCase):
-    def test_window_matches_incremental_window_and_manual_repair_conf(self):
-        # 2026-12-14 18:00 KST 정기 실행은 17:30:00~17:59:59 구간을 맡는다.
+    def test_window_starts_one_minute_early_so_detail_request_keys_differ_from_failed_run(self):
+        # 2026-12-14 18:00 KST 정기 실행은 17:30:00~17:59:59 구간을 맡는다. 복구는 시작을 1분 당겨 요청한다.
         window = RecoveryWindow.from_logical_date(pendulum.datetime(2026, 12, 14, 9, 0, tz="UTC"))
 
         self.assertEqual(
@@ -39,7 +39,7 @@ class RecoveryWindowTests(unittest.TestCase):
             {
                 "trigger_run_id": "recover__20261214T1730",
                 "conf": {
-                    "window_start": "2026-12-14T17:30:00+09:00",
+                    "window_start": "2026-12-14T17:29:00+09:00",
                     "window_end": "2026-12-14T17:59:59+09:00",
                     "collection_mode": "BACKFILL",
                     "bid_notice_num_of_rows": "100",
