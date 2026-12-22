@@ -34,6 +34,8 @@ EXPECTED_POOLED_TASKS = {
         "collect_bid_notice_page",
         "execute_bound_attempt",
     },
+    # 복구 DAG는 나라장터를 직접 호출하지 않고 증분 DAG 실행만 만든다.
+    "nara_bid_notice_enrichment_recovery": set(),
     "nara_bid_notice_enrichment_sync": {
         *{
             f"collect_{business_type}_bid_notices.sync_{query_type}_{page_kind}_page"

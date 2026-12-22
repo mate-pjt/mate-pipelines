@@ -21,6 +21,7 @@ EXPECTED_DAGS = {
     "mate-bid-result-backfill",
     "mate-bid-result-sync",
     "nara_bid_backfill_sync",
+    "nara_bid_notice_enrichment_recovery",
     "nara_bid_notice_enrichment_sync",
     "nara_bid_notice_license_limit_target_sync",
     "nara_bid_notice_purchase_item_manual",
