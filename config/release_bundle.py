@@ -33,4 +33,6 @@ class ReleaseBundle(BaseDagBundle):
         return self._release
 
     def refresh(self) -> None:
-        self._release = self._current()
+        """버전을 정해 만든 bundle은 이미 시작한 실행의 것이므로 링크가 바뀌어도 따라가지 않는다."""
+        if not self.version:
+            self._release = self._current()

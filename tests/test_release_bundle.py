@@ -40,6 +40,7 @@ class ReleaseBundleTests(unittest.TestCase):
     def test_started_run_keeps_its_release_after_the_switch(self):
         self.point_to("new")
         pinned = self.bundle(version="old")
+        pinned.refresh()
         self.assertEqual(pinned.path, self.root / "old")
         self.assertEqual(pinned.get_current_version(), "old")
 
