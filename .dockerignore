@@ -108,6 +108,8 @@
 !config/.gitkeep
 !config/airflow_local_settings.py
 !config/log_config.py
+!config/release_bundle.py
+!dags/.airflowignore
 !dags/.gitkeep
 !dags/nara_bid_backfill_sync.py
 !dags/nara_bid_notice_base_amount_manual.py
@@ -198,6 +200,7 @@
 !tests/test_nara_window_and_keys.py
 !tests/test_purchase_item_automatic.py
 !tests/test_range_e2e_fixture.py
+!tests/test_release_bundle.py
 !tests/test_remote_errors_and_logging.py
 !tests/test_task_execution.py
 !components/mate_pipelines/backend/industry_master_client.py

@@ -18,6 +18,7 @@
 - Airflow 3.2.1, standard provider 1.12.3, FAB provider 3.6.1, Postgres provider 6.6.3,
   psycopg2-binary 2.9.11을 기반 이미지에서 확인한다. build에서 추가 설치하지 않으며 `pip check`도 실행한다.
 - `packaged`: root 소유의 읽기 전용 `/opt/mate/{dags,components,config,plugins}`와 runtime guard.
+  수집 코드(`dags`, `components`)는 항상 마지막 레이어 하나에만 둔다.
 - `verification`: 같은 packaged layer에 테스트·개발 구성·문서만 추가한다. 운영 배포 대상이 아니다.
 - `runtime`: packaged layer만 사용하는 최종/default target. tests·개발 Compose·`.env.example`·CI 파일 없음.
 
@@ -25,6 +26,18 @@
 Fernet key, JWT signing key, 인증 설정의 수명은 인프라가 관리한다. 코드를 host에서 bind mount하지 않는다.
 `PYTHONPATH`에는 `/opt/mate/components`, `/opt/mate/config`, 기반 이미지의 Python 3.13 site-packages를 유지한다.
 일반 Python 모듈은 components에만 두고 plugins는 Airflow plugin 전용 경계로 유지한다.
+
+### 코드만 바꾸기 위한 릴리스 폴더
+
+`config/release_bundle.py`는 배포가 만든 릴리스 폴더를 Airflow의 코드 버전으로 읽는다. 이미지에 들어 있지만,
+인프라 저장소가 Airflow bundle 설정으로 켜기 전에는 쓰지 않고 지금처럼 `/opt/mate/dags`를 읽는다.
+
+- 릴리스 폴더 하나는 이미지의 `/opt/mate/dags`와 `/opt/mate/components` 내용을 한곳에 합친 것이다.
+  `dags/.airflowignore`가 그 안의 `mate_pipelines` 패키지를 DAG 파일로 읽지 않게 한다.
+- `current` 링크는 새 실행이 쓸 릴리스를 가리킨다. 이미 시작한 실행은 재시도까지 처음 릴리스를 쓴다.
+  그래서 고친 코드는 새 실행부터 적용되고, 도는 실행이 쓰는 릴리스 폴더는 지우면 안 된다.
+- 이 방식을 켤 때는 `PYTHONPATH`에서 `/opt/mate/components`를 뺀다. 남겨 두면 릴리스 폴더보다 먼저 읽혀
+  새 코드가 적용되지 않는다. Airflow의 오래된 버전 자동 정리(`stale_bundle_cleanup_interval`)도 0으로 끈다.
 
 `.dockerignore`는 정확한 파일 목록만 허용한다. 새 실행 코드/검증 파일은 이 목록도 갱신해야 한다.
 디렉터리 전체 예외는 `.env`와 오래된 bytecode까지 보낼 수 있어 사용하지 않는다. 실제 `.env`, logs,
